@@ -1091,6 +1091,7 @@ name = "desqlo-agent"
 version = "0.1.0"
 dependencies = [
  "aether-state",
+ "aether-visual",
  "anyhow",
  "ashpd",
  "axum",

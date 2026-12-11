@@ -36,6 +36,10 @@ pub enum ProtoError {
 }
 
 /// Logical multiplexed channel identifier carried inside every `FramePacket`.
+///
+/// Channels `1..=5` are the baseline Desqlo channels. Channels `6..=8` are Aether
+/// extensions (RFC-0001 §2) and are only used after the peer advertises the matching
+/// extension token in `Control::SESSION_INFO`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Channel {
@@ -44,9 +48,17 @@ pub enum Channel {
     Shell = 3,
     Files = 4,
     Control = 5,
+    /// Semantic desktop observation (`"aether.semantic.v1"`).
     Semantic = 6,
+    /// Leased, precondition-checked actions (`"aether.action.v1"`).
     Action = 7,
+    /// Content-addressed visual tile cache (`"aether.visual_cache.v1"`, RFC-0001 §2.3).
+    VisualCache = 8,
 }
+
+/// Extension token advertised in `SESSION_INFO.extensions` that enables
+/// [`Channel::VisualCache`].
+pub const VISUAL_CACHE_EXTENSION: &str = "aether.visual_cache.v1";
 
 impl TryFrom<u8> for Channel {
     type Error = ProtoError;
@@ -60,6 +72,7 @@ impl TryFrom<u8> for Channel {
             5 => Ok(Self::Control),
             6 => Ok(Self::Semantic),
             7 => Ok(Self::Action),
+            8 => Ok(Self::VisualCache),
             other => Err(ProtoError::InvalidChannel(other)),
         }
     }
@@ -128,6 +141,18 @@ pub mod packet_kind {
     pub const LEASE_REQUEST: u8 = 3;
     pub const LEASE_STATE: u8 = 4;
     pub const HUMAN_TAKEOVER: u8 = 5;
+
+    // VisualCache channel (8)
+    /// Viewer -> agent: cache limits and supported tile codecs
+    /// (`{"version":1,"max_entries":N,"max_bytes":B,"codecs":[..]}`). The agent replies
+    /// with the same kind carrying the limits it accepted; both ends must use those limits.
+    pub const CACHE_CAPS: u8 = 1;
+    /// Agent -> viewer: an `aether_visual::codec` frame (ordered `DefineTile` / `RefTile` /
+    /// `CopyRect` / `Evict` / `PutTile` ops terminated by `FRAME_END`) as the payload.
+    pub const TILE_OP_BATCH: u8 = 2;
+    /// Viewer -> agent: repair missing content ids / corrupt regions, or request a reset
+    /// (fresh caches plus keyframe) without restarting the stream.
+    pub const VISUAL_REPAIR_REQUEST: u8 = 3;
 }
 
 /// Binary packet carried inside an encrypted E2EE envelope:
@@ -516,6 +541,11 @@ mod tests {
                 br#"{"max_nodes":10}"#.to_vec(),
             ),
             (Channel::Action, packet_kind::ACTION_REQUEST, vec![1, 2, 3]),
+            (
+                Channel::VisualCache,
+                packet_kind::TILE_OP_BATCH,
+                vec![0xF0; 13],
+            ),
             (Channel::Control, packet_kind::CAPABILITY_NEGOTIATE, vec![]),
         ] {
             let pkt = FramePacket::with_json(
@@ -528,6 +558,49 @@ mod tests {
             let encoded = pkt.encode_packet();
             let decoded = FramePacket::decode_packet(&encoded).unwrap();
             assert_eq!(decoded, pkt);
+        }
+    }
+
+    #[test]
+    fn test_visual_cache_channel_and_kinds_roundtrip() {
+        assert_eq!(Channel::VisualCache as u8, 8);
+        assert_eq!(Channel::try_from(8), Ok(Channel::VisualCache));
+        assert_eq!(u8::from(Channel::VisualCache), 8);
+        assert_eq!(Channel::try_from(9), Err(ProtoError::InvalidChannel(9)));
+        assert_eq!(VISUAL_CACHE_EXTENSION, "aether.visual_cache.v1");
+        assert_eq!(
+            (
+                packet_kind::CACHE_CAPS,
+                packet_kind::TILE_OP_BATCH,
+                packet_kind::VISUAL_REPAIR_REQUEST
+            ),
+            (1, 2, 3)
+        );
+
+        for (kind, meta, payload) in [
+            (
+                packet_kind::CACHE_CAPS,
+                serde_json::json!({ "version": 1, "max_entries": 2048, "max_bytes": 33_554_432 }),
+                vec![],
+            ),
+            (
+                packet_kind::TILE_OP_BATCH,
+                serde_json::json!({ "seq": 7, "frame_id": 3, "part": 0, "parts": 1 }),
+                vec![5, 0xAA, 0xF0, 7, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
+            ),
+            (
+                packet_kind::VISUAL_REPAIR_REQUEST,
+                serde_json::json!({ "reset": false, "repairs": [{ "type": "region", "x": 0, "y": 0, "w": 64, "h": 64 }] }),
+                vec![],
+            ),
+        ] {
+            let pkt = FramePacket::with_json(Channel::VisualCache, kind, &meta, payload).unwrap();
+            let encoded = pkt.encode_packet();
+            assert_eq!(encoded[0], 8);
+            assert_eq!(encoded[1], kind);
+            let decoded = decode_packet(&encoded).unwrap();
+            assert_eq!(decoded, pkt);
+            assert_eq!(decoded.parse_meta::<serde_json::Value>().unwrap(), meta);
         }
     }
 }

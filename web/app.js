@@ -474,6 +474,10 @@ class Workspace {
   }
 
   route(packet) {
+    if (packet.channel === 8 && this.panels.desktop) {
+      this.panels.desktop.handleVisualCachePacket(packet);
+      return;
+    }
     const target = { 1: this.panels.desktop, 3: this.panels.shell, 4: this.panels.files }[packet.channel];
     target?.handlePacket(packet);
   }
@@ -482,6 +486,9 @@ class Workspace {
     if (Array.isArray(info.capabilities)) this.capabilities = info.capabilities;
     if (Array.isArray(info.displays)) this.device = { ...this.device, displays: info.displays };
     this.syncPanels();
+    if (Array.isArray(info.extensions) && this.panels.desktop) {
+      this.panels.desktop.onExtensions(info.extensions);
+    }
   }
 
   renderBadge() {
