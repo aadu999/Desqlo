@@ -15,7 +15,9 @@
 - **Cloudflare quick tunnel verified** (Task 7 step 2): enroll over `https://*.trycloudflare.com`, agent over `wss://`, browser login → fingerprint pin → E2EE (≈3.3 s) → shell + files, 0 external requests. Stack torn down afterwards.
 - **Server & CI hardening committed** (`a663b74`, `7e72a88`, 17/17 server tests) and **Agent hardening committed** (`3b889f6`, 25/25 agent tests). All HIGH/MEDIUM/LOW findings in `REVIEW_PACKET.md` are resolved and verified.
 - ⚠️ **Concurrent writer:** coordinated cleanly across `feat/desqlo-mvp`; verify `git status`/`git diff` before staging or pushing.
-- **Not yet done:** live input injection test (moves the real mouse — needs user OK), push branch to `origin`, PR/merge `feat/desqlo-mvp` → `main` (`coderabbit` signed out; `gh` not installed).
+- **Pushed:** `feat/desqlo-mvp` is on `origin` (PR link: https://github.com/aadu999/Desqlo/pull/new/feat/desqlo-mvp). Live desktop re-verified on the hardened server + agent.
+- **Known follow-ups (not verified):** macOS agent has never been compiled here (no Apple target) — build/test on the MacBook, incl. the main-thread input executor; rename has no home guard; per-IP login limit is effectively global behind cloudflared; relay viewer queue is message-count (not byte) based; web UI shows `not_a_file` as plain text.
+- **Not yet done:** live input injection test (moves the real mouse — needs user OK), open/merge PR `feat/desqlo-mvp` → `main` (`coderabbit` signed out; `gh` not installed).
 
 ## Progress Status
 - [x] **Task 1 (`desqlo-proto`)** — `0aab722`, `36ea971`, `a70f525`, `d7b2af1` (12/12 unit tests).
