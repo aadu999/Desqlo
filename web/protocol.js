@@ -6,6 +6,9 @@ export const Channel = Object.freeze({
   Shell: 3,
   Files: 4,
   Control: 5,
+  Semantic: 6,
+  Action: 7,
+  VisualCache: 8,
 });
 
 export const Kind = Object.freeze({
@@ -44,6 +47,17 @@ export const Kind = Object.freeze({
   HANDSHAKE_INIT: 3,
   HANDSHAKE_ACK: 4,
   SESSION_INFO: 5,
+  // Semantic (6)
+  SEMANTIC_SNAPSHOT: 1,
+  SEMANTIC_DELTA: 2,
+  SEMANTIC_QUERY: 3,
+  SEMANTIC_QUERY_RESULT: 4,
+  // Action (7)
+  ACTION_REQUEST: 1,
+  ACTION_RESULT: 2,
+  LEASE_REQUEST: 3,
+  LEASE_STATE: 4,
+  HUMAN_TAKEOVER: 5,
 });
 
 export const MAX_FILE_CHUNK_BYTES = 262144;
@@ -79,7 +93,7 @@ export function decodePacket(bytes) {
   const buf = toBytes(bytes);
   if (buf.length < 6) throw new Error(`packet too short (${buf.length} bytes)`);
   const channel = buf[0];
-  if (channel < 1 || channel > 5) throw new Error(`invalid channel ${channel}`);
+  if (channel < 1 || channel > 8) throw new Error(`invalid channel ${channel}`);
   const kind = buf[1];
   const metaLen = new DataView(buf.buffer, buf.byteOffset, buf.byteLength).getUint32(2, false);
   if (buf.length - 6 < metaLen) throw new Error("truncated packet metadata");

@@ -417,6 +417,17 @@ test("Desqlo full stack: login, E2EE connect, shell, files, pinning, takeover", 
     await typeInShell(page2, "echo TAKEOVER_$((6*7))_OK");
     await page2.keyboard.press("Enter");
     await expect.poll(() => termText(page2)).toContain("TAKEOVER_42_OK");
+
+    // Verify Aether supervision tab queries live semantic revision & sends HUMAN_TAKEOVER
+    await page2.locator('.tabs [data-tab="aether"]').click();
+    const aetherPanel = page2.locator(".aether-panel");
+    await expect(aetherPanel).toBeVisible();
+    await expect(aetherPanel).toContainText(/rev #\d+/);
+    await expect(aetherPanel).toContainText(/(accessibility|degraded|host_native)/);
+    await expect(aetherPanel).toContainText("Lease: human_only");
+    await aetherPanel.getByRole("button", { name: /Take Over Control/i }).click();
+    await expect(page2.locator(".toast-host")).toContainText("Human takeover sent");
+
     await page2.getByRole("button", { name: "Disconnect" }).click();
     await expect(page2.getByRole("heading", { name: "Devices" })).toBeVisible();
   });

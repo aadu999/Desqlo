@@ -4,6 +4,7 @@ import { ApiError, api } from "./api.js";
 import { base64ToBytes, fingerprintFromBase64 } from "./crypto.js";
 import { DesktopPanel } from "./desktop.js";
 import { FilesPanel } from "./files.js";
+import { AetherPanel } from "./aether.js";
 import { clearPin, getPin, pinStatus, setPin } from "./pins.js";
 import { FatalSessionError, NeedsUserAction, RemoteSession } from "./session.js";
 import { ShellPanel } from "./terminal.js";
@@ -415,6 +416,7 @@ class Workspace {
       ["desktop", "🖥 Desktop", () => new DesktopPanel(ctx)],
       ["shell", "⌨ Shell", () => new ShellPanel(ctx)],
       ["files", "📁 Files", () => new FilesPanel(ctx)],
+      ["aether", "🤖 Aether", () => new AetherPanel(ctx)],
     ];
     const tabs = [];
     for (const [name, label, create] of wanted) {
@@ -474,7 +476,13 @@ class Workspace {
   }
 
   route(packet) {
-    const target = { 1: this.panels.desktop, 3: this.panels.shell, 4: this.panels.files }[packet.channel];
+    const target = {
+      1: this.panels.desktop,
+      3: this.panels.shell,
+      4: this.panels.files,
+      6: this.panels.aether,
+      7: this.panels.aether,
+    }[packet.channel];
     target?.handlePacket(packet);
   }
 

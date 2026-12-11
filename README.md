@@ -1,6 +1,8 @@
 # Desqlo
 
-Desqlo is a self-hosted remote access platform written in Rust. One small server (`desqlo-server`) runs behind a Cloudflare Tunnel or any TLS reverse proxy. It serves a browser UI and relays traffic. Agents (`desqlo-agent`) on your Linux and macOS machines connect to it over outbound WebSockets. From any modern browser you can view and control the desktop, open a shell, and manage files. Everything between the browser and the agent is end-to-end encrypted.
+Desqlo is a self-hosted remote access & agentic computing platform written in Rust. One small server (`desqlo-server`) runs behind a Cloudflare Tunnel or any TLS reverse proxy, serving an embedded browser UI and relaying opaque end-to-end encrypted (`X25519 + Ed25519 + HKDF-SHA256 + AES-256-GCM`) frames. Agents (`desqlo-agent`) on Ubuntu/Linux, macOS, and Raspberry Pi (`arm64` & `armhf`) connect over outbound WebSockets—so both humans in a browser and AI agents via `aether-mcp` can observe and control machines safely.
+
+> **Full Documentation Portal:** See **[`docs/README.md`](docs/README.md)** for the visual UI tour, architecture deep dive, **[Desqlo Aether Guide](docs/aether.md)**, **[Raspberry Pi Guide](docs/raspberry-pi.md)**, and **[Wire Protocol](docs/protocol.md)**.
 
 It is built for a single owner managing their own machines. It is not a multi-tenant service.
 
@@ -13,9 +15,12 @@ It is built for a single owner managing their own machines. It is not a multi-te
 - **Headless fallback**: if no desktop is available (headless host, locked or logged-out session, consent declined, or a headless build), the agent stays online with **Shell + Files** only.
 - **Auth**: an Argon2id owner password, plus optional YubiKey / FIDO2 security keys (WebAuthn) that can be required as a step-up before opening sessions.
 - **Single port, outbound only**: the server only needs to be reachable over HTTPS/WSS (port 443 through a tunnel). Agents need no open ports.
+- **Aether Semantic & Action Plane (`aether-mcp` + Browser Aether Tab)**: expose active windows, Linux AT-SPI accessibility trees, targeted lossless WebP crops (`observe_region`), and leased `execute_action` / `terminal_execute` / file tools to AI agents over E2EE—with instant **Take Over Control** (`HUMAN_TAKEOVER`) in the browser UI.
 - **No external dependencies at runtime**: the web UI is plain HTML/CSS/ES modules embedded in the server binary. It uses no CDNs, analytics, or third-party calls.
 
 ## Architecture
+
+![Desqlo & Aether Architecture](docs/images/architecture.svg)
 
 ```text
   Browser (web UI, WebCrypto)                            Linux / macOS machine
@@ -335,6 +340,15 @@ WebAuthn requires HTTPS (or `localhost`). `DESQLO_RP_ID` must be the hostname in
   - Click the canvas to give it keyboard focus.
 - **Shell** tab: interactive terminal, with Copy/Paste buttons, Ctrl+Shift+V to paste, and a button to open a new shell.
 - **Files** tab: browse (starts in the home directory), upload with the button or by drag and drop, download, create folders, rename, and delete.
+- **Aether** tab: inspect live host `StateRevision`, `Provenance`, windows, and bounded AT-SPI accessibility elements, view recent agent actions, or click **✋ Take Over Control** (`HUMAN_TAKEOVER`) to revoke any active agent input lease immediately.
+
+| Devices & Pinning | Desktop & Monitor HUD |
+|---|---|
+| ![Desqlo Devices Dashboard](docs/images/ui-devices.png) | ![Desqlo Desktop Viewer](docs/images/ui-desktop.png) |
+
+| Interactive PTY Shell | Aether State & Leases |
+|---|---|
+| ![Desqlo Interactive Shell](docs/images/ui-shell.png) | ![Desqlo Aether Supervision Panel](docs/images/ui-aether.png) |
 
 Each device allows one viewer at a time. Opening the same device in another tab or browser takes over the session and disconnects the previous one.
 
@@ -369,7 +383,7 @@ cargo test --workspace
 node --test tests/web/
 ```
 
-The wire protocol is specified in [`docs/protocol.md`](docs/protocol.md). Desqlo Aether and Raspberry Pi guides live in [`docs/aether.md`](docs/aether.md) and [`docs/raspberry-pi.md`](docs/raspberry-pi.md). The design notes are in [`docs/superpowers/specs/`](docs/superpowers/specs/).
+The wire protocol is specified in [`docs/protocol.md`](docs/protocol.md). See the **[Documentation Hub](docs/README.md)**, **[Desqlo Aether Guide](docs/aether.md)**, and **[Raspberry Pi Guide](docs/raspberry-pi.md)** for visual walkthroughs and hardware setup. Design notes live in [`docs/superpowers/specs/`](docs/superpowers/specs/).
 
 ## Troubleshooting
 
