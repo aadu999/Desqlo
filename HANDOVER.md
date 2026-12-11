@@ -13,7 +13,9 @@
 - **GNOME portal bug:** `xdg-desktop-portal-gnome 50.0-0ubuntu1` SEGVs after RemoteDesktop consent (reproduced with a pure Python client, `/tmp/opencode/portal_test.py`; crash in `/var/crash`). Workaround committed (`fbafe66`): on GNOME the agent uses Mutter's `org.gnome.Mutter.RemoteDesktop`/`ScreenCast` D-Bus API directly (no consent dialog, unattended); portal remains fallback (`DESQLO_WAYLAND_BACKEND=portal`).
 - **External review:** `REVIEW_PACKET.md` (untracked, from another reviewer agent). Two claims verified false (enigo `ROption`/`RCommand` exist on macOS; `DirEntry::metadata` is lstat). Remaining findings being fixed by two subagents: server hardening (step-up on passkey mgmt, relay try_send/eviction, session-id hygiene, Argon2 in spawn_blocking, ceremony cap, login rate limit, sliding step-up) and agent hardening (macOS main-thread input, teardown Drop guard, FIFO rejection, display_idx validation, logical-size fallback, home-ancestor delete guard).
 - **Cloudflare quick tunnel verified** (Task 7 step 2): enroll over `https://*.trycloudflare.com`, agent over `wss://`, browser login → fingerprint pin → E2EE (≈3.3 s) → shell + files, 0 external requests. Stack torn down afterwards.
-- Not yet done: merge hardening subagent results, live input injection test (moves the real mouse — needs user OK), push/PR.
+- **Server hardening committed** (`a663b74`, 17/17 server tests) + CI workflow (`7e72a88`, authored by a concurrent writer).
+- ⚠️ **Concurrent writer:** another agent session (likely the source of `REVIEW_PACKET.md` and `.github/`) edits this same worktree. Always `git status`/`git diff` before committing and only stage files you've reviewed.
+- Not yet done: merge agent hardening subagent results, live input injection test (moves the real mouse — needs user OK), push/PR.
 
 ## Progress Status
 - [x] **Task 1 (`desqlo-proto`)** — `0aab722`, `36ea971`. Later additions: binary `RelayEnvelope` frames `[0xE1][sid_len][sid][seq u64 BE][ct]` + packet kinds `STREAM_STOP=6`, `FRAME_END=7` (Screen), `SESSION_INFO=5` (Control) (`a70f525`); `SessionCipher::split()` into `SendCipher`/`RecvCipher` (`d7b2af1`).
