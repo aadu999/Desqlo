@@ -7,6 +7,14 @@ const PING_INTERVAL_MS = 25000;
 const HANDSHAKE_TIMEOUT_MS = 15000;
 const BACKOFF_MS = [1000, 2000, 4000, 8000, 15000, 30000];
 
+function truncateCloseReason(reason) {
+  const bytes = new TextEncoder().encode(String(reason ?? ""));
+  if (bytes.length <= 123) return String(reason ?? "");
+  let end = 123;
+  while (end > 0 && (bytes[end] & 0xc0) === 0x80) end -= 1;
+  return new TextDecoder().decode(bytes.subarray(0, end));
+}
+
 /** Errors thrown from `beforeConnect` that should pause reconnection until the user acts. */
 export class NeedsUserAction extends Error {
   constructor(message, action) {
@@ -190,7 +198,11 @@ export class RemoteSession extends EventTarget {
         break;
       case "SessionClosed":
         if (msg.session_id === this.sessionId) {
-          this.ws?.close(1000, msg.reason || "session closed");
+          try {
+            this.ws?.close(1000, truncateCloseReason(msg.reason || "session closed"));
+          } catch {
+            this.ws?.close();
+          }
         }
         break;
       case "TakeoverNotice":

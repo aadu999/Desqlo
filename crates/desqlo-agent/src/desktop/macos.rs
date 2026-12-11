@@ -65,15 +65,36 @@ pub fn probe() -> Result<DesktopBackends> {
 }
 
 impl MacCapture {
-    /// Re-resolves the cached monitor handles by display ID.
+    /// Re-enumerates live monitors, pruning disconnected displays and adding newly connected ones.
     fn refresh(&mut self) -> Result<()> {
         self.last_refresh = Instant::now();
         let all = Monitor::all().context("enumerating monitors")?;
-        self.monitors = self
-            .monitor_ids
-            .iter()
-            .map(|id| all.iter().find(|m| m.id().ok() == Some(*id)).cloned())
-            .collect();
+        let mut ids = Vec::with_capacity(all.len());
+        let mut monitors = Vec::with_capacity(all.len());
+        let mut displays = Vec::with_capacity(all.len());
+        for (i, m) in all.into_iter().enumerate() {
+            let id = m.id()?;
+            let prev_size = self
+                .monitor_ids
+                .iter()
+                .position(|old_id| *old_id == id)
+                .and_then(|old_idx| self.displays.get(old_idx))
+                .map(|d| (d.width, d.height));
+            let (width, height) =
+                prev_size.unwrap_or_else(|| (m.width().unwrap_or(0), m.height().unwrap_or(0)));
+            ids.push(id);
+            displays.push(DisplayInfo {
+                index: i as u32,
+                name: m.name().unwrap_or_else(|_| format!("Display {}", i + 1)),
+                width,
+                height,
+                is_primary: m.is_primary().unwrap_or(i == 0),
+            });
+            monitors.push(Some(m));
+        }
+        self.monitor_ids = ids;
+        self.monitors = monitors;
+        self.displays = displays;
         Ok(())
     }
 
@@ -93,9 +114,15 @@ impl CaptureBackend for MacCapture {
     }
 
     fn capture(&mut self, display_idx: u32) -> Result<RawFrame> {
-        let idx = display_idx as usize;
+        let mut idx = display_idx as usize;
         if idx >= self.monitor_ids.len() {
-            bail!("no display {display_idx}");
+            if self.last_refresh.elapsed() >= MONITOR_REFRESH_INTERVAL {
+                let _ = self.refresh();
+            }
+            if self.monitor_ids.is_empty() {
+                bail!("no monitors available");
+            }
+            idx = idx.min(self.monitor_ids.len() - 1);
         }
         let img = match self.capture_cached(idx) {
             Ok(img) => img,
@@ -104,6 +131,10 @@ impl CaptureBackend for MacCapture {
                     return Err(err);
                 }
                 self.refresh()?;
+                if self.monitor_ids.is_empty() {
+                    bail!("no monitors available");
+                }
+                idx = idx.min(self.monitor_ids.len() - 1);
                 self.capture_cached(idx)?
             }
         };

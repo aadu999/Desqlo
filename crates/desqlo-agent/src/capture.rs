@@ -104,7 +104,15 @@ pub async fn can_probe_unattended(env: &DesktopEnv, config: &AgentConfig) -> boo
         }
         env.has_x11()
     }
-    #[cfg(not(all(feature = "desktop", target_os = "linux")))]
+    #[cfg(all(feature = "desktop", target_os = "macos"))]
+    {
+        let _ = (env, config);
+        true
+    }
+    #[cfg(not(any(
+        all(feature = "desktop", target_os = "linux"),
+        all(feature = "desktop", target_os = "macos")
+    )))]
     {
         let _ = (env, config);
         false

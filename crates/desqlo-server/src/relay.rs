@@ -552,6 +552,7 @@ async fn handle_agent_socket(state: AppState, socket: WebSocket) {
 
     loop {
         tokio::select! {
+            biased;
             changed = shutdown_rx.changed() => {
                 if changed.is_err() || *shutdown_rx.borrow() {
                     close_with_reason(&mut ws_tx, 4000, "superseded by newer agent connection").await;
@@ -582,11 +583,17 @@ async fn handle_agent_socket(state: AppState, socket: WebSocket) {
                         };
                         match wire {
                             RelayWireMsg::AgentStatusUpdate { capabilities, displays } => {
-                                state.online_devices.insert(
-                                    device_id.clone(),
-                                    OnlineDeviceState { capabilities, displays },
-                                );
-                                let _ = state.db.touch_device_seen(&device_id, unix_now_secs()).await;
+                                if state
+                                    .live_agents
+                                    .get(&device_id)
+                                    .is_some_and(|c| c.conn_id == conn_id)
+                                {
+                                    state.online_devices.insert(
+                                        device_id.clone(),
+                                        OnlineDeviceState { capabilities, displays },
+                                    );
+                                    let _ = state.db.touch_device_seen(&device_id, unix_now_secs()).await;
+                                }
                             }
                             RelayWireMsg::HandshakeAck { .. }
                             | RelayWireMsg::RelayEnvelope { .. }

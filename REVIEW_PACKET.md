@@ -36,3 +36,14 @@
 1. **LOW-1 (RESOLVED in `3b889f6`) — Portal/PipeWire logical size fallback:** Falls back to frame pixels (`to_logical`) when stream logical size is absent or zero.
 2. **LOW-2 (RESOLVED in `3b889f6`) — macOS monitor enumeration:** `MacCapture` caches `Monitor` handles across frames.
 3. **LOW-3 (RESOLVED in `a663b74`) — Sliding step-up window & HTTPS cookie flag:** `origin_is_https` parses scheme case-insensitively (`Url::parse`); valid viewer WS connections slide `stepup_verified_at` forward via `refresh_stepup_grant` without reviving expired grants.
+
+## Second-Pass Pre-Merge Audit (`@staff-adversarial-reviewer` on `a663b74..9a97bcc`)
+All 7 additional findings were resolved and verified after the latest edits:
+1. **HIGH — `release.yml` dispatch tag & bash interpolation:** Switched to `env:` (`EVENT_NAME`, `INPUT_TAG`) so `workflow_dispatch` uses `inputs.tag` (default `snapshot`) instead of `GITHUB_REF_NAME`.
+2. **HIGH — `ci.yml` Playwright Chromium system deps:** Updated `npx playwright install chromium` to `npx playwright install --with-deps chromium` for `ubuntu-24.04`.
+3. **MEDIUM — Unauthenticated `login/start` ceremony starvation (`auth.rs`):** Partitioned `Authenticate` ceremonies from `Register`/`Stepup` quotas in `has_ceremony_capacity` + unit test `unauth_login_ceremonies_do_not_starve_authenticated_ceremonies`.
+4. **MEDIUM — Stale `AgentStatusUpdate` reconnect race (`relay.rs`):** Added `biased;` to `handle_agent_socket` `select!` (`shutdown_rx.changed()` first) and verified `live_agents` `conn_id` before updating `online_devices`.
+5. **MEDIUM — macOS hot-unplug / `can_probe_unattended` (`capture.rs`, `macos.rs`):** `MacCapture::refresh` re-syncs monitor handles and display dimensions; `can_probe_unattended` returns `true` for macOS desktop feature builds.
+6. **MEDIUM — Service relative `--config` path (`service.rs`):** Added `resolve_service_paths` canonicalizing `config_path` alongside `bin_path` + unit test `test_resolve_service_paths_canonicalizes_relative_config`.
+7. **MINOR — WebSocket close reason length (`web/session.js`):** Added UTF-8 123-byte `truncateCloseReason` guard around `this.ws?.close(1000, ...)`.
+

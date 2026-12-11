@@ -244,11 +244,24 @@ impl AppState {
         self.pending_ceremonies.retain(|_, v| !v.is_expired());
     }
 
-    /// Stores a pending ceremony under a fresh ID, refusing when the bounded map is full of
-    /// unexpired ceremonies.
-    fn insert_ceremony(&self, ceremony: PendingCeremony) -> Result<String, AuthError> {
+    fn has_ceremony_capacity(&self, is_unauth: bool) -> bool {
         self.prune_expired_ceremonies();
-        if self.pending_ceremonies.len() >= self.limits.max_pending_ceremonies {
+        let count = self
+            .pending_ceremonies
+            .iter()
+            .filter(|entry| {
+                matches!(entry.value(), PendingCeremony::Authenticate { .. }) == is_unauth
+            })
+            .count();
+        count < self.limits.max_pending_ceremonies
+    }
+
+    /// Stores a pending ceremony under a fresh ID, partitioning unauthenticated login
+    /// ceremonies from authenticated register/step-up ceremonies so unauthenticated traffic
+    /// cannot exhaust authenticated ceremony capacity.
+    fn insert_ceremony(&self, ceremony: PendingCeremony) -> Result<String, AuthError> {
+        let is_unauth = matches!(ceremony, PendingCeremony::Authenticate { .. });
+        if !self.has_ceremony_capacity(is_unauth) {
             return Err(AuthError::ServiceUnavailable(
                 "too many pending WebAuthn ceremonies; try again later".to_string(),
             ));
@@ -1061,4 +1074,63 @@ async fn list_devices(
         })
         .collect();
     Ok(Json(items))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::SocketAddr;
+    use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn unauth_login_ceremonies_do_not_starve_authenticated_ceremonies() {
+        let dir = TempDir::new().unwrap();
+        let db = Database::open(&dir.path().join("desqlo.db")).await.unwrap();
+        let mut state = AppState::new(
+            db,
+            ServerConfig {
+                listen_addr: "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
+                db_path: dir.path().join("desqlo.db"),
+                rp_id: "localhost".to_string(),
+                rp_origin: "http://localhost:8090".to_string(),
+                require_stepup: true,
+            },
+        )
+        .unwrap();
+        state.limits.max_pending_ceremonies = 2;
+
+        let uid = Uuid::new_v4();
+        for i in 0..2 {
+            let (_, reg_state) = state
+                .webauthn
+                .start_securitykey_registration(uid, "admin", "admin", None, None, None)
+                .unwrap();
+            state
+                .insert_ceremony(PendingCeremony::Register {
+                    state: reg_state,
+                    user_id: uid.to_string(),
+                    label: format!("Key {i}"),
+                    created_at: Instant::now(),
+                })
+                .unwrap();
+        }
+
+        // Authenticated quota is now full, while unauthenticated login quota remains available.
+        assert!(!state.has_ceremony_capacity(false));
+        assert!(state.has_ceremony_capacity(true));
+
+        let (_, overflow) = state
+            .webauthn
+            .start_securitykey_registration(uid, "admin", "admin", None, None, None)
+            .unwrap();
+        let err = state
+            .insert_ceremony(PendingCeremony::Register {
+                state: overflow,
+                user_id: uid.to_string(),
+                label: "Overflow".to_string(),
+                created_at: Instant::now(),
+            })
+            .unwrap_err();
+        assert!(matches!(err, AuthError::ServiceUnavailable(_)), "{err}");
+    }
 }

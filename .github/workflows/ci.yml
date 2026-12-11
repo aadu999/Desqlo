@@ -48,7 +48,7 @@ jobs:
         run: |
           cd tests/e2e
           npm ci --no-audit --no-fund
-          npx playwright install chromium
+          npx playwright install --with-deps chromium
           cd ../..
           DESQLO_E2E_CHANNEL="" tests/e2e/run.sh
       - name: Upload Playwright report on failure

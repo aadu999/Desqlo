@@ -46,8 +46,15 @@ jobs:
         run: cargo build --release --workspace --target ${{ matrix.target }}
       - name: Package archives
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
-          TAG="${GITHUB_REF_NAME:-${{ github.event.inputs.tag || 'snapshot' }}}"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            TAG="${INPUT_TAG:-snapshot}"
+          else
+            TAG="$GITHUB_REF_NAME"
+          fi
           STAGE="dist/desqlo-${TAG}-${{ matrix.target }}"
           mkdir -p "$STAGE"
           cp "target/${{ matrix.target }}/release/desqlo-server" "$STAGE/"

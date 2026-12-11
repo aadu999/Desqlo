@@ -80,11 +80,20 @@ fn run(cmd: &mut Command) -> Result<()> {
     Ok(())
 }
 
-/// Installs and starts the per-user service. Returns the written unit/plist path.
-pub fn install_user_service(bin_path: &Path, config_path: &Path) -> Result<PathBuf> {
-    let bin_path = bin_path
+/// Canonicalizes binary and config paths so service managers never see relative `--config` args.
+fn resolve_service_paths(bin_path: &Path, config_path: &Path) -> Result<(PathBuf, PathBuf)> {
+    let bin = bin_path
         .canonicalize()
         .with_context(|| format!("resolving {}", bin_path.display()))?;
+    let cfg = config_path
+        .canonicalize()
+        .with_context(|| format!("resolving {}", config_path.display()))?;
+    Ok((bin, cfg))
+}
+
+/// Installs and starts the per-user service. Returns the written unit/plist path.
+pub fn install_user_service(bin_path: &Path, config_path: &Path) -> Result<PathBuf> {
+    let (bin_path, config_path) = resolve_service_paths(bin_path, config_path)?;
 
     if cfg!(target_os = "macos") {
         let home = dirs::home_dir().ok_or_else(|| anyhow!("no home directory"))?;
@@ -92,7 +101,7 @@ pub fn install_user_service(bin_path: &Path, config_path: &Path) -> Result<PathB
         fs::create_dir_all(&dir)?;
         let plist = dir.join(format!("{LAUNCHD_LABEL}.plist"));
         let log = home.join("Library/Logs/desqlo-agent.log");
-        fs::write(&plist, render_launchd_plist(&bin_path, config_path, &log))?;
+        fs::write(&plist, render_launchd_plist(&bin_path, &config_path, &log))?;
         let _ = Command::new("launchctl").arg("unload").arg(&plist).status();
         run(Command::new("launchctl").arg("load").arg("-w").arg(&plist))?;
         Ok(plist)
@@ -102,7 +111,7 @@ pub fn install_user_service(bin_path: &Path, config_path: &Path) -> Result<PathB
             .join("systemd/user");
         fs::create_dir_all(&dir)?;
         let unit = dir.join(SYSTEMD_UNIT_NAME);
-        fs::write(&unit, render_systemd_unit(&bin_path, config_path))?;
+        fs::write(&unit, render_systemd_unit(&bin_path, &config_path))?;
         run(Command::new("systemctl").args(["--user", "daemon-reload"]))?;
         run(Command::new("systemctl").args(["--user", "enable", "--now", SYSTEMD_UNIT_NAME]))?;
         Ok(unit)
@@ -128,5 +137,20 @@ mod tests {
         );
         assert!(plist.contains("<string>/Applications/A&amp;B/agent</string>"));
         assert!(plist.contains(LAUNCHD_LABEL));
+    }
+
+    #[test]
+    fn test_resolve_service_paths_canonicalizes_relative_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("desqlo-agent");
+        let cfg = dir.path().join("agent.json");
+        fs::write(&bin, b"").unwrap();
+        fs::write(&cfg, b"{}").unwrap();
+
+        let rel_cfg = dir.path().join(".").join("agent.json");
+        let (abs_bin, abs_cfg) = resolve_service_paths(&bin, &rel_cfg).unwrap();
+        assert!(abs_bin.is_absolute());
+        assert!(abs_cfg.is_absolute());
+        assert!(!abs_cfg.to_string_lossy().contains("/./"));
     }
 }
