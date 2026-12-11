@@ -54,6 +54,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "aether-mcp"
+version = "0.1.0"
+dependencies = [
+ "aether-state",
+ "anyhow",
+ "axum",
+ "base64 0.23.1",
+ "clap",
+ "desqlo-agent",
+ "desqlo-proto",
+ "desqlo-server",
+ "futures-util",
+ "getrandom 0.4.4",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "ureq",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "aether-state"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1037,6 +1070,7 @@ dependencies = [
 name = "desqlo-agent"
 version = "0.1.0"
 dependencies = [
+ "aether-state",
  "anyhow",
  "ashpd",
  "axum",

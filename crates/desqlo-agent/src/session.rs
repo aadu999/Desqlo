@@ -655,6 +655,8 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::UnboundedReceive
         streamer: None,
     };
     let files = FilesHandler::default();
+    let mut aether =
+        crate::aether::AetherRuntime::new(Arc::new(crate::semantic::SystemSemanticObserver));
     let caps = capabilities(desktop.is_some());
     let displays = desktop.as_ref().map(|d| d.displays()).unwrap_or_default();
 
@@ -677,6 +679,7 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::UnboundedReceive
                 "hostname": ctx.hostname,
                 "os": local_os(),
                 "capabilities": caps,
+                "extensions": ["aether.semantic.v1", "aether.action.v1"],
                 "displays": displays,
             }),
         )
@@ -686,7 +689,7 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::UnboundedReceive
         tokio::select! {
             packet = inbound.recv() => {
                 let Some(packet) = packet else { break };
-                handle_packet(&ctx, &mut res.shells, &files, desktop.as_ref(), &screen_tx, packet).await;
+                handle_packet(&ctx, &mut res.shells, &files, &mut aether, desktop.as_ref(), &screen_tx, packet).await;
             }
             Some(event) = shell_rx.recv() => {
                 let packet = match event {
@@ -708,6 +711,7 @@ async fn handle_packet(
     ctx: &SessionContext,
     shells: &mut ShellManager,
     files: &FilesHandler,
+    aether: &mut crate::aether::AetherRuntime,
     desktop: Option<&DesktopHandle>,
     screen_tx: &mpsc::UnboundedSender<ScreenCmd>,
     packet: FramePacket,
@@ -733,6 +737,7 @@ async fn handle_packet(
             }
         }
         Channel::Input => {
+            aether.on_human_input();
             if let Some(d) = desktop {
                 handle_input(d.input.as_ref(), &packet);
             }
@@ -754,6 +759,11 @@ async fn handle_packet(
             if let Some(cmd) = cmd {
                 let _ = screen_tx.send(cmd);
             }
+        }
+        Channel::Semantic | Channel::Action => {
+            aether
+                .handle_packet(&ctx.sender, shells, desktop, packet)
+                .await;
         }
     }
 }

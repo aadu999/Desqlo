@@ -1,0 +1,245 @@
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+
+use aether_state::{
+    ActionCapability, ActionOperation, ActionRequest, ActionStatus, ControlMode, Precondition,
+    Provenance, Rect, SemanticNode, WindowInfo,
+};
+use desqlo_agent::{
+    AetherRuntime, InputBackend, InputEvent, ObservedEnvironment, SemanticObserver, ShellManager,
+};
+use tokio::sync::mpsc;
+
+#[derive(Default)]
+struct RecordingInput {
+    events: Mutex<Vec<InputEvent>>,
+}
+
+impl InputBackend for RecordingInput {
+    fn send(&self, event: InputEvent) {
+        self.events.lock().unwrap().push(event);
+    }
+}
+
+struct MockObserver {
+    state: Mutex<ObservedEnvironment>,
+}
+
+impl MockObserver {
+    fn new(env: ObservedEnvironment) -> Self {
+        Self {
+            state: Mutex::new(env),
+        }
+    }
+
+    fn set(&self, env: ObservedEnvironment) {
+        *self.state.lock().unwrap() = env;
+    }
+}
+
+impl SemanticObserver for MockObserver {
+    fn observe(&self) -> Pin<Box<dyn Future<Output = ObservedEnvironment> + Send + '_>> {
+        let obs = self.state.lock().unwrap().clone();
+        Box::pin(async move { obs })
+    }
+}
+
+fn env_with_window(win_id: &str, app: &str, btn_enabled: bool) -> ObservedEnvironment {
+    ObservedEnvironment {
+        active_app: Some(app.into()),
+        focused_window_id: Some(win_id.into()),
+        windows: vec![WindowInfo {
+            id: win_id.into(),
+            app_id: app.into(),
+            title: app.into(),
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 1280,
+                height: 720,
+            },
+            focused: true,
+            pid: Some(100),
+            display_idx: Some(0),
+        }],
+        nodes: vec![SemanticNode {
+            id: "btn-submit".into(),
+            window_id: win_id.into(),
+            role: "push_button".into(),
+            name: "Submit".into(),
+            value: None,
+            bounds: Some(Rect {
+                x: 100,
+                y: 100,
+                width: 80,
+                height: 40,
+            }),
+            focused: false,
+            enabled: btn_enabled,
+            actions: vec!["click".into()],
+            parent_id: None,
+        }],
+        provenance: Provenance::Accessibility,
+    }
+}
+
+#[tokio::test]
+async fn test_aether_runtime_preconditions_idempotency_and_human_takeover() {
+    let observer = Arc::new(MockObserver::new(env_with_window("win-1", "Editor", true)));
+    let mut rt = AetherRuntime::new(observer.clone());
+    let (shell_tx, _shell_rx) = mpsc::unbounded_channel();
+    let mut shells = ShellManager::new(shell_tx);
+    let input = RecordingInput::default();
+
+    // 1. Initial observation bumps revision from 1 -> 2.
+    let delta = rt.refresh().await;
+    assert_eq!(delta.to_revision.0, 2);
+
+    // 2. Without an AgentOnly lease, DesktopInput action is rejected cleanly.
+    let denied = rt
+        .execute_action(
+            ActionRequest {
+                action_id: "act-1".into(),
+                principal_id: "agent-a".into(),
+                session_id: "sess-1".into(),
+                task_id: None,
+                expected_revision: Some(2),
+                preconditions: vec![],
+                capability: ActionCapability::DesktopInput,
+                operation: ActionOperation::ClickRectCenter {
+                    display_idx: 0,
+                    bounds: Rect {
+                        x: 100,
+                        y: 100,
+                        width: 80,
+                        height: 40,
+                    },
+                },
+                idempotency_key: "idem-1".into(),
+                timeout_ms: 1000,
+            },
+            &mut shells,
+            Some(&input),
+        )
+        .await;
+    assert_eq!(denied.status, ActionStatus::LeaseDenied);
+    assert!(input.events.lock().unwrap().is_empty());
+
+    // 3. Expected revision mismatch returns PreconditionFailed and injects zero input.
+    let obs_stale = rt
+        .execute_action(
+            ActionRequest {
+                action_id: "act-stale".into(),
+                principal_id: "agent-a".into(),
+                session_id: "sess-1".into(),
+                task_id: None,
+                expected_revision: Some(99),
+                preconditions: vec![],
+                capability: ActionCapability::SemanticObserve,
+                operation: ActionOperation::ObserveSnapshot,
+                idempotency_key: "idem-stale".into(),
+                timeout_ms: 1000,
+            },
+            &mut shells,
+            Some(&input),
+        )
+        .await;
+    assert_eq!(obs_stale.status, ActionStatus::PreconditionFailed);
+
+    // Execute TerminalCommand against a real PTY shell and verify idempotency deduplication
+    shells.open("sh-1", 80, 24).unwrap();
+    let cmd_req = ActionRequest {
+        action_id: "act-sh".into(),
+        principal_id: "agent-a".into(),
+        session_id: "sess-1".into(),
+        task_id: None,
+        expected_revision: Some(2),
+        preconditions: vec![Precondition::FocusedWindowId {
+            window_id: "win-1".into(),
+        }],
+        capability: ActionCapability::TerminalExecute,
+        operation: ActionOperation::TerminalCommand {
+            shell_id: "sh-1".into(),
+            command: "echo AETHER_OK".into(),
+        },
+        idempotency_key: "idem-sh-1".into(),
+        timeout_ms: 1000,
+    };
+    let res1 = rt
+        .execute_action(cmd_req.clone(), &mut shells, Some(&input))
+        .await;
+    assert_eq!(res1.status, ActionStatus::Succeeded);
+    assert!(res1.verification.verified);
+
+    // Even if window focus changes now, replaying the same idempotency key returns the cached Succeeded result
+    observer.set(env_with_window("win-2", "Browser", false));
+    let res2 = rt.execute_action(cmd_req, &mut shells, Some(&input)).await;
+    assert_eq!(res2.status, ActionStatus::Succeeded);
+    assert_eq!(res2.action_id, "act-sh");
+
+    // Clean up shell
+    shells.close("sh-1");
+
+    // Acquire AgentOnly lease -> ClickRectCenter executes -> on_human_input() revokes -> subsequent click is LeaseDenied!
+    rt.acquire_lease("agent-a", ControlMode::AgentOnly, 10_000)
+        .unwrap();
+    let click_ok = rt
+        .execute_action(
+            ActionRequest {
+                action_id: "act-click-1".into(),
+                principal_id: "agent-a".into(),
+                session_id: "sess-1".into(),
+                task_id: None,
+                expected_revision: Some(3),
+                preconditions: vec![],
+                capability: ActionCapability::DesktopInput,
+                operation: ActionOperation::ClickRectCenter {
+                    display_idx: 0,
+                    bounds: Rect {
+                        x: 100,
+                        y: 100,
+                        width: 80,
+                        height: 40,
+                    },
+                },
+                idempotency_key: "idem-click-1".into(),
+                timeout_ms: 1000,
+            },
+            &mut shells,
+            Some(&input),
+        )
+        .await;
+    assert_eq!(click_ok.status, ActionStatus::Succeeded);
+    assert_eq!(input.events.lock().unwrap().len(), 3); // move + button down + button up
+
+    rt.on_human_input();
+    assert_eq!(rt.lease().mode, ControlMode::HumanOnly);
+    let click_denied = rt
+        .execute_action(
+            ActionRequest {
+                action_id: "act-click-2".into(),
+                principal_id: "agent-a".into(),
+                session_id: "sess-1".into(),
+                task_id: None,
+                expected_revision: None,
+                preconditions: vec![],
+                capability: ActionCapability::DesktopInput,
+                operation: ActionOperation::ClickRectCenter {
+                    display_idx: 0,
+                    bounds: Rect {
+                        x: 100,
+                        y: 100,
+                        width: 80,
+                        height: 40,
+                    },
+                },
+                idempotency_key: "idem-click-2".into(),
+                timeout_ms: 1000,
+            },
+            &mut shells,
+            Some(&input),
+        )
+        .await;
+    assert_eq!(click_denied.status, ActionStatus::LeaseDenied);
+}
