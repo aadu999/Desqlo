@@ -17,7 +17,9 @@
 - ⚠️ **Concurrent writer:** coordinated cleanly across `feat/desqlo-mvp`; verify `git status`/`git diff` before staging or pushing.
 - **Pushed:** `feat/desqlo-mvp` is on `origin` (PR link: https://github.com/aadu999/Desqlo/pull/new/feat/desqlo-mvp). Live desktop re-verified on the hardened server + agent.
 - **Known follow-ups (not verified):** macOS agent has never been compiled here (no Apple target) — build/test on the MacBook, incl. the main-thread input executor; rename has no home guard; per-IP login limit is effectively global behind cloudflared; relay viewer queue is message-count (not byte) based; web UI shows `not_a_file` as plain text.
-- **Not yet done:** live input injection test (moves the real mouse — needs user OK), open/merge PR `feat/desqlo-mvp` → `main` (`coderabbit` signed out; `gh` not installed).
+- **Packaging (`37f468f`):** `packaging/linux/` has the hicolor icon set, `desqlo-agent-launcher` (first-run enroll in a terminal; status/restart via notify-send), `.desktop` entries (Agent, Web Console), AppStream metainfo, `install-desktop.sh` (user/`--system`, `--uninstall`), `make-dist.sh` (shared by CI + local), server systemd unit + deb maintainer scripts. `cargo-deb` metadata in both crates. `.github/workflows/release.yml`: `v*` tag → Ubuntu 24.04 full build + 22.04 headless/server (libspa 0.10 fails on 22.04's PipeWire 0.3.48) + macOS tarballs → GitHub Release with SHA256SUMS. Local outputs land in `target/dist/`. Deb maintainer is a placeholder (`aadu999@users.noreply.github.com`).
+- **Agent health check (`436fa41`):** ended Mutter/portal capture sessions are detected every 5 s even without a viewer → advertise Shell+Files and re-probe.
+- **Not yet done:** cut first release tag (`git tag v0.1.0 && git push origin v0.1.0` — needs user OK, it publishes a public Release), live input injection test (moves the real mouse — needs user OK), open/merge PR `feat/desqlo-mvp` → `main` (`coderabbit` signed out; `gh` not installed).
 
 ## Progress Status
 - [x] **Task 1 (`desqlo-proto`)** — `0aab722`, `36ea971`, `a70f525`, `d7b2af1` (12/12 unit tests).
