@@ -580,6 +580,7 @@ async function openSettings() {
     enrollBtn.addEventListener("click", async () => {
       enrollBtn.disabled = true;
       try {
+        await ensureStepUp();
         await enrollSecurityKey(label.value.trim() || "Security key");
         toast("Security key enrolled.", "success");
         await render();
@@ -618,6 +619,7 @@ async function openSettings() {
                       onclick: async () => {
                         if (!(await confirmModal("Remove security key?", `Remove “${k.label}”? It will no longer be able to sign in or authorize sessions.`, { confirmLabel: "Remove", danger: true }))) return;
                         try {
+                          await ensureStepUp();
                           await api.deletePasskey(k.id);
                           await render();
                         } catch (err) {

@@ -144,7 +144,8 @@ async fn test_agent_auth_and_opaque_relay_and_takeover() {
         .await
         .unwrap();
 
-    let state = AppState::new(db.clone(), test_config(db_path, false)).unwrap();
+    let mut state = AppState::new(db.clone(), test_config(db_path, false)).unwrap();
+    state.limits.viewer_queue_capacity = 64;
     let app = build_app_router(state.clone());
 
     let mut sk_bytes = [0u8; 32];
@@ -544,8 +545,9 @@ async fn test_viewer_ws_requires_stepup_when_passkey_enrolled_and_serves_embedde
         other => panic!("expected HTTP 403 error, got {other:?}"),
     }
 
-    // Grant step-up -> viewer WS connects successfully
-    db.set_session_stepup_at(&session_id, Some(now_secs()))
+    // Grant step-up near the end of the 300s window -> viewer WS connects and slides window forward
+    let stale_ts = now_secs() - 250;
+    db.set_session_stepup_at(&session_id, Some(stale_ts))
         .await
         .unwrap();
     let mut req_with_stepup = format!("ws://{addr}/ws/viewer/{device_id}")
@@ -555,6 +557,16 @@ async fn test_viewer_ws_requires_stepup_when_passkey_enrolled_and_serves_embedde
         .headers_mut()
         .insert(header::COOKIE, cookie.parse().unwrap());
     let (mut viewer_ws, _) = connect_async(req_with_stepup).await.unwrap();
+    let refreshed = db
+        .get_valid_session(&session_id, now_secs())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        refreshed.stepup_verified_at.unwrap() > stale_ts,
+        "expected sliding step-up refresh beyond {stale_ts}, got {:?}",
+        refreshed.stepup_verified_at
+    );
     viewer_ws.close(None).await.unwrap();
 
     // Embedded web placeholder served at GET /
@@ -590,6 +602,219 @@ async fn test_viewer_ws_requires_stepup_when_passkey_enrolled_and_serves_embedde
         .await
         .unwrap();
     assert_eq!(missing_api.status(), StatusCode::NOT_FOUND);
+
+    server_handle.abort();
+}
+
+#[tokio::test]
+async fn relay_hardening_session_id_bounds_mismatch_and_slow_viewer_eviction() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("desqlo.db");
+    let db = Database::open(&db_path).await.unwrap();
+    cli::init_admin(&db, "admin", "relay-hardening-pw")
+        .await
+        .unwrap();
+
+    let mut state = AppState::new(db.clone(), test_config(db_path, false)).unwrap();
+    state.limits.viewer_queue_capacity = 64;
+    let app = build_app_router(state.clone());
+
+    let mut sk_bytes = [0u8; 32];
+    getrandom::fill(&mut sk_bytes).unwrap();
+    let agent_sk = SigningKey::from_bytes(&sk_bytes);
+    let device_id = enroll_device(&app, &db, &agent_sk).await;
+    let cookie = login_cookie(&app, "admin", "relay-hardening-pw").await;
+    let (addr, server_handle) = spawn_test_server(state).await;
+
+    let (mut agent_ws, _) = connect_async(format!("ws://{addr}/ws/agent"))
+        .await
+        .unwrap();
+    let challenge = match decode_ws_wire(agent_ws.next().await.unwrap().unwrap()) {
+        RelayWireMsg::AgentAuthChallenge { nonce } => nonce,
+        other => panic!("expected challenge, got {other:?}"),
+    };
+    agent_ws
+        .send(encode_ws_wire(&RelayWireMsg::AgentAuthResponse {
+            device_id: device_id.clone(),
+            signature: sign_challenge(&agent_sk, &challenge),
+            capabilities: vec!["desktop".into()],
+            hostname: "hardbox".into(),
+            os: "linux".into(),
+            displays: vec![],
+        }))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if list_devices(&app, &cookie).await[0]["online"].as_bool() == Some(true) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let connect_viewer = || {
+        let mut req = format!("ws://{addr}/ws/viewer/{device_id}")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut()
+            .insert(header::COOKIE, cookie.parse().unwrap());
+        connect_async(req)
+    };
+
+    // 1. Oversized session_id (>255) is rejected without killing the agent.
+    {
+        let (mut v_bad, _) = connect_viewer().await.unwrap();
+        v_bad
+            .send(encode_ws_wire(&RelayWireMsg::OpenSession {
+                session_id: "a".repeat(256),
+                viewer_eph_pk: [0x11; 32],
+                session_nonce: [0x22; 16],
+            }))
+            .await
+            .unwrap();
+        let next = tokio::time::timeout(Duration::from_secs(2), v_bad.next())
+            .await
+            .expect("oversized session_id viewer should close");
+        assert!(matches!(
+            next,
+            None | Some(Ok(WsMessage::Close(_))) | Some(Err(_))
+        ));
+    }
+
+    // 2. Duplicate OpenSession closes prior session; mismatched RelayEnvelope closes viewer without killing agent.
+    {
+        let (mut v1, _) = connect_viewer().await.unwrap();
+        v1.send(encode_ws_wire(&RelayWireMsg::OpenSession {
+            session_id: "s1".into(),
+            viewer_eph_pk: [0x11; 32],
+            session_nonce: [0x22; 16],
+        }))
+        .await
+        .unwrap();
+        assert!(matches!(
+            decode_ws_wire(tokio::time::timeout(Duration::from_secs(2), agent_ws.next()).await.unwrap().unwrap().unwrap()),
+            RelayWireMsg::OpenSession { session_id, .. } if session_id == "s1"
+        ));
+
+        v1.send(encode_ws_wire(&RelayWireMsg::OpenSession {
+            session_id: "s2".into(),
+            viewer_eph_pk: [0x33; 32],
+            session_nonce: [0x44; 16],
+        }))
+        .await
+        .unwrap();
+        assert!(matches!(
+            decode_ws_wire(tokio::time::timeout(Duration::from_secs(2), agent_ws.next()).await.unwrap().unwrap().unwrap()),
+            RelayWireMsg::SessionClosed { session_id, .. } if session_id == "s1"
+        ));
+        assert!(matches!(
+            decode_ws_wire(tokio::time::timeout(Duration::from_secs(2), agent_ws.next()).await.unwrap().unwrap().unwrap()),
+            RelayWireMsg::OpenSession { session_id, .. } if session_id == "s2"
+        ));
+
+        // Mismatched RelayEnvelope for prior/foreign session "s1" is dropped cleanly without reaching agent
+        v1.send(encode_ws_wire(&RelayWireMsg::RelayEnvelope {
+            session_id: "s1".into(),
+            envelope: EncryptedEnvelope {
+                seq: 0,
+                ciphertext: vec![1, 2, 3],
+            },
+        }))
+        .await
+        .unwrap();
+        if let Ok(unexpected) =
+            tokio::time::timeout(Duration::from_millis(120), agent_ws.next()).await
+        {
+            panic!(
+                "foreign session_id envelope must not be forwarded to agent, got {unexpected:?}"
+            );
+        }
+
+        // Reusing a session_id ("s1") on the same viewer is rejected with policy close and closes "s2"
+        v1.send(encode_ws_wire(&RelayWireMsg::OpenSession {
+            session_id: "s1".into(),
+            viewer_eph_pk: [0x55; 32],
+            session_nonce: [0x66; 16],
+        }))
+        .await
+        .unwrap();
+        let next = tokio::time::timeout(Duration::from_secs(2), v1.next())
+            .await
+            .expect("reused session_id should close viewer");
+        assert!(matches!(
+            next,
+            None | Some(Ok(WsMessage::Close(_))) | Some(Err(_))
+        ));
+        assert!(matches!(
+            decode_ws_wire(tokio::time::timeout(Duration::from_secs(2), agent_ws.next()).await.unwrap().unwrap().unwrap()),
+            RelayWireMsg::SessionClosed { session_id, .. } if session_id == "s2"
+        ));
+    }
+
+    // 3. Stalled viewer does NOT block agent send loop; flooding triggers SessionClosed eviction.
+    {
+        let (mut v_slow, _) = connect_viewer().await.unwrap();
+        v_slow
+            .send(encode_ws_wire(&RelayWireMsg::OpenSession {
+                session_id: "s-slow".into(),
+                viewer_eph_pk: [0x55; 32],
+                session_nonce: [0x66; 16],
+            }))
+            .await
+            .unwrap();
+        assert!(matches!(
+            decode_ws_wire(tokio::time::timeout(Duration::from_secs(2), agent_ws.next()).await.unwrap().unwrap().unwrap()),
+            RelayWireMsg::OpenSession { session_id, .. } if session_id == "s-slow"
+        ));
+
+        // Do not read from v_slow; flood large binary frames from agent until relay evicts slow viewer.
+        let payload = vec![0xAA; 32 * 1024];
+        let evicted = tokio::time::timeout(Duration::from_secs(3), async {
+            for seq in 0..512u64 {
+                let bin = desqlo_proto::encode_binary_envelope(
+                    "s-slow",
+                    &EncryptedEnvelope {
+                        seq,
+                        ciphertext: payload.clone(),
+                    },
+                )
+                .unwrap();
+                agent_ws.send(WsMessage::Binary(bin.into())).await.unwrap();
+                while let Ok(Some(Ok(frame))) =
+                    tokio::time::timeout(Duration::from_millis(1), agent_ws.next()).await
+                {
+                    if let RelayWireMsg::SessionClosed { session_id, .. } = decode_ws_wire(frame)
+                        && session_id == "s-slow"
+                    {
+                        return true;
+                    }
+                }
+            }
+            loop {
+                match agent_ws.next().await {
+                    Some(Ok(frame)) => {
+                        if let RelayWireMsg::SessionClosed { session_id, .. } =
+                            decode_ws_wire(frame)
+                            && session_id == "s-slow"
+                        {
+                            return true;
+                        }
+                    }
+                    _ => return false,
+                }
+            }
+        })
+        .await;
+        assert_eq!(
+            evicted,
+            Ok(true),
+            "expected SessionClosed for evicted slow viewer without blocking agent"
+        );
+        let _ = v_slow.close(None).await;
+    }
 
     server_handle.abort();
 }

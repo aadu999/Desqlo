@@ -443,7 +443,7 @@ async fn test_auth_me_logout_passkeys_and_webauthn_challenges() {
         "preferred"
     );
 
-    // Insert a passkey and list/delete via /api/passkeys
+    // Insert a passkey and list via /api/passkeys
     db.insert_test_passkey("pk-del", "Backup Key", "cred-del", "{}")
         .await
         .unwrap();
@@ -465,6 +465,43 @@ async fn test_auth_me_logout_passkeys_and_webauthn_challenges() {
     assert_eq!(pk_arr.as_array().unwrap().len(), 1);
     assert!(pk_arr[0].get("cred_json").is_none());
 
+    // Once >=1 passkey exists and require_stepup=true, passkey management endpoints require step-up
+    let blocked_reg_start = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/webauthn/register/start")
+                .header(header::COOKIE, &cookie_pair)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "label": "Second Key" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(blocked_reg_start.status(), StatusCode::FORBIDDEN);
+
+    let blocked_del = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/api/passkeys/pk-del")
+                .header(header::COOKIE, &cookie_pair)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(blocked_del.status(), StatusCode::FORBIDDEN);
+    assert_eq!(db.count_passkeys().await.unwrap(), 1);
+
+    // Grant step-up and retry passkey delete (then register/start with 0 passkeys)
+    let sid = extract_session_id(&cookie_pair);
+    db.set_session_stepup_at(&sid, Some(now_secs()))
+        .await
+        .unwrap();
+
     let del_pk = app
         .clone()
         .oneshot(
@@ -479,6 +516,21 @@ async fn test_auth_me_logout_passkeys_and_webauthn_challenges() {
         .unwrap();
     assert_eq!(del_pk.status(), StatusCode::OK);
     assert_eq!(db.count_passkeys().await.unwrap(), 0);
+
+    let allowed_reg_start = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/webauthn/register/start")
+                .header(header::COOKIE, &cookie_pair)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "label": "Second Key" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(allowed_reg_start.status(), StatusCode::OK);
 
     // Malformed agent enrollment key -> 400
     let tok = cli::add_device(&db, "bad-key-device").await.unwrap();
@@ -536,4 +588,77 @@ async fn test_auth_me_logout_passkeys_and_webauthn_challenges() {
         .await
         .unwrap();
     assert_eq!(post_logout_devices.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn test_https_cookie_case_insensitive_and_ceremony_cap() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("desqlo.db");
+    let db = Database::open(&db_path).await.unwrap();
+    cli::init_admin(&db, "admin", "secret-pass").await.unwrap();
+
+    let state = AppState::new(
+        db.clone(),
+        test_config(db_path, "HTTPS://dv.adarsh.one", false),
+    )
+    .unwrap();
+    let max_ceremonies = state.limits.max_pending_ceremonies;
+    let app = build_auth_router(state);
+
+    let login_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/login/password")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "username": "admin", "password": "secret-pass" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(login_res.status(), StatusCode::OK);
+    let set_cookie = login_res
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(set_cookie.contains("; Secure"), "cookie={set_cookie}");
+    let cookie_pair = extract_cookie_pair(set_cookie);
+
+    for i in 0..max_ceremonies {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/auth/webauthn/register/start")
+                    .header(header::COOKIE, &cookie_pair)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({ "label": format!("Key {i}") }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "failed at ceremony #{i}");
+    }
+
+    let overflow = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/webauthn/register/start")
+                .header(header::COOKIE, &cookie_pair)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "label": "Overflow" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(overflow.status(), StatusCode::SERVICE_UNAVAILABLE);
 }

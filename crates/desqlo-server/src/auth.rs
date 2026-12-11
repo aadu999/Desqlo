@@ -1,12 +1,14 @@
-use std::net::SocketAddr;
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
-use axum::extract::{FromRequestParts, Path as AxumPath, State};
+use axum::extract::{ConnectInfo, FromRequestParts, Path as AxumPath, State};
 use axum::http::header::{COOKIE, SET_COOKIE};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
@@ -16,7 +18,7 @@ use axum::{Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as B64_STD, URL_SAFE_NO_PAD as B64_URL};
 use dashmap::DashMap;
-use desqlo_proto::{DisplayInfo, ed25519_fingerprint};
+use desqlo_proto::{DisplayInfo, VerifyingKey, ed25519_fingerprint};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use url::Url;
@@ -45,6 +47,8 @@ pub enum AuthError {
     Conflict(String),
     #[error("service unavailable: {0}")]
     ServiceUnavailable(String),
+    #[error("too many requests: {0}")]
+    RateLimited(String),
     #[error("configuration error: {0}")]
     Config(String),
     #[error("database error: {0}")]
@@ -64,6 +68,7 @@ impl IntoResponse for AuthError {
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::Config(_) | Self::Db(_) | Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::Webauthn(_) => StatusCode::BAD_REQUEST,
         };
@@ -121,6 +126,85 @@ impl PendingCeremony {
     }
 }
 
+/// Resource limits for authentication and relay state. Defaults suit production; tests may
+/// shrink them on a fresh `AppState` before building routers.
+#[derive(Debug, Clone)]
+pub struct RuntimeLimits {
+    /// Maximum number of in-flight WebAuthn ceremonies across all clients.
+    pub max_pending_ceremonies: usize,
+    /// Failed password logins allowed per client IP within `login_failure_window`.
+    pub login_max_failures: u32,
+    pub login_failure_window: Duration,
+    /// Queued agent→viewer messages before a viewer is evicted as too slow.
+    pub viewer_queue_capacity: usize,
+    /// Queued viewer→agent messages before the viewer is closed for overrunning the agent.
+    pub agent_queue_capacity: usize,
+}
+
+impl Default for RuntimeLimits {
+    fn default() -> Self {
+        Self {
+            max_pending_ceremonies: 256,
+            login_max_failures: 10,
+            login_failure_window: Duration::from_secs(60),
+            // The agent sends one envelope per 64px tile with at most two frames in flight;
+            // two full 5K keyframes are ~7.2k tiles, so this only trips on a stalled viewer.
+            viewer_queue_capacity: 8192,
+            agent_queue_capacity: 1024,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct FailureWindow {
+    started: Instant,
+    failures: u32,
+}
+
+/// Fixed-window counter of failed password logins keyed by client IP (`None` when the peer
+/// address is unknown, e.g. when the router is not served with connect info).
+#[derive(Debug, Default)]
+pub struct LoginRateLimiter {
+    windows: Mutex<HashMap<Option<IpAddr>, FailureWindow>>,
+}
+
+impl LoginRateLimiter {
+    const PRUNE_THRESHOLD: usize = 1024;
+
+    /// Reserves one attempt for `key`, counted as a failure until [`Self::refund`] is called.
+    /// Counting up front bounds concurrent Argon2 work per key. Returns `false` when the key
+    /// has exhausted its failures for the current window.
+    fn try_begin_attempt(&self, key: Option<IpAddr>, limits: &RuntimeLimits) -> bool {
+        let mut guard = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.len() >= Self::PRUNE_THRESHOLD {
+            guard.retain(|_, w| w.started.elapsed() < limits.login_failure_window);
+        }
+        let window = guard.entry(key).or_insert(FailureWindow {
+            started: Instant::now(),
+            failures: 0,
+        });
+        if window.started.elapsed() >= limits.login_failure_window {
+            *window = FailureWindow {
+                started: Instant::now(),
+                failures: 0,
+            };
+        }
+        if window.failures >= limits.login_max_failures {
+            return false;
+        }
+        window.failures += 1;
+        true
+    }
+
+    /// Returns the attempt reserved by [`Self::try_begin_attempt`] after a successful login.
+    fn refund(&self, key: Option<IpAddr>) {
+        let mut guard = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(window) = guard.get_mut(&key) {
+            window.failures = window.failures.saturating_sub(1);
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub db: Database,
@@ -129,6 +213,8 @@ pub struct AppState {
     pub pending_ceremonies: Arc<DashMap<String, PendingCeremony>>,
     pub online_devices: Arc<DashMap<String, OnlineDeviceState>>,
     pub live_agents: Arc<DashMap<String, Arc<AgentConnection>>>,
+    pub limits: RuntimeLimits,
+    pub login_limiter: Arc<LoginRateLimiter>,
 }
 
 impl AppState {
@@ -149,11 +235,28 @@ impl AppState {
             pending_ceremonies: Arc::new(DashMap::new()),
             online_devices: Arc::new(DashMap::new()),
             live_agents: Arc::new(DashMap::new()),
+            limits: RuntimeLimits::default(),
+            login_limiter: Arc::new(LoginRateLimiter::default()),
         })
     }
 
     fn prune_expired_ceremonies(&self) {
         self.pending_ceremonies.retain(|_, v| !v.is_expired());
+    }
+
+    /// Stores a pending ceremony under a fresh ID, refusing when the bounded map is full of
+    /// unexpired ceremonies.
+    fn insert_ceremony(&self, ceremony: PendingCeremony) -> Result<String, AuthError> {
+        self.prune_expired_ceremonies();
+        if self.pending_ceremonies.len() >= self.limits.max_pending_ceremonies {
+            return Err(AuthError::ServiceUnavailable(
+                "too many pending WebAuthn ceremonies; try again later".to_string(),
+            ));
+        }
+        let ceremony_id = Uuid::new_v4().to_string();
+        self.pending_ceremonies
+            .insert(ceremony_id.clone(), ceremony);
+        Ok(ceremony_id)
     }
 
     fn take_valid_ceremony(&self, ceremony_id: &str) -> Result<PendingCeremony, AuthError> {
@@ -218,32 +321,81 @@ pub async fn require_session(
     })
 }
 
-/// Returns `true` if step-up is disabled, zero passkeys are enrolled, or the session has a
-/// WebAuthn step-up verification timestamp within the last 300 seconds.
-pub async fn verify_stepup_grant(state: &AppState, session_id: &str) -> bool {
+/// An [`AuthenticatedSession`] that also satisfies the WebAuthn step-up policy
+/// ([`verify_stepup_grant`]); rejects with 403 otherwise.
+#[derive(Debug, Clone)]
+pub struct SteppedUpSession(pub AuthenticatedSession);
+
+impl FromRequestParts<AppState> for SteppedUpSession {
+    type Rejection = AuthError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let session = require_session(state, &parts.headers).await?;
+        if !verify_stepup_grant(state, &session.session_id).await {
+            return Err(stepup_required());
+        }
+        Ok(Self(session))
+    }
+}
+
+pub(crate) fn stepup_required() -> AuthError {
+    AuthError::Forbidden("WebAuthn step-up verification required".to_string())
+}
+
+/// Outcome of evaluating the step-up policy for a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepupStatus {
+    /// Step-up is disabled or no security keys are enrolled.
+    NotRequired,
+    /// The session holds an unexpired step-up grant.
+    Granted,
+    /// Step-up is required and the session has no valid grant.
+    Missing,
+}
+
+pub async fn stepup_status(state: &AppState, session_id: &str) -> StepupStatus {
     if !state.config.require_stepup {
-        return true;
+        return StepupStatus::NotRequired;
     }
 
     let passkey_count = match state.db.count_passkeys().await {
         Ok(c) => c,
-        Err(_) => return false,
+        Err(_) => return StepupStatus::Missing,
     };
     if passkey_count == 0 {
-        return true;
+        return StepupStatus::NotRequired;
     }
 
     let now = unix_now_secs();
     let Ok(Some(session)) = state.db.get_valid_session(session_id, now).await else {
-        return false;
+        return StepupStatus::Missing;
     };
 
     match session.stepup_verified_at {
-        Some(ts) => {
-            let elapsed = now.saturating_sub(ts);
-            now >= ts && elapsed <= STEPUP_WINDOW_SECS
+        Some(ts) if now >= ts && now.saturating_sub(ts) <= STEPUP_WINDOW_SECS => {
+            StepupStatus::Granted
         }
-        None => false,
+        _ => StepupStatus::Missing,
+    }
+}
+
+/// Returns `true` if step-up is disabled, zero passkeys are enrolled, or the session has a
+/// WebAuthn step-up verification timestamp within the last 300 seconds.
+pub async fn verify_stepup_grant(state: &AppState, session_id: &str) -> bool {
+    stepup_status(state, session_id).await != StepupStatus::Missing
+}
+
+/// Slides an existing step-up grant forward to now. Callers must only use this for a session
+/// that was just verified as [`StepupStatus::Granted`] (or was admitted under such a grant).
+pub(crate) async fn refresh_stepup_grant(state: &AppState, session_id: &str) {
+    let now = unix_now_secs();
+    if let Ok(Some(session)) = state.db.get_valid_session(session_id, now).await
+        && session.stepup_verified_at.is_some()
+    {
+        let _ = state.db.set_session_stepup_at(session_id, Some(now)).await;
     }
 }
 
@@ -266,6 +418,53 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
     Argon2::default()
         .verify_password(password.as_bytes(), &parsed)
         .is_ok()
+}
+
+/// Precomputed hash used to spend equal Argon2 time on unknown usernames.
+fn dummy_password_hash() -> &'static str {
+    static DUMMY: OnceLock<String> = OnceLock::new();
+    DUMMY.get_or_init(|| hash_password("desqlo-timing-equalizer").unwrap_or_default())
+}
+
+/// Runs Argon2 verification on the blocking pool. With `hash == None` a dummy hash is verified
+/// so unknown usernames take as long as wrong passwords; the result is then always `false`.
+async fn verify_password_off_runtime(password: String, hash: Option<String>) -> bool {
+    tokio::task::spawn_blocking(move || match hash {
+        Some(h) => verify_password(&password, &h),
+        None => {
+            let _ = verify_password(&password, dummy_password_hash());
+            false
+        }
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// Peer IP from `ConnectInfo`, when the server is run with
+/// `into_make_service_with_connect_info`.
+struct ClientIp(Option<IpAddr>);
+
+impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        Ok(Self(
+            parts
+                .extensions
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|ci| ci.0.ip()),
+        ))
+    }
+}
+
+fn origin_is_https(rp_origin: &str) -> bool {
+    match Url::parse(rp_origin.trim()) {
+        Ok(url) => url.scheme() == "https",
+        Err(_) => rp_origin
+            .trim()
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("https://")),
+    }
 }
 
 fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -291,7 +490,7 @@ fn build_session_cookie(
     value: &str,
     max_age: i64,
 ) -> Result<HeaderValue, AuthError> {
-    let secure = if rp_origin.starts_with("https://") {
+    let secure = if origin_is_https(rp_origin) {
         "; Secure"
     } else {
         ""
@@ -344,17 +543,26 @@ struct LoginResponse {
 
 async fn login_password(
     State(state): State<AppState>,
+    ClientIp(client_ip): ClientIp,
     Json(req): Json<PasswordLoginRequest>,
 ) -> Result<Response, AuthError> {
-    let user = state
-        .db
-        .get_admin_by_username(&req.username)
-        .await?
-        .ok_or_else(|| AuthError::Unauthorized("invalid credentials".to_string()))?;
-
-    if !verify_password(&req.password, &user.password_hash) {
-        return Err(AuthError::Unauthorized("invalid credentials".to_string()));
+    if !state
+        .login_limiter
+        .try_begin_attempt(client_ip, &state.limits)
+    {
+        return Err(AuthError::RateLimited(
+            "too many failed login attempts; try again later".to_string(),
+        ));
     }
+
+    let user = state.db.get_admin_by_username(&req.username).await?;
+    let stored_hash = user.as_ref().map(|u| u.password_hash.clone());
+    let password_ok = verify_password_off_runtime(req.password, stored_hash).await;
+
+    let Some(user) = user.filter(|_| password_ok) else {
+        return Err(AuthError::Unauthorized("invalid credentials".to_string()));
+    };
+    state.login_limiter.refund(client_ip);
 
     let session = state
         .db
@@ -410,8 +618,6 @@ async fn webauthn_login_start(
     State(state): State<AppState>,
     req: Option<Json<WebauthnLoginStartRequest>>,
 ) -> Result<Json<CeremonyStartResponse<RequestChallengeResponse>>, AuthError> {
-    state.prune_expired_ceremonies();
-
     let user = match req.and_then(|Json(r)| r.username) {
         Some(username) => state.db.get_admin_by_username(&username).await?,
         None => state.db.get_primary_admin().await?,
@@ -421,15 +627,11 @@ async fn webauthn_login_start(
     let keys = load_enrolled_security_keys(&state.db).await?;
 
     let (rcr, auth_state) = state.webauthn.start_securitykey_authentication(&keys)?;
-    let ceremony_id = Uuid::new_v4().to_string();
-    state.pending_ceremonies.insert(
-        ceremony_id.clone(),
-        PendingCeremony::Authenticate {
-            state: auth_state,
-            user_id: user.id,
-            created_at: Instant::now(),
-        },
-    );
+    let ceremony_id = state.insert_ceremony(PendingCeremony::Authenticate {
+        state: auth_state,
+        user_id: user.id,
+        created_at: Instant::now(),
+    })?;
 
     Ok(Json(CeremonyStartResponse {
         ceremony_id,
@@ -516,11 +718,9 @@ struct RegisterStartRequest {
 
 async fn webauthn_register_start(
     State(state): State<AppState>,
-    session: AuthenticatedSession,
+    SteppedUpSession(session): SteppedUpSession,
     req: Option<Json<RegisterStartRequest>>,
 ) -> Result<Json<CeremonyStartResponse<CreationChallengeResponse>>, AuthError> {
-    state.prune_expired_ceremonies();
-
     let user_uuid = Uuid::parse_str(&session.user_id)
         .map_err(|e| AuthError::Internal(format!("invalid user uuid: {e}")))?;
 
@@ -546,16 +746,12 @@ async fn webauthn_register_start(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "Security Key".to_string());
 
-    let ceremony_id = Uuid::new_v4().to_string();
-    state.pending_ceremonies.insert(
-        ceremony_id.clone(),
-        PendingCeremony::Register {
-            state: reg_state,
-            user_id: session.user_id,
-            label,
-            created_at: Instant::now(),
-        },
-    );
+    let ceremony_id = state.insert_ceremony(PendingCeremony::Register {
+        state: reg_state,
+        user_id: session.user_id,
+        label,
+        created_at: Instant::now(),
+    })?;
 
     Ok(Json(CeremonyStartResponse {
         ceremony_id,
@@ -580,7 +776,7 @@ struct PasskeySummary {
 
 async fn webauthn_register_finish(
     State(state): State<AppState>,
-    session: AuthenticatedSession,
+    SteppedUpSession(session): SteppedUpSession,
     Json(req): Json<RegisterFinishRequest>,
 ) -> Result<Json<PasskeySummary>, AuthError> {
     let PendingCeremony::Register {
@@ -649,20 +845,14 @@ async fn stepup_start(
     State(state): State<AppState>,
     session: AuthenticatedSession,
 ) -> Result<Json<CeremonyStartResponse<RequestChallengeResponse>>, AuthError> {
-    state.prune_expired_ceremonies();
-
     let keys = load_enrolled_security_keys(&state.db).await?;
 
     let (rcr, auth_state) = state.webauthn.start_securitykey_authentication(&keys)?;
-    let ceremony_id = Uuid::new_v4().to_string();
-    state.pending_ceremonies.insert(
-        ceremony_id.clone(),
-        PendingCeremony::Stepup {
-            state: auth_state,
-            session_id: session.session_id,
-            created_at: Instant::now(),
-        },
-    );
+    let ceremony_id = state.insert_ceremony(PendingCeremony::Stepup {
+        state: auth_state,
+        session_id: session.session_id,
+        created_at: Instant::now(),
+    })?;
 
     Ok(Json(CeremonyStartResponse {
         ceremony_id,
@@ -756,7 +946,7 @@ async fn list_passkeys(
 
 async fn delete_passkey(
     State(state): State<AppState>,
-    _session: AuthenticatedSession,
+    _session: SteppedUpSession,
     AxumPath(id): AxumPath<String>,
 ) -> Result<Json<serde_json::Value>, AuthError> {
     let deleted = state.db.delete_passkey(&id).await?;
@@ -794,6 +984,13 @@ async fn enroll_agent(
             v.len()
         ))
     })?;
+    let verifying_key = VerifyingKey::from_bytes(&pk_bytes)
+        .map_err(|_| AuthError::BadRequest("invalid Ed25519 public key".to_string()))?;
+    if verifying_key.is_weak() {
+        return Err(AuthError::BadRequest(
+            "weak (small-order) Ed25519 public key".to_string(),
+        ));
+    }
     let fingerprint = ed25519_fingerprint(&pk_bytes);
 
     let hostname = req.hostname.unwrap_or_default();

@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -18,6 +17,10 @@ pub enum DbError {
     Io(#[from] std::io::Error),
     #[error("entropy generation failed: {0}")]
     Entropy(String),
+    #[error(
+        "admin user '{0}' already exists; Desqlo supports a single owner (re-run with that username to reset its password)"
+    )]
+    AdminExists(String),
 }
 
 #[derive(Debug, Clone)]
@@ -143,8 +146,8 @@ impl Database {
             tokio::fs::create_dir_all(parent).await?;
         }
 
-        let path_str = path.to_string_lossy();
-        let opts = SqliteConnectOptions::from_str(&format!("sqlite://{path_str}"))?
+        let opts = SqliteConnectOptions::new()
+            .filename(path)
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
             .foreign_keys(true);
@@ -211,6 +214,8 @@ impl Database {
         Ok(())
     }
 
+    /// Creates the single owner account or updates its password. Fails with
+    /// [`DbError::AdminExists`] if an admin with a different username already exists.
     pub async fn upsert_admin(
         &self,
         username: &str,
@@ -218,6 +223,18 @@ impl Database {
     ) -> Result<AdminUser, DbError> {
         let now = unix_now_secs();
         let new_id = Uuid::new_v4().to_string();
+        let mut tx = self.pool.begin().await?;
+
+        let other: Option<(String,)> =
+            sqlx::query_as("SELECT username FROM admin_users WHERE username <> ? LIMIT 1")
+                .bind(username)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if let Some((existing,)) = other {
+            tx.rollback().await?;
+            return Err(DbError::AdminExists(existing));
+        }
+
         sqlx::query(
             r#"
             INSERT INTO admin_users (id, username, password_hash, created_at)
@@ -229,16 +246,17 @@ impl Database {
         .bind(username)
         .bind(password_hash)
         .bind(now)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
 
         let user = sqlx::query_as::<_, AdminUser>(
             "SELECT id, username, password_hash, created_at FROM admin_users WHERE username = ?",
         )
         .bind(username)
-        .fetch_one(&self.pool)
+        .fetch_one(&mut *tx)
         .await?;
 
+        tx.commit().await?;
         Ok(user)
     }
 

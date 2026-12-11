@@ -1,3 +1,4 @@
+use std::net::SocketAddr;
 use std::process::ExitCode;
 
 use clap::Parser;
@@ -42,9 +43,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
             let listener = TcpListener::bind(listen_addr).await?;
             println!("desqlo-server listening on http://{listen_addr}");
-            axum::serve(listener, app)
-                .with_graceful_shutdown(shutdown_signal())
-                .await?;
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(shutdown_signal())
+            .await?;
         }
     }
 
