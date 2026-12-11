@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 540" role="img" aria-label="Desqlo and Aether End-to-End Encrypted Architecture">
+  <defs>
+    <style>
+      .bg { fill: #0b0f17; }
+      .panel { fill: #121826; stroke: #2b3a58; stroke-width: 1.5; rx: 12; }
+      .panel-accent { fill: #131f33; stroke: #3b82f6; stroke-width: 1.8; rx: 12; }
+      .panel-aether { fill: #151b2b; stroke: #34d399; stroke-width: 1.8; rx: 12; }
+      .box { fill: #182033; stroke: #33415f; stroke-width: 1.2; rx: 8; }
+      .title { fill: #f1f5f9; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; font-size: 16px; font-weight: 700; }
+      .sub { fill: #94a3b8; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; font-size: 12px; }
+      .label { fill: #e2e8f0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; font-size: 13px; font-weight: 600; }
+      .mono { fill: #93c5fd; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
+      .green { fill: #6ee7b7; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
+      .warn { fill: #fcd34d; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; font-size: 12px; font-weight: 600; }
+      .arrow { stroke: #60a5fa; stroke-width: 2; fill: none; marker-end: url(#arr); }
+      .arrow-green { stroke: #34d399; stroke-width: 2.2; fill: none; stroke-dasharray: 6 4; marker-end: url(#arr-g); }
+      .arrow-bi { stroke: #34d399; stroke-width: 2.2; fill: none; stroke-dasharray: 6 4; marker-start: url(#arr-g-start); marker-end: url(#arr-g); }
+    </style>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"/>
+    </marker>
+    <marker id="arr-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+    <marker id="arr-g-start" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 10 1 L 0 5 L 10 9 z" fill="#34d399"/>
+    </marker>
+  </defs>
+
+  <rect width="1100" height="540" class="bg"/>
+  <text x="32" y="38" class="title" style="font-size:20px">Desqlo &amp; Aether — Unified Human + AI Remote Computing Architecture</text>
+  <text x="32" y="58" class="sub">Zero RustDesk runtime dependencies · Zero browser CDNs · Zero-knowledge relay (X25519 + Ed25519 + HKDF-SHA256 + AES-256-GCM)</text>
+
+  <!-- Left column: Operators -->
+  <rect x="32" y="84" width="285" height="175" class="panel-accent" rx="12"/>
+  <text x="50" y="112" class="title">Human Operator (Browser)</text>
+  <text x="50" y="131" class="sub">Zero-build ES modules + WebCrypto + Canvas</text>
+  <rect x="50" y="146" width="118" height="44" class="box" rx="8"/>
+  <text x="62" y="166" class="label">Desktop &amp; HUD</text>
+  <text x="62" y="181" class="mono">Ch 1 / Ch 8</text>
+  <rect x="180" y="146" width="118" height="44" class="box" rx="8"/>
+  <text x="192" y="166" class="label">Shell &amp; Files</text>
+  <text x="192" y="181" class="mono">Ch 3 / Ch 4</text>
+  <rect x="50" y="198" width="248" height="44" class="box" rx="8"/>
+  <text x="62" y="218" class="label">Aether Supervision &amp; Takeover</text>
+  <text x="62" y="233" class="green">Ch 6 Semantic · Ch 7 HUMAN_TAKEOVER</text>
+
+  <rect x="32" y="280" width="285" height="165" class="panel-aether" rx="12"/>
+  <text x="50" y="308" class="title">AI Agents (`aether-mcp`)</text>
+  <text x="50" y="327" class="sub">Claude Code · OpenCode · Codex · Antigravity</text>
+  <rect x="50" y="342" width="248" height="40" class="box" rx="8"/>
+  <text x="62" y="360" class="label">MCP JSON-RPC 2.0 (stdio)</text>
+  <text x="62" y="375" class="green">get_environment · observe_region</text>
+  <rect x="50" y="390" width="248" height="40" class="box" rx="8"/>
+  <text x="62" y="408" class="label">Leased Precondition Execution</text>
+  <text x="62" y="423" class="mono">acquire_lease · execute_action · PTY</text>
+
+  <!-- Center column: Cloudflare Tunnel + desqlo-server -->
+  <rect x="385" y="120" width="290" height="295" class="panel" rx="12"/>
+  <text x="405" y="148" class="title">Gateway (`desqlo-server`)</text>
+  <text x="405" y="167" class="sub">Self-hosted · Linux / macOS / Raspberry Pi</text>
+
+  <rect x="405" y="184" width="250" height="58" class="box" rx="8"/>
+  <text x="420" y="206" class="label">Cloudflare Tunnel / TLS Proxy</text>
+  <text x="420" y="222" class="mono">HTTPS :443 -&gt; 127.0.0.1:8090</text>
+  <text x="420" y="236" class="sub">Single-port WSS for viewers &amp; agents</text>
+
+  <rect x="405" y="254" width="250" height="70" class="box" rx="8"/>
+  <text x="420" y="275" class="label">Owner Auth &amp; Registry (SQLite)</text>
+  <text x="420" y="292" class="sub">Argon2id + FIDO2 / YubiKey WebAuthn</text>
+  <text x="420" y="308" class="mono">Ed25519 challenge-response devices</text>
+
+  <rect x="405" y="336" width="250" height="62" class="box" rx="8"/>
+  <text x="420" y="357" class="label">Opaque E2EE WebSocket Relay</text>
+  <text x="420" y="374" class="warn">Cannot decrypt frames, semantic</text>
+  <text x="420" y="389" class="warn">trees, shell I/O, or files</text>
+
+  <!-- Right column: Host Agent -->
+  <rect x="745" y="84" width="322" height="361" class="panel" rx="12"/>
+  <text x="765" y="112" class="title">Target Machine (`desqlo-agent`)</text>
+  <text x="765" y="131" class="sub">Ubuntu/Linux · macOS · Raspberry Pi arm64/armv7</text>
+
+  <rect x="765" y="148" width="282" height="66" class="box" rx="8"/>
+  <text x="780" y="168" class="label">Visual &amp; Input Plane</text>
+  <text x="780" y="185" class="sub">Mutter · XDG Portal/PipeWire · X11 · macOS</text>
+  <text x="780" y="201" class="mono">64x64 WebP/JPEG tiles · VisualCache + CopyRect</text>
+
+  <rect x="765" y="224" width="282" height="66" class="box" rx="8"/>
+  <text x="780" y="244" class="label">Semantic &amp; Accessibility Plane</text>
+  <text x="780" y="261" class="sub">Linux AT-SPI (`zbus`, 350ms cap) + Window tree</text>
+  <text x="780" y="277" class="green">Monotonic StateRevision · Degraded fallback</text>
+
+  <rect x="765" y="300" width="282" height="66" class="box" rx="8"/>
+  <text x="780" y="320" class="label">Execution Lease &amp; Audit Plane</text>
+  <text x="780" y="337" class="sub">ControlLease · Preconditions · FIFO Idempotency</text>
+  <text x="780" y="353" class="warn">Human input revokes agent lease instantly</text>
+
+  <rect x="765" y="376" width="282" height="52" class="box" rx="8"/>
+  <text x="780" y="396" class="label">Headless Capabilities (Always On)</text>
+  <text x="780" y="413" class="mono">PTY Login Shell ($SHELL) · &lt;=256 KiB Files</text>
+
+  <!-- Arrows -->
+  <path d="M 317 165 L 383 205" class="arrow"/>
+  <path d="M 317 362 L 383 220" class="arrow"/>
+  <path d="M 675 215 L 743 215" class="arrow"/>
+
+  <!-- End-to-End Encrypted Tunnel Banner -->
+  <rect x="32" y="465" width="1035" height="52" class="box" rx="10" style="stroke:#34d399;stroke-dasharray:5 4;fill:#0e1726"/>
+  <text x="540" y="489" text-anchor="middle" class="green" style="font-size:13px;font-weight:700">END-TO-END ENCRYPTED SESSION: Browser / aether-mcp &lt;====&gt; Agent (TOFU Fingerprint Pinning + HKDF-SHA256 + AES-256-GCM)</text>
+  <text x="540" y="507" text-anchor="middle" class="sub">Host authority enforced inside target agent · Outbound agent WebSocket requires zero open inbound firewall ports</text>
+</svg>

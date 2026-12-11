@@ -6,9 +6,12 @@ use aether_state::{
     ActionCapability, ActionOperation, ActionRequest, ActionStatus, ControlMode, Precondition,
     Provenance, Rect, SemanticNode, WindowInfo,
 };
+use desqlo_agent::session::DesktopHandle;
 use desqlo_agent::{
-    AetherRuntime, InputBackend, InputEvent, ObservedEnvironment, SemanticObserver, ShellManager,
+    AetherRuntime, CaptureBackend, InputBackend, InputEvent, ObservedEnvironment, RawFrame,
+    SemanticObserver, ShellManager,
 };
+use desqlo_proto::DisplayInfo;
 use tokio::sync::mpsc;
 
 #[derive(Default)]
@@ -242,4 +245,82 @@ async fn test_aether_runtime_preconditions_idempotency_and_human_takeover() {
         )
         .await;
     assert_eq!(click_denied.status, ActionStatus::LeaseDenied);
+}
+
+struct MockCapture;
+
+impl CaptureBackend for MockCapture {
+    fn displays(&self) -> Vec<DisplayInfo> {
+        vec![DisplayInfo {
+            index: 0,
+            name: "mock".into(),
+            width: 32,
+            height: 32,
+            is_primary: true,
+        }]
+    }
+
+    fn capture(&mut self, display_idx: u32) -> anyhow::Result<RawFrame> {
+        assert_eq!(display_idx, 0);
+        let rgba = [34u8, 139, 230, 255].repeat(32 * 32);
+        Ok(RawFrame {
+            width: 32,
+            height: 32,
+            rgba,
+        })
+    }
+}
+
+#[tokio::test]
+async fn test_observe_region_clamps_and_encodes_webp() {
+    let observer = Arc::new(MockObserver::new(env_with_window("win-1", "Editor", true)));
+    let mut rt = AetherRuntime::new(observer);
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let mut shells = ShellManager::new(tx);
+    let handle = DesktopHandle {
+        kind: "mock",
+        capture: Arc::new(Mutex::new(Box::new(MockCapture))),
+        input: Arc::new(RecordingInput::default()),
+    };
+
+    let res = rt
+        .execute_action_with_desktop(
+            ActionRequest {
+                action_id: "act-obs-region".into(),
+                principal_id: "mcp-observer".into(),
+                session_id: "sess-1".into(),
+                task_id: None,
+                expected_revision: None,
+                preconditions: vec![],
+                capability: ActionCapability::DesktopObserve,
+                operation: ActionOperation::ObserveRegion {
+                    display_idx: 0,
+                    bounds: Rect {
+                        x: 20,
+                        y: 24,
+                        width: 40,
+                        height: 40,
+                    },
+                },
+                idempotency_key: "idem-obs-1".into(),
+                timeout_ms: 1000,
+            },
+            &mut shells,
+            None,
+            Some(&handle),
+        )
+        .await;
+
+    assert_eq!(res.status, ActionStatus::Succeeded);
+    assert_eq!(
+        res.artifact_bounds,
+        Some(Rect {
+            x: 20,
+            y: 24,
+            width: 12,
+            height: 8,
+        })
+    );
+    let b64 = res.artifact_webp_b64.expect("webp base64 artifact");
+    assert!(!b64.is_empty());
 }

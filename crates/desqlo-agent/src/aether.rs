@@ -14,10 +14,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use aether_state::{
     ActionCapability, ActionOperation, ActionRequest, ActionResult, ActionStatus, AuditRecord,
-    ControlLease, ControlMode, EnvironmentGraph, IdempotencyJournal, Provenance, SemanticDelta,
-    SemanticQuery, VerificationEvidence, check_preconditions,
+    ControlLease, ControlMode, EnvironmentGraph, IdempotencyJournal, Provenance, Rect,
+    SemanticDelta, SemanticQuery, VerificationEvidence, check_preconditions,
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use desqlo_proto::{Channel, FramePacket, packet_kind};
+use image::ExtendedColorType;
+use image::codecs::webp::WebPEncoder;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -143,6 +146,8 @@ impl AetherRuntime {
                     let _ = self.refresh().await;
                     let snapshot = self.graph.snapshot();
                     let nodes = self.graph.query(&req.query);
+                    let audit_tail: Vec<AuditRecord> =
+                        self.audit_log.iter().rev().take(25).cloned().collect();
                     let _ = sender
                         .send_json(
                             Channel::Semantic,
@@ -152,6 +157,8 @@ impl AetherRuntime {
                                 "revision": snapshot.revision.0,
                                 "snapshot": snapshot,
                                 "nodes": nodes,
+                                "lease": &self.lease,
+                                "audit_log": audit_tail,
                             }),
                         )
                         .await;
@@ -208,7 +215,9 @@ impl AetherRuntime {
                 packet_kind::ACTION_REQUEST => {
                     if let Ok(req) = packet.parse_meta::<ActionRequest>() {
                         let input = desktop.map(|d| d.input.as_ref());
-                        let result = self.execute_action(req, shells, input).await;
+                        let result = self
+                            .execute_action_with_desktop(req, shells, input, desktop)
+                            .await;
                         let _ = sender
                             .send_json(
                                 Channel::Action,
@@ -229,6 +238,17 @@ impl AetherRuntime {
         req: ActionRequest,
         shells: &mut ShellManager,
         input: Option<&dyn InputBackend>,
+    ) -> ActionResult {
+        self.execute_action_with_desktop(req, shells, input, None)
+            .await
+    }
+
+    pub async fn execute_action_with_desktop(
+        &mut self,
+        req: ActionRequest,
+        shells: &mut ShellManager,
+        input: Option<&dyn InputBackend>,
+        desktop: Option<&DesktopHandle>,
     ) -> ActionResult {
         if let Some(cached) = self.journal.get(&req.idempotency_key) {
             return cached.clone();
@@ -256,6 +276,8 @@ impl AetherRuntime {
                     detail: "lease check failed before execution".to_string(),
                 },
                 observed_effects: Vec::new(),
+                artifact_webp_b64: None,
+                artifact_bounds: None,
             };
             self.record_audit(&req, false, &res, ts);
             return res;
@@ -275,6 +297,8 @@ impl AetherRuntime {
                     detail: err.to_string(),
                 },
                 observed_effects: Vec::new(),
+                artifact_webp_b64: None,
+                artifact_bounds: None,
             };
             self.record_audit(&req, false, &res, ts);
             return res;
@@ -293,7 +317,19 @@ impl AetherRuntime {
                     detail: format!("observed {} window(s)", snapshot.windows.len()),
                 },
                 observed_effects: vec!["snapshot_refreshed".into()],
+                artifact_webp_b64: None,
+                artifact_bounds: None,
             },
+            ActionOperation::ObserveRegion {
+                display_idx,
+                bounds,
+            } => Self::capture_region_webp(
+                &req.action_id,
+                snapshot.revision.0,
+                desktop,
+                *display_idx,
+                *bounds,
+            ),
             ActionOperation::ClickRectCenter {
                 display_idx,
                 bounds,
@@ -332,6 +368,8 @@ impl AetherRuntime {
                             detail: format!("clicked display {display_idx} at ({cx}, {cy})"),
                         },
                         observed_effects: vec![format!("mouse_click:{display_idx}:{cx},{cy}")],
+                        artifact_webp_b64: None,
+                        artifact_bounds: None,
                     }
                 } else {
                     Self::failed(
@@ -358,6 +396,8 @@ impl AetherRuntime {
                             detail: format!("typed {} chars", text.chars().count()),
                         },
                         observed_effects: vec!["text_typed".into()],
+                        artifact_webp_b64: None,
+                        artifact_bounds: None,
                     }
                 } else {
                     Self::failed(
@@ -386,6 +426,8 @@ impl AetherRuntime {
                             detail: format!("wrote {} bytes to shell '{shell_id}'", payload.len()),
                         },
                         observed_effects: vec![format!("terminal_write:{shell_id}")],
+                        artifact_webp_b64: None,
+                        artifact_bounds: None,
                     },
                     Err(err) => Self::failed(
                         &req.action_id,
@@ -418,6 +460,101 @@ impl AetherRuntime {
         res
     }
 
+    fn capture_region_webp(
+        action_id: &str,
+        revision: u64,
+        desktop: Option<&DesktopHandle>,
+        display_idx: u32,
+        bounds: Rect,
+    ) -> ActionResult {
+        let Some(handle) = desktop else {
+            return Self::failed(
+                action_id,
+                revision,
+                "desktop_unavailable",
+                "desktop capture backend is unavailable on this agent",
+            );
+        };
+        let frame = {
+            let Ok(mut cap) = handle.capture.lock() else {
+                return Self::failed(
+                    action_id,
+                    revision,
+                    "capture_lock_failed",
+                    "capture mutex poisoned",
+                );
+            };
+            match cap.capture(display_idx) {
+                Ok(f) => f,
+                Err(err) => {
+                    return Self::failed(action_id, revision, "capture_failed", &err.to_string());
+                }
+            }
+        };
+        if frame.width == 0 || frame.height == 0 {
+            return Self::failed(
+                action_id,
+                revision,
+                "empty_frame",
+                "captured display frame has zero dimensions",
+            );
+        }
+        let x0 = (bounds.x.max(0) as u32).min(frame.width.saturating_sub(1));
+        let y0 = (bounds.y.max(0) as u32).min(frame.height.saturating_sub(1));
+        let max_w = frame.width - x0;
+        let max_h = frame.height - y0;
+        let w = bounds.width.clamp(1, max_w.min(1920));
+        let h = bounds.height.clamp(1, max_h.min(1080));
+        let clamped = Rect {
+            x: x0 as i32,
+            y: y0 as i32,
+            width: w,
+            height: h,
+        };
+        let mut crop = Vec::with_capacity((w as usize) * (h as usize) * 4);
+        let stride = frame.width as usize * 4;
+        let row_bytes = w as usize * 4;
+        for row in y0..(y0 + h) {
+            let start = row as usize * stride + x0 as usize * 4;
+            let end = start + row_bytes;
+            if end > frame.rgba.len() {
+                return Self::failed(
+                    action_id,
+                    revision,
+                    "capture_bounds_invalid",
+                    "captured RGBA buffer smaller than expected dimensions",
+                );
+            }
+            crop.extend_from_slice(&frame.rgba[start..end]);
+        }
+        let mut webp = Vec::new();
+        if let Err(err) =
+            WebPEncoder::new_lossless(&mut webp).encode(&crop, w, h, ExtendedColorType::Rgba8)
+        {
+            return Self::failed(
+                action_id,
+                revision,
+                "encode_failed",
+                &format!("WebP encode error: {err}"),
+            );
+        }
+        ActionResult {
+            action_id: action_id.to_string(),
+            status: ActionStatus::Succeeded,
+            outcome_revision: revision,
+            error_code: None,
+            message: None,
+            verification: VerificationEvidence {
+                verified: true,
+                provenance: Provenance::VisualCapture,
+                detail: format!("captured region {w}x{h} at ({x0},{y0}) on display {display_idx}"),
+            },
+            observed_effects: vec![format!("region_captured:{display_idx}:{x0},{y0}:{w}x{h}")],
+            artifact_webp_b64: Some(B64.encode(webp)),
+            artifact_bounds: Some(clamped),
+        }
+    }
+
     fn failed(action_id: &str, revision: u64, code: &str, message: &str) -> ActionResult {
         ActionResult {
             action_id: action_id.to_string(),
@@ -431,6 +568,8 @@ impl AetherRuntime {
                 detail: message.to_string(),
             },
             observed_effects: Vec::new(),
+            artifact_webp_b64: None,
+            artifact_bounds: None,
         }
     }
 

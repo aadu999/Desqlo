@@ -5,6 +5,8 @@ Desqlo Aether extends the self-hosted Desqlo gateway and agent so both humans an
 - **Gateway (`desqlo-server`) remains blind**: semantic queries, control leases, action requests, terminal I/O, and file transfers travel inside encrypted envelopes alongside desktop pixels.
 - **No external dependencies**: `aether-mcp` connects directly to your self-hosted Desqlo server over HTTP + WebSocket and speaks MCP JSON-RPC 2.0 on `stdio`.
 
+![Desqlo & Aether Architecture](images/architecture.svg)
+
 ## Workspace Crates
 
 | Crate | Purpose |
@@ -72,6 +74,7 @@ Example MCP client configuration (`mcp_config.json` / `.mcp.json`):
 | `connect_device` | Pin fingerprint and perform X25519 + Ed25519 E2EE handshake with an online device. |
 | `get_environment` | Retrieve current `StateRevision`, `active_app`, `focused_window_id`, windows, and provenance. |
 | `query_accessibility` | Filter semantic nodes by `window_id`, `role`, or `name_contains` (max 256 nodes). |
+| `observe_region` | Capture a bounded lossless WebP screenshot crop around `{x, y, width, height}` without streaming the full screen. |
 | `acquire_lease` / `release_lease` | Manage agent desktop input lease (`agent_only`, `human_observing_agent`, `collaborative`). |
 | `execute_action` | Run leased, precondition-checked `observe_snapshot`, `click_rect_center`, `type_text`, or `terminal_command`. |
 | `terminal_execute` | Execute a command inside an interactive remote PTY shell and return captured output. |
@@ -92,3 +95,11 @@ cargo run -p aether-bench --release -- \
 ```
 
 Latest generated results live in [`research/results/sprint0-ablation.md`](../research/results/sprint0-ablation.md).
+
+![Aether Sprint 0 Bandwidth Ablation](images/aether-ablation.svg)
+
+## Browser Supervision Panel (`🤖 Aether` Tab)
+
+Human operators can inspect live `StateRevision`, `Provenance`, active windows, AT-SPI nodes, and recent agent `AuditRecord` entries directly inside the browser workspace, or click **✋ Take Over Control** to emit `HUMAN_TAKEOVER` on `Channel::Action`:
+
+![Desqlo Aether Supervision Panel](images/ui-aether.png)

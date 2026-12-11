@@ -32,6 +32,12 @@ pub enum Precondition {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum ActionOperation {
     ObserveSnapshot,
+    /// Captures a bounded pixel region of `display_idx` as a lossless WebP artifact
+    /// without streaming the full screen.
+    ObserveRegion {
+        display_idx: u32,
+        bounds: Rect,
+    },
     FocusWindow {
         window_id: String,
     },
@@ -98,6 +104,12 @@ pub struct ActionResult {
     pub verification: VerificationEvidence,
     #[serde(default)]
     pub observed_effects: Vec<String>,
+    /// Optional base64-encoded lossless WebP crop returned by `ObserveRegion`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_webp_b64: Option<String>,
+    /// Clamped pixel bounds corresponding to `artifact_webp_b64`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_bounds: Option<Rect>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
