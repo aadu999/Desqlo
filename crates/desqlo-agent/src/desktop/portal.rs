@@ -14,7 +14,7 @@ use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, S
 use desqlo_proto::DisplayInfo;
 use tokio::sync::mpsc;
 
-use super::pipewire::{FrameSlot, PipeWireCapture};
+use super::pipewire::{FrameSlot, PipeWireCapture, logical_size};
 use crate::capture::DesktopBackends;
 use crate::config::AgentConfig;
 use crate::input::{HeldInputs, InputBackend, InputEvent};
@@ -25,8 +25,9 @@ const CONSENT_TIMEOUT: Duration = Duration::from_secs(120);
 
 struct StreamTarget {
     node_id: u32,
-    /// Logical stream size reported by the portal (input coordinate space).
-    logical: (f64, f64),
+    /// Logical stream size reported by the portal (input coordinate space); `None` when
+    /// missing or zero, in which case the pointer maps 1:1 to frame pixels.
+    logical: Option<(f64, f64)>,
     slot: Arc<FrameSlot>,
 }
 
@@ -143,7 +144,7 @@ async fn start_session(config: &mut AgentConfig) -> Result<DesktopBackends> {
         let (w, h) = stream.size().unwrap_or((0, 0));
         targets.push(StreamTarget {
             node_id: stream.pipe_wire_node_id(),
-            logical: (f64::from(w.max(1)), f64::from(h.max(1))),
+            logical: logical_size(w, h),
             slot: Arc::default(),
         });
         displays.push(DisplayInfo {

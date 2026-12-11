@@ -7,13 +7,13 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow};
 use desqlo_proto::DisplayInfo;
 use pipewire as pw;
 use pw::spa;
 use pw::spa::pod::Pod;
 
-use crate::capture::{CaptureBackend, RawFrame};
+use crate::capture::{CaptureBackend, DesktopLost, RawFrame};
 
 /// Latest frame of one PipeWire stream, shared between the PipeWire thread and capture calls.
 #[derive(Default)]
@@ -31,18 +31,34 @@ impl FrameSlot {
     }
 
     /// Maps frame pixels to the stream's logical coordinate space (HiDPI scaling).
-    pub fn to_logical(&self, x: i32, y: i32, logical: (f64, f64)) -> (f64, f64) {
-        let (fw, fh) = self
-            .frame_size()
-            .unwrap_or((logical.0 as u32, logical.1 as u32));
-        (
-            f64::from(x) * logical.0 / f64::from(fw.max(1)),
-            f64::from(y) * logical.1 / f64::from(fh.max(1)),
-        )
+    pub fn to_logical(&self, x: i32, y: i32, logical: Option<(f64, f64)>) -> (f64, f64) {
+        map_to_logical(x, y, logical, self.frame_size())
     }
 
     pub fn mark_closed(&self) {
         self.closed.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Logical stream size reported by the compositor, or `None` when missing or degenerate.
+pub fn logical_size(width: i32, height: i32) -> Option<(f64, f64)> {
+    (width > 0 && height > 0).then(|| (f64::from(width), f64::from(height)))
+}
+
+/// Scales frame pixel `(x, y)` into logical coordinates. Without a usable logical size or
+/// frame size the mapping is 1:1 (frame pixels), never a collapse to `(0, 0)`.
+fn map_to_logical(
+    x: i32,
+    y: i32,
+    logical: Option<(f64, f64)>,
+    frame: Option<(u32, u32)>,
+) -> (f64, f64) {
+    match (logical, frame) {
+        (Some((lw, lh)), Some((fw, fh))) if fw > 0 && fh > 0 => (
+            f64::from(x) * lw / f64::from(fw),
+            f64::from(y) * lh / f64::from(fh),
+        ),
+        _ => (f64::from(x), f64::from(y)),
     }
 }
 
@@ -98,7 +114,7 @@ impl CaptureBackend for PipeWireCapture {
             .get(display_idx as usize)
             .ok_or_else(|| anyhow!("no display {display_idx}"))?;
         if slot.closed.load(Ordering::Relaxed) {
-            bail!("screen-cast stream closed");
+            return Err(DesktopLost("screen-cast stream closed".into()).into());
         }
         let guard = slot
             .frame
@@ -355,4 +371,68 @@ fn video_format_pod() -> Result<Vec<u8>> {
     .0
     .into_inner();
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_logical_mapping_falls_back_to_frame_pixels() {
+        assert_eq!(logical_size(0, 0), None);
+        assert_eq!(logical_size(1920, 0), None);
+        assert_eq!(logical_size(-1, 1080), None);
+        assert_eq!(logical_size(1280, 720), Some((1280.0, 720.0)));
+
+        // HiDPI: 2560x1440 frames of a 1280x720 logical stream.
+        let l = logical_size(1280, 720);
+        assert_eq!(
+            map_to_logical(2560, 1440, l, Some((2560, 1440))),
+            (1280.0, 720.0)
+        );
+        assert_eq!(map_to_logical(100, 50, l, Some((2560, 1440))), (50.0, 25.0));
+        // Missing stream size: use frame pixels 1:1 instead of pinning to (0, 0).
+        assert_eq!(
+            map_to_logical(800, 600, None, Some((1920, 1080))),
+            (800.0, 600.0)
+        );
+        // No frame yet (or a zero-sized one): 1:1 as well.
+        assert_eq!(map_to_logical(800, 600, l, None), (800.0, 600.0));
+        assert_eq!(map_to_logical(800, 600, l, Some((0, 0))), (800.0, 600.0));
+
+        let slot = FrameSlot::default();
+        assert_eq!(slot.to_logical(5, 7, None), (5.0, 7.0));
+        *slot.frame.lock().unwrap() = Some(RawFrame {
+            width: 2000,
+            height: 1000,
+            rgba: Vec::new(),
+        });
+        assert_eq!(
+            slot.to_logical(1000, 500, Some((1000.0, 500.0))),
+            (500.0, 250.0)
+        );
+        assert_eq!(slot.to_logical(1000, 500, None), (1000.0, 500.0));
+    }
+
+    #[test]
+    fn test_closed_slot_reports_desktop_lost() {
+        let slot: Arc<FrameSlot> = Arc::default();
+        *slot.frame.lock().unwrap() = Some(RawFrame {
+            width: 1,
+            height: 1,
+            rgba: vec![0; 4],
+        });
+        let (quit, _rx) = pw::channel::channel::<()>();
+        let mut capture = PipeWireCapture {
+            displays: Vec::new(),
+            slots: vec![slot.clone()],
+            quit,
+        };
+        assert!(capture.capture(0).is_ok());
+        let err = capture.capture(1).unwrap_err();
+        assert!(err.downcast_ref::<DesktopLost>().is_none());
+        slot.mark_closed();
+        let err = capture.capture(0).unwrap_err();
+        assert!(err.downcast_ref::<DesktopLost>().is_some(), "{err:#}");
+    }
 }

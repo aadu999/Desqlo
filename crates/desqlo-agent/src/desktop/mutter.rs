@@ -14,7 +14,7 @@ use tokio::sync::mpsc;
 use zbus::{Connection, Proxy};
 use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
-use super::pipewire::{FrameSlot, PipeWireCapture};
+use super::pipewire::{FrameSlot, PipeWireCapture, logical_size};
 use crate::capture::DesktopBackends;
 use crate::input::{HeldInputs, InputBackend, InputEvent};
 use crate::keymap::{char_to_keysym, unified_to_keysym};
@@ -43,7 +43,9 @@ struct MonitorDesc {
 struct StreamTarget {
     /// Mutter stream object path, used as the `stream` argument for absolute motion.
     path: String,
-    logical: (f64, f64),
+    /// Logical stream size (input coordinate space); `None` when missing or zero, in which
+    /// case the pointer maps 1:1 to frame pixels.
+    logical: Option<(f64, f64)>,
     slot: Arc<FrameSlot>,
 }
 
@@ -175,7 +177,7 @@ pub async fn probe() -> Result<DesktopBackends> {
         node_ids.push(node_id);
         targets.push(StreamTarget {
             path: stream_path.to_string(),
-            logical: (f64::from(w.max(1)), f64::from(h.max(1))),
+            logical: logical_size(w, h),
             slot: Arc::default(),
         });
         displays.push(DisplayInfo {

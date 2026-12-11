@@ -8,14 +8,15 @@ pub mod enroll;
 pub mod files;
 pub mod input;
 pub mod keymap;
+pub mod main_thread;
 pub mod service;
 pub mod session;
 pub mod shell;
 pub mod tile_encoder;
 
 pub use capture::{
-    CaptureBackend, DesktopBackends, DesktopEnv, RawFrame, capabilities, probe_desktop_backends,
-    probe_desktop_backends_with,
+    CaptureBackend, DesktopBackends, DesktopEnv, DesktopLost, RawFrame, capabilities,
+    probe_desktop_backends, probe_desktop_backends_with,
 };
 pub use config::AgentConfig;
 pub use enroll::enroll_agent;

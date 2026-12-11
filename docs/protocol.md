@@ -134,6 +134,7 @@ Every request carries a viewer-chosen `"req_id": u64`. The agent replies with ex
 
 `FILE_ERROR` meta: `{"req_id", "code", "message"}` where `code` ∈ `not_found`,
 `permission_denied`, `chunk_too_large`, `invalid_path`, `already_exists`, `not_a_directory`,
-`is_a_directory`, `invalid_request`, `io`.
+`is_a_directory`, `not_a_file` (READ_CHUNK/WRITE_CHUNK on a FIFO, socket, or device),
+`invalid_request`, `io`.
 
 Uploads: first chunk `truncate: true, offset: 0`, subsequent chunks `truncate: false` at increasing offsets.

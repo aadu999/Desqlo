@@ -3,7 +3,6 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,11 +15,11 @@ use desqlo_proto::{
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::json;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::capture::{CaptureBackend, DesktopBackends, DesktopEnv, capabilities};
+use crate::capture::{CaptureBackend, DesktopBackends, DesktopEnv, DesktopLost, capabilities};
 use crate::config::AgentConfig;
 use crate::enroll::{local_hostname, local_os};
 use crate::files::FilesHandler;
@@ -37,6 +36,20 @@ const MAX_FRAMES_IN_FLIGHT: usize = 2;
 const ACK_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_TYPED_TEXT: usize = 64 * 1024;
 const DESKTOP_REPROBE_INTERVAL: Duration = Duration::from_secs(60);
+/// Consecutive capture failures after which the desktop backend is dropped and re-probed.
+const MAX_CAPTURE_ERRORS: u32 = 50;
+const CAPTURE_RETRY_DELAY: Duration = Duration::from_millis(100);
+/// How long a closed session's dispatcher may wind down before it is aborted.
+const DISPATCHER_GRACE: Duration = Duration::from_secs(3);
+
+/// Notifications from session tasks to the connection loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RuntimeEvent {
+    /// Capabilities or displays changed; resend `AgentStatusUpdate`.
+    StatusChanged,
+    /// The desktop backend was dropped; advertise that and re-probe in the background.
+    DesktopLost,
+}
 
 /// Desktop backends shared between the runtime and the active session.
 #[derive(Clone)]
@@ -87,8 +100,10 @@ pub struct AgentRuntime {
     hostname: String,
     desktop: SharedDesktop,
     desktop_enabled: bool,
-    status_tx: mpsc::UnboundedSender<()>,
-    status_rx: mpsc::UnboundedReceiver<()>,
+    status_tx: mpsc::UnboundedSender<RuntimeEvent>,
+    status_rx: mpsc::UnboundedReceiver<RuntimeEvent>,
+    /// Background re-probe in flight; yields the (possibly rotated) portal restore token.
+    reprobe: Option<JoinHandle<Option<String>>>,
 }
 
 impl AgentRuntime {
@@ -104,7 +119,44 @@ impl AgentRuntime {
             desktop_enabled,
             status_tx,
             status_rx,
+            reprobe: None,
         })
+    }
+
+    /// Starts a background re-probe when the desktop is gone and probing needs no consent
+    /// dialog. Never blocks the connection loop.
+    fn maybe_spawn_reprobe(&mut self) {
+        if !self.desktop_enabled
+            || self.reprobe.is_some()
+            || current_desktop(&self.desktop).is_some()
+        {
+            return;
+        }
+        let mut config = self.config.clone();
+        let config_path = self.config_path.clone();
+        let shared = self.desktop.clone();
+        let status_tx = self.status_tx.clone();
+        self.reprobe = Some(tokio::spawn(async move {
+            let env = tokio::task::spawn_blocking(DesktopEnv::detect)
+                .await
+                .unwrap_or_else(|_| DesktopEnv::from_process());
+            if !crate::capture::can_probe_unattended(&env, &config).await {
+                return config.wayland_restore_token;
+            }
+            let before = config.wayland_restore_token.clone();
+            let found = crate::capture::probe_desktop_backends_with(&env, &mut config).await;
+            if config.wayland_restore_token != before
+                && let Err(err) = config.save(&config_path)
+            {
+                tracing::warn!("failed to persist portal restore token: {err:#}");
+            }
+            if let Some(b) = found {
+                tracing::info!("desktop backend recovered: {}", b.kind);
+                *shared.lock().unwrap_or_else(|e| e.into_inner()) = Some(b.into());
+                let _ = status_tx.send(RuntimeEvent::StatusChanged);
+            }
+            config.wayland_restore_token
+        }));
     }
 
     /// Probes GUI backends, persisting any new Wayland restore token.
@@ -274,21 +326,20 @@ impl AgentRuntime {
                         break Err(err);
                     }
                 }
-                Some(()) = self.status_rx.recv() => {
+                Some(event) = self.status_rx.recv() => {
+                    if event == RuntimeEvent::DesktopLost {
+                        self.maybe_spawn_reprobe();
+                    }
                     let (capabilities, displays) = status_of(&self.desktop);
                     let update = RelayWireMsg::AgentStatusUpdate { capabilities, displays };
                     if let Err(err) = send_wire(&mut ws_tx, &update).await {
                         break Err(err);
                     }
                 }
-                _ = reprobe.tick() => {
-                    if self.desktop_enabled && active.is_none() && current_desktop(&self.desktop).is_none() {
-                        let env = DesktopEnv::detect();
-                        let unattended_ok =
-                            crate::capture::can_probe_unattended(&env, &self.config).await;
-                        if unattended_ok && self.probe_desktop().await {
-                            let _ = self.status_tx.send(());
-                        }
+                _ = reprobe.tick() => self.maybe_spawn_reprobe(),
+                token = join_reprobe(&mut self.reprobe) => {
+                    if let Some(token) = token {
+                        self.config.wayland_restore_token = token;
                     }
                 }
             }
@@ -323,12 +374,7 @@ impl AgentRuntime {
         let cipher = SessionCipher::new_responder(agent_eph_sk, viewer_eph_pk, session_nonce)?;
         let (send, recv) = cipher.split();
 
-        let sender = SessionSender {
-            session_id: Arc::from(session_id),
-            cipher: Arc::new(tokio::sync::Mutex::new(send)),
-            out,
-            closed: Arc::new(AtomicBool::new(false)),
-        };
+        let sender = SessionSender::new(session_id, send, out);
         let (inbound_tx, inbound_rx) = mpsc::unbounded_channel();
         let ctx = SessionContext {
             sender: sender.clone(),
@@ -388,31 +434,55 @@ impl DesktopEnv {
 }
 
 /// Encrypts and queues packets for one E2EE session in strict `seq` order.
+///
+/// The cipher lock is held across the queue send so envelopes enter the outbound channel in
+/// `seq` order. That cannot deadlock (the connection loop draining the channel never takes
+/// the lock) and cannot hang teardown: a pending send is abandoned as soon as the session is
+/// closed, and fails once the connection loop has dropped the receiver.
 #[derive(Clone)]
 pub struct SessionSender {
     session_id: Arc<str>,
     cipher: Arc<tokio::sync::Mutex<SendCipher>>,
     out: mpsc::Sender<RelayWireMsg>,
-    closed: Arc<AtomicBool>,
+    closed: Arc<watch::Sender<bool>>,
 }
 
 impl SessionSender {
+    fn new(session_id: &str, cipher: SendCipher, out: mpsc::Sender<RelayWireMsg>) -> Self {
+        Self {
+            session_id: Arc::from(session_id),
+            cipher: Arc::new(tokio::sync::Mutex::new(cipher)),
+            out,
+            closed: Arc::new(watch::Sender::new(false)),
+        }
+    }
+
     /// Returns `false` once the session is closed or the connection is gone.
     pub async fn send(&self, packet: &FramePacket) -> bool {
-        if self.closed.load(Ordering::Relaxed) {
+        if self.is_closed() {
             return false;
         }
-        let mut cipher = self.cipher.lock().await;
-        let Ok(envelope) = cipher.encrypt(&packet.encode_packet()) else {
-            return false;
+        let mut closed = self.closed.subscribe();
+        let send = async {
+            let mut cipher = self.cipher.lock().await;
+            if self.is_closed() {
+                return false;
+            }
+            let Ok(envelope) = cipher.encrypt(&packet.encode_packet()) else {
+                return false;
+            };
+            self.out
+                .send(RelayWireMsg::RelayEnvelope {
+                    session_id: self.session_id.to_string(),
+                    envelope,
+                })
+                .await
+                .is_ok()
         };
-        self.out
-            .send(RelayWireMsg::RelayEnvelope {
-                session_id: self.session_id.to_string(),
-                envelope,
-            })
-            .await
-            .is_ok()
+        tokio::select! {
+            sent = send => sent,
+            _ = closed.wait_for(|c| *c) => false,
+        }
     }
 
     pub async fn send_json(&self, channel: Channel, kind: u8, meta: serde_json::Value) -> bool {
@@ -422,8 +492,13 @@ impl SessionSender {
         }
     }
 
+    /// Marks the session closed, failing pending and future sends.
+    fn close(&self) {
+        self.closed.send_replace(true);
+    }
+
     fn is_closed(&self) -> bool {
-        self.closed.load(Ordering::Relaxed)
+        *self.closed.borrow()
     }
 }
 
@@ -445,21 +520,35 @@ impl ActiveSession {
         Ok(())
     }
 
-    /// Stops all session work without blocking the connection loop: the dispatcher gets a
-    /// grace period to kill shells and release input, then is aborted.
-    fn shutdown(mut self) {
-        self.sender.closed.store(true, Ordering::Relaxed);
+    /// Stops all session work without blocking the connection loop (see `Drop`).
+    fn shutdown(self) {
+        drop(self);
+    }
+}
+
+impl Drop for ActiveSession {
+    /// Closes the sender and the dispatcher's inbound queue so it winds down on its own; it
+    /// is aborted after [`DISPATCHER_GRACE`]. Either way its [`SessionResources`] guard kills
+    /// shells, releases held input, and stops the screen streamer.
+    fn drop(&mut self) {
+        self.sender.close();
         self.inbound.take();
-        if let Some(handle) = self.dispatcher.take() {
-            tokio::spawn(async move {
-                let abort = handle.abort_handle();
-                if tokio::time::timeout(Duration::from_secs(3), handle)
-                    .await
-                    .is_err()
-                {
-                    abort.abort();
-                }
-            });
+        let Some(handle) = self.dispatcher.take() else {
+            return;
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(rt) => {
+                rt.spawn(async move {
+                    let abort = handle.abort_handle();
+                    if tokio::time::timeout(DISPATCHER_GRACE, handle)
+                        .await
+                        .is_err()
+                    {
+                        abort.abort();
+                    }
+                });
+            }
+            Err(_) => handle.abort(),
         }
     }
 }
@@ -468,7 +557,27 @@ struct SessionContext {
     sender: SessionSender,
     desktop: SharedDesktop,
     hostname: String,
-    status_tx: mpsc::UnboundedSender<()>,
+    status_tx: mpsc::UnboundedSender<RuntimeEvent>,
+}
+
+/// Per-session resources, released when the dispatcher task ends **or is aborted/dropped**.
+/// Nothing here blocks, so it is safe to drop on an async worker thread.
+struct SessionResources {
+    shells: ShellManager,
+    input: Option<Arc<dyn InputBackend>>,
+    streamer: Option<JoinHandle<()>>,
+}
+
+impl Drop for SessionResources {
+    fn drop(&mut self) {
+        if let Some(streamer) = self.streamer.take() {
+            streamer.abort();
+        }
+        if let Some(input) = self.input.take() {
+            input.release_all();
+        }
+        self.shells.close_all_detached();
+    }
 }
 
 #[derive(Deserialize)]
@@ -527,10 +636,27 @@ struct FrameAckMeta {
 
 async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::UnboundedReceiver<FramePacket>) {
     let (shell_tx, mut shell_rx) = mpsc::unbounded_channel();
-    let mut shells = ShellManager::new(shell_tx);
-    let files = FilesHandler::default();
     let desktop = current_desktop(&ctx.desktop);
-    let (caps, displays) = status_of(&ctx.desktop);
+    // Created before the first await so cleanup also runs if this task is aborted early.
+    let mut res = SessionResources {
+        shells: ShellManager::new(shell_tx),
+        input: desktop.as_ref().map(|d| d.input.clone()),
+        streamer: None,
+    };
+    let files = FilesHandler::default();
+    let caps = capabilities(desktop.is_some());
+    let displays = desktop.as_ref().map(|d| d.displays()).unwrap_or_default();
+
+    let (screen_tx, screen_rx) = mpsc::unbounded_channel();
+    res.streamer = desktop.as_ref().map(|d| {
+        tokio::spawn(run_screen_streamer(
+            ctx.sender.clone(),
+            d.clone(),
+            ctx.desktop.clone(),
+            ctx.status_tx.clone(),
+            screen_rx,
+        ))
+    });
 
     ctx.sender
         .send_json(
@@ -545,22 +671,11 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::UnboundedReceive
         )
         .await;
 
-    let (screen_tx, screen_rx) = mpsc::unbounded_channel();
-    let streamer = desktop.as_ref().map(|d| {
-        tokio::spawn(run_screen_streamer(
-            ctx.sender.clone(),
-            d.clone(),
-            ctx.desktop.clone(),
-            ctx.status_tx.clone(),
-            screen_rx,
-        ))
-    });
-
     loop {
         tokio::select! {
             packet = inbound.recv() => {
                 let Some(packet) = packet else { break };
-                handle_packet(&ctx, &mut shells, &files, desktop.as_ref(), &screen_tx, packet).await;
+                handle_packet(&ctx, &mut res.shells, &files, desktop.as_ref(), &screen_tx, packet).await;
             }
             Some(event) = shell_rx.recv() => {
                 let packet = match event {
@@ -575,14 +690,7 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::UnboundedReceive
             }
         }
     }
-
-    if let Some(handle) = streamer {
-        handle.abort();
-    }
-    if let Some(d) = &desktop {
-        d.input.release_all();
-    }
-    let _ = tokio::task::spawn_blocking(move || shells.close_all()).await;
+    // `res` is dropped here: streamer aborted, input released, shells reaped off-thread.
 }
 
 async fn handle_packet(
@@ -722,20 +830,113 @@ enum ScreenCmd {
     Ack(u64),
 }
 
+/// The display to stream for a viewer request: `requested` if it exists, otherwise the
+/// primary (or first) display, or `None` when there are no displays at all.
+fn resolve_display(requested: u32, displays: &[DisplayInfo]) -> Option<u32> {
+    if (requested as usize) < displays.len() {
+        return Some(requested);
+    }
+    let fallback = displays.iter().position(|d| d.is_primary).unwrap_or(0);
+    (!displays.is_empty()).then_some(fallback as u32)
+}
+
+/// Streaming state of one session's screen streamer.
+struct StreamState {
+    encoder: Option<TileEncoder>,
+    active: Option<u32>,
+    in_flight: VecDeque<(u64, Instant)>,
+    /// `(display_idx, width, height)` last announced with `DISPLAY_LIST`.
+    last_dims: Option<(u32, u32, u32)>,
+}
+
+impl StreamState {
+    fn new() -> Self {
+        Self {
+            encoder: Some(TileEncoder::new(TILE_SIZE)),
+            active: None,
+            in_flight: VecDeque::new(),
+            last_dims: None,
+        }
+    }
+
+    /// Switches display; forces a keyframe and a fresh `DISPLAY_LIST` on the next frame.
+    fn select(&mut self, display_idx: u32) {
+        self.active = Some(display_idx);
+        self.last_dims = None;
+        self.in_flight.clear();
+        if let Some(e) = self.encoder.as_mut() {
+            e.reset();
+        }
+    }
+
+    fn apply(&mut self, cmd: ScreenCmd, desktop: &DesktopHandle) {
+        match cmd {
+            ScreenCmd::Select(idx) => {
+                let displays = desktop.displays();
+                match resolve_display(idx, &displays) {
+                    Some(resolved) => {
+                        if resolved != idx {
+                            tracing::debug!(
+                                "viewer selected unknown display {idx}; using {resolved}"
+                            );
+                        }
+                        self.select(resolved);
+                    }
+                    None => tracing::debug!("viewer selected display {idx} but none exist"),
+                }
+            }
+            ScreenCmd::Keyframe => {
+                if let Some(e) = self.encoder.as_mut() {
+                    e.reset();
+                }
+            }
+            ScreenCmd::Stop => {
+                self.active = None;
+                self.in_flight.clear();
+            }
+            ScreenCmd::Ack(frame_id) => {
+                while self
+                    .in_flight
+                    .front()
+                    .is_some_and(|(id, _)| *id <= frame_id)
+                {
+                    self.in_flight.pop_front();
+                }
+            }
+        }
+    }
+}
+
+/// Drops `desktop` from the shared slot (unless a newer backend already replaced it) and
+/// tells the runtime to advertise the loss and re-probe.
+fn report_desktop_lost(
+    desktop: &DesktopHandle,
+    shared: &SharedDesktop,
+    status_tx: &mpsc::UnboundedSender<RuntimeEvent>,
+) {
+    if let Ok(mut d) = shared.lock()
+        && d.as_ref()
+            .is_some_and(|cur| Arc::ptr_eq(&cur.capture, &desktop.capture))
+    {
+        *d = None;
+    }
+    let _ = status_tx.send(RuntimeEvent::DesktopLost);
+}
+
 /// Streams dirty tiles of the selected display with at most [`MAX_FRAMES_IN_FLIGHT`]
 /// un-acknowledged frames (viewer-paced backpressure).
+///
+/// Capture failures are retried; after [`MAX_CAPTURE_ERRORS`] in a row (or immediately for
+/// [`DesktopLost`]) the backend is dropped and the runtime re-probes in the background.
 async fn run_screen_streamer(
     sender: SessionSender,
     desktop: DesktopHandle,
     shared: SharedDesktop,
-    status_tx: mpsc::UnboundedSender<()>,
+    status_tx: mpsc::UnboundedSender<RuntimeEvent>,
     mut cmds: mpsc::UnboundedReceiver<ScreenCmd>,
 ) {
-    let mut encoder = Some(TileEncoder::new(TILE_SIZE));
-    let mut active: Option<u32> = None;
-    let mut in_flight: VecDeque<(u64, Instant)> = VecDeque::new();
+    let mut state = StreamState::new();
     let mut next_frame_id: u64 = 1;
-    let mut last_dims: Option<(u32, u32, u32)> = None;
     let mut consecutive_errors = 0u32;
 
     loop {
@@ -744,42 +945,33 @@ async fn run_screen_streamer(
         }
 
         // Block for a command while idle or saturated; otherwise just drain pending ones.
-        let saturated = in_flight.len() >= MAX_FRAMES_IN_FLIGHT;
-        if active.is_none() || saturated {
-            let wait = if active.is_none() {
+        let saturated = state.in_flight.len() >= MAX_FRAMES_IN_FLIGHT;
+        if state.active.is_none() || saturated {
+            let wait = if state.active.is_none() {
                 Duration::from_secs(3600)
             } else {
                 Duration::from_millis(100)
             };
             match tokio::time::timeout(wait, cmds.recv()).await {
-                Ok(Some(cmd)) => apply_cmd(
-                    cmd,
-                    &mut active,
-                    &mut encoder,
-                    &mut in_flight,
-                    &mut last_dims,
-                ),
+                Ok(Some(cmd)) => state.apply(cmd, &desktop),
                 Ok(None) => return,
                 Err(_) => {}
             }
         }
         while let Ok(cmd) = cmds.try_recv() {
-            apply_cmd(
-                cmd,
-                &mut active,
-                &mut encoder,
-                &mut in_flight,
-                &mut last_dims,
-            );
+            state.apply(cmd, &desktop);
         }
-        if in_flight
+        if state
+            .in_flight
             .front()
             .is_some_and(|(_, t)| t.elapsed() > ACK_TIMEOUT)
         {
-            in_flight.clear();
+            state.in_flight.clear();
         }
-        let Some(display_idx) = active else { continue };
-        if in_flight.len() >= MAX_FRAMES_IN_FLIGHT {
+        let Some(display_idx) = state.active else {
+            continue;
+        };
+        if state.in_flight.len() >= MAX_FRAMES_IN_FLIGHT {
             continue;
         }
 
@@ -799,26 +991,37 @@ async fn run_screen_streamer(
                 frame
             }
             Ok(Err(err)) => {
-                consecutive_errors += 1;
-                tracing::debug!("capture failed: {err:#}");
-                if consecutive_errors >= 50 {
+                if err.downcast_ref::<DesktopLost>().is_some() {
                     tracing::warn!("desktop capture lost: {err:#}");
-                    if let Ok(mut d) = shared.lock() {
-                        *d = None;
-                    }
-                    let _ = status_tx.send(());
+                    report_desktop_lost(&desktop, &shared, &status_tx);
                     return;
                 }
-                tokio::time::sleep(Duration::from_millis(100)).await;
+                // The display set shrank under us: switch displays, not a capture failure.
+                let displays = desktop.displays();
+                if (display_idx as usize) >= displays.len() {
+                    match resolve_display(display_idx, &displays) {
+                        Some(idx) => state.select(idx),
+                        None => state.active = None,
+                    }
+                    continue;
+                }
+                consecutive_errors += 1;
+                tracing::debug!("capture failed ({consecutive_errors}): {err:#}");
+                if consecutive_errors >= MAX_CAPTURE_ERRORS {
+                    tracing::warn!("desktop capture failing persistently, re-probing: {err:#}");
+                    report_desktop_lost(&desktop, &shared, &status_tx);
+                    return;
+                }
+                tokio::time::sleep(CAPTURE_RETRY_DELAY).await;
                 continue;
             }
             Err(_) => return,
         };
 
         let dims = (display_idx, frame.width, frame.height);
-        if last_dims != Some(dims) {
-            last_dims = Some(dims);
-            if let Some(enc) = encoder.as_mut() {
+        if state.last_dims != Some(dims) {
+            state.last_dims = Some(dims);
+            if let Some(enc) = state.encoder.as_mut() {
                 enc.reset();
             }
             let ok = sender
@@ -833,7 +1036,7 @@ async fn run_screen_streamer(
             }
         }
 
-        let Some(mut enc) = encoder.take() else {
+        let Some(mut enc) = state.encoder.take() else {
             return;
         };
         let encoded = tokio::task::spawn_blocking(move || {
@@ -844,7 +1047,7 @@ async fn run_screen_streamer(
         let Ok((enc, tiles, width, height)) = encoded else {
             return;
         };
-        encoder = Some(enc);
+        state.encoder = Some(enc);
 
         if !tiles.is_empty() {
             for tile in tiles {
@@ -872,7 +1075,7 @@ async fn run_screen_streamer(
             if !ok {
                 return;
             }
-            in_flight.push_back((frame_id, Instant::now()));
+            state.in_flight.push_back((frame_id, Instant::now()));
         }
 
         let elapsed = started.elapsed();
@@ -882,37 +1085,15 @@ async fn run_screen_streamer(
     }
 }
 
-fn apply_cmd(
-    cmd: ScreenCmd,
-    active: &mut Option<u32>,
-    encoder: &mut Option<TileEncoder>,
-    in_flight: &mut VecDeque<(u64, Instant)>,
-    last_dims: &mut Option<(u32, u32, u32)>,
-) {
-    match cmd {
-        ScreenCmd::Select(idx) => {
-            *active = Some(idx);
-            *last_dims = None;
-            in_flight.clear();
-            if let Some(e) = encoder.as_mut() {
-                e.reset();
-            }
-        }
-        ScreenCmd::Keyframe => {
-            if let Some(e) = encoder.as_mut() {
-                e.reset();
-            }
-        }
-        ScreenCmd::Stop => {
-            *active = None;
-            in_flight.clear();
-        }
-        ScreenCmd::Ack(frame_id) => {
-            while in_flight.front().is_some_and(|(id, _)| *id <= frame_id) {
-                in_flight.pop_front();
-            }
-        }
-    }
+/// Resolves when the background re-probe finishes (never, if none is running) with its
+/// restore token, or `None` if the task failed.
+async fn join_reprobe(task: &mut Option<JoinHandle<Option<String>>>) -> Option<Option<String>> {
+    let Some(handle) = task.as_mut() else {
+        return std::future::pending().await;
+    };
+    let result = handle.await.ok();
+    *task = None;
+    result
 }
 
 async fn send_wire<S>(ws_tx: &mut S, msg: &RelayWireMsg) -> Result<()>
@@ -952,5 +1133,515 @@ where
             Message::Close(_) => return Ok(None),
             Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+
+    use desqlo_proto::SessionRole;
+
+    use super::*;
+    use crate::capture::RawFrame;
+    use crate::input::InputEvent;
+
+    const WAIT: Duration = Duration::from_secs(10);
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Mode {
+        Ok,
+        Transient,
+        Lost,
+    }
+
+    struct FakeCapture {
+        displays: Vec<DisplayInfo>,
+        mode: Arc<Mutex<Mode>>,
+        /// Fail with a transient error for this many calls first.
+        fail_first: u32,
+        calls: Arc<AtomicUsize>,
+        max_idx: Arc<AtomicU32>,
+    }
+
+    impl CaptureBackend for FakeCapture {
+        fn displays(&self) -> Vec<DisplayInfo> {
+            self.displays.clone()
+        }
+
+        fn capture(&mut self, display_idx: u32) -> Result<RawFrame> {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst) as u32;
+            self.max_idx.fetch_max(display_idx, Ordering::SeqCst);
+            if display_idx as usize >= self.displays.len() {
+                bail!("no display {display_idx}");
+            }
+            if n < self.fail_first {
+                bail!("BadMatch (transient)");
+            }
+            match *self.mode.lock().unwrap() {
+                Mode::Ok => Ok(RawFrame {
+                    width: 64,
+                    height: 32,
+                    rgba: vec![(n % 251) as u8; 64 * 32 * 4],
+                }),
+                Mode::Transient => bail!("BadMatch (transient)"),
+                Mode::Lost => Err(DesktopLost("stream closed".into()).into()),
+            }
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeInput {
+        events: Mutex<Vec<InputEvent>>,
+    }
+
+    impl InputBackend for FakeInput {
+        fn send(&self, event: InputEvent) {
+            self.events.lock().unwrap().push(event);
+        }
+    }
+
+    struct Fixture {
+        handle: DesktopHandle,
+        shared: SharedDesktop,
+        mode: Arc<Mutex<Mode>>,
+        calls: Arc<AtomicUsize>,
+        max_idx: Arc<AtomicU32>,
+        input: Arc<FakeInput>,
+    }
+
+    fn fixture(mode: Mode, fail_first: u32) -> Fixture {
+        let mode = Arc::new(Mutex::new(mode));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let max_idx = Arc::new(AtomicU32::new(0));
+        let input = Arc::new(FakeInput::default());
+        let display = |index: u32, is_primary: bool| DisplayInfo {
+            index,
+            name: format!("D{index}"),
+            width: 64,
+            height: 32,
+            is_primary,
+        };
+        let handle = DesktopHandle::from(DesktopBackends {
+            kind: "fake",
+            capture: Box::new(FakeCapture {
+                displays: vec![display(0, false), display(1, true)],
+                mode: mode.clone(),
+                fail_first,
+                calls: calls.clone(),
+                max_idx: max_idx.clone(),
+            }),
+            input: input.clone(),
+        });
+        let shared = Arc::new(Mutex::new(Some(handle.clone())));
+        Fixture {
+            handle,
+            shared,
+            mode,
+            calls,
+            max_idx,
+            input,
+        }
+    }
+
+    /// An agent-side sender plus the viewer-side cipher that can read what it sends.
+    fn test_sender(capacity: usize) -> (SessionSender, mpsc::Receiver<RelayWireMsg>, RecvCipher) {
+        let secret = [7u8; 32];
+        let nonce = [9u8; 16];
+        let (send, _) = SessionCipher::from_shared_secret(&secret, &nonce, SessionRole::Responder)
+            .unwrap()
+            .split();
+        let (_, recv) = SessionCipher::from_shared_secret(&secret, &nonce, SessionRole::Initiator)
+            .unwrap()
+            .split();
+        let (out, rx) = mpsc::channel(capacity);
+        (SessionSender::new("test-session", send, out), rx, recv)
+    }
+
+    async fn next_packet(
+        rx: &mut mpsc::Receiver<RelayWireMsg>,
+        recv: &mut RecvCipher,
+    ) -> Option<FramePacket> {
+        let msg = tokio::time::timeout(WAIT, rx.recv()).await.ok()??;
+        let RelayWireMsg::RelayEnvelope { envelope, .. } = msg else {
+            panic!("unexpected wire message {msg:?}");
+        };
+        Some(FramePacket::decode_packet(&recv.decrypt(&envelope).unwrap()).unwrap())
+    }
+
+    async fn next_packet_where(
+        rx: &mut mpsc::Receiver<RelayWireMsg>,
+        recv: &mut RecvCipher,
+        what: &str,
+        pred: impl Fn(&FramePacket) -> bool,
+    ) -> FramePacket {
+        loop {
+            let p = next_packet(rx, recv)
+                .await
+                .unwrap_or_else(|| panic!("no {what} packet"));
+            if pred(&p) {
+                return p;
+            }
+        }
+    }
+
+    fn meta(p: &FramePacket) -> serde_json::Value {
+        p.parse_meta().unwrap()
+    }
+
+    fn screen_packet(kind: u8, meta: serde_json::Value) -> FramePacket {
+        FramePacket::with_json(Channel::Screen, kind, &meta, Vec::new()).unwrap()
+    }
+
+    #[test]
+    fn test_resolve_display() {
+        let d = |index, is_primary| DisplayInfo {
+            index,
+            name: String::new(),
+            width: 1,
+            height: 1,
+            is_primary,
+        };
+        let displays = vec![d(0, false), d(1, true), d(2, false)];
+        assert_eq!(resolve_display(2, &displays), Some(2));
+        assert_eq!(resolve_display(3, &displays), Some(1));
+        assert_eq!(resolve_display(u32::MAX, &displays), Some(1));
+        assert_eq!(resolve_display(5, &displays[..1]), Some(0));
+        assert_eq!(resolve_display(0, &[]), None);
+    }
+
+    #[tokio::test]
+    async fn test_send_never_hangs_after_close_or_disconnect() {
+        let (sender, rx, _) = test_sender(1);
+        assert!(sender.send_json(Channel::Control, 1, json!({})).await);
+        // The outbound queue is full and nobody drains it: the next send parks...
+        let pending = tokio::spawn({
+            let sender = sender.clone();
+            async move { sender.send_json(Channel::Control, 1, json!({})).await }
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!pending.is_finished());
+        // ...until the session is closed, which fails it promptly.
+        sender.close();
+        let sent = tokio::time::timeout(Duration::from_secs(2), pending)
+            .await
+            .expect("send hung after close")
+            .unwrap();
+        assert!(!sent);
+        assert!(!sender.send_json(Channel::Control, 1, json!({})).await);
+        drop(rx);
+
+        // A parked send also fails once the connection loop drops the receiver.
+        let (sender, rx, _) = test_sender(1);
+        assert!(sender.send_json(Channel::Control, 1, json!({})).await);
+        let pending = tokio::spawn({
+            let sender = sender.clone();
+            async move { sender.send_json(Channel::Control, 1, json!({})).await }
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(rx);
+        let sent = tokio::time::timeout(Duration::from_secs(2), pending)
+            .await
+            .expect("send hung after disconnect")
+            .unwrap();
+        assert!(!sent);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_invalid_display_selection_is_clamped() {
+        let f = fixture(Mode::Ok, 0);
+        let (sender, mut rx, mut recv) = test_sender(256);
+        let (status_tx, mut status_rx) = mpsc::unbounded_channel();
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let streamer = tokio::spawn(run_screen_streamer(
+            sender.clone(),
+            f.handle.clone(),
+            f.shared.clone(),
+            status_tx,
+            cmd_rx,
+        ));
+
+        cmd_tx.send(ScreenCmd::Select(99)).unwrap();
+        let list = next_packet(&mut rx, &mut recv).await.expect("DISPLAY_LIST");
+        assert_eq!(list.kind, packet_kind::DISPLAY_LIST);
+        assert_eq!(
+            meta(&list)["active"],
+            json!(1),
+            "falls back to the primary display"
+        );
+        assert_eq!(meta(&list)["displays"].as_array().unwrap().len(), 2);
+        let end = next_packet_where(&mut rx, &mut recv, "FRAME_END", |p| {
+            p.kind == packet_kind::FRAME_END
+        })
+        .await;
+        assert_eq!(meta(&end)["display_idx"], json!(1));
+        assert!(
+            f.max_idx.load(Ordering::SeqCst) <= 1,
+            "captured a bogus display"
+        );
+
+        // Switching to a valid display works normally.
+        cmd_tx.send(ScreenCmd::Select(0)).unwrap();
+        let list = next_packet_where(&mut rx, &mut recv, "DISPLAY_LIST", |p| {
+            p.kind == packet_kind::DISPLAY_LIST
+        })
+        .await;
+        assert_eq!(meta(&list)["active"], json!(0));
+
+        assert!(current_desktop(&f.shared).is_some());
+        assert!(status_rx.try_recv().is_err());
+        sender.close();
+        streamer.abort();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_transient_capture_errors_keep_desktop() {
+        let f = fixture(Mode::Ok, MAX_CAPTURE_ERRORS - 5);
+        let (sender, mut rx, mut recv) = test_sender(256);
+        let (status_tx, mut status_rx) = mpsc::unbounded_channel();
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let streamer = tokio::spawn(run_screen_streamer(
+            sender.clone(),
+            f.handle.clone(),
+            f.shared.clone(),
+            status_tx,
+            cmd_rx,
+        ));
+        cmd_tx.send(ScreenCmd::Select(0)).unwrap();
+        next_packet_where(&mut rx, &mut recv, "FRAME_END", |p| {
+            p.kind == packet_kind::FRAME_END
+        })
+        .await;
+        assert!(current_desktop(&f.shared).is_some());
+        assert!(status_rx.try_recv().is_err());
+        sender.close();
+        streamer.abort();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_persistent_capture_errors_drop_desktop_and_request_reprobe() {
+        let f = fixture(Mode::Transient, 0);
+        let (sender, _rx, _) = test_sender(256);
+        let (status_tx, mut status_rx) = mpsc::unbounded_channel();
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let streamer = tokio::spawn(run_screen_streamer(
+            sender,
+            f.handle.clone(),
+            f.shared.clone(),
+            status_tx,
+            cmd_rx,
+        ));
+        cmd_tx.send(ScreenCmd::Select(0)).unwrap();
+        let event = tokio::time::timeout(Duration::from_secs(20), status_rx.recv())
+            .await
+            .expect("desktop never reported lost");
+        assert_eq!(event, Some(RuntimeEvent::DesktopLost));
+        assert!(current_desktop(&f.shared).is_none());
+        assert!(f.calls.load(Ordering::SeqCst) >= MAX_CAPTURE_ERRORS as usize);
+        tokio::time::timeout(WAIT, streamer).await.unwrap().unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_closed_capture_session_is_lost_immediately() {
+        let f = fixture(Mode::Ok, 0);
+        // A newer backend already replaced this one: losing the old one must not clear it.
+        let newer = fixture(Mode::Ok, 0);
+        *f.shared.lock().unwrap() = Some(newer.handle.clone());
+
+        let (sender, mut rx, mut recv) = test_sender(256);
+        let (status_tx, mut status_rx) = mpsc::unbounded_channel();
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let streamer = tokio::spawn(run_screen_streamer(
+            sender,
+            f.handle.clone(),
+            f.shared.clone(),
+            status_tx,
+            cmd_rx,
+        ));
+        cmd_tx.send(ScreenCmd::Select(0)).unwrap();
+        next_packet_where(&mut rx, &mut recv, "FRAME_END", |p| {
+            p.kind == packet_kind::FRAME_END
+        })
+        .await;
+
+        let before = f.calls.load(Ordering::SeqCst);
+        *f.mode.lock().unwrap() = Mode::Lost;
+        cmd_tx.send(ScreenCmd::Ack(u64::MAX)).unwrap();
+        let event = tokio::time::timeout(Duration::from_secs(2), status_rx.recv())
+            .await
+            .expect("closed session not reported promptly");
+        assert_eq!(event, Some(RuntimeEvent::DesktopLost));
+        assert!(
+            f.calls.load(Ordering::SeqCst) - before < 5,
+            "retried a closed session"
+        );
+        tokio::time::timeout(WAIT, streamer).await.unwrap().unwrap();
+        let current = current_desktop(&f.shared).expect("newer backend was cleared");
+        assert!(Arc::ptr_eq(&current.capture, &newer.handle.capture));
+
+        // When it is the current backend, it is cleared.
+        let f = fixture(Mode::Lost, 0);
+        let (sender, _rx, _) = test_sender(256);
+        let (status_tx, mut status_rx) = mpsc::unbounded_channel();
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let _streamer = tokio::spawn(run_screen_streamer(
+            sender,
+            f.handle.clone(),
+            f.shared.clone(),
+            status_tx,
+            cmd_rx,
+        ));
+        cmd_tx.send(ScreenCmd::Select(1)).unwrap();
+        let event = tokio::time::timeout(Duration::from_secs(2), status_rx.recv())
+            .await
+            .expect("closed session not reported promptly");
+        assert_eq!(event, Some(RuntimeEvent::DesktopLost));
+        assert!(current_desktop(&f.shared).is_none());
+    }
+
+    #[cfg(unix)]
+    fn process_gone(pid: i32) -> bool {
+        let deadline = Instant::now() + WAIT;
+        while Instant::now() < deadline {
+            if unsafe { libc::kill(pid, 0) } != 0 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_aborted_dispatcher_still_cleans_up() {
+        let f = fixture(Mode::Ok, 0);
+        let (sender, mut rx, mut recv) = test_sender(256);
+        let (status_tx, _status_rx) = mpsc::unbounded_channel();
+        let ctx = SessionContext {
+            sender: sender.clone(),
+            desktop: f.shared.clone(),
+            hostname: "test".into(),
+            status_tx,
+        };
+        let (inbound_tx, inbound_rx) = mpsc::unbounded_channel();
+        let dispatcher = tokio::spawn(run_dispatcher(ctx, inbound_rx));
+
+        let info = next_packet(&mut rx, &mut recv).await.expect("SESSION_INFO");
+        assert_eq!(info.kind, packet_kind::SESSION_INFO);
+
+        // A live shell that reports its PID.
+        let shell = |kind, payload: &[u8]| {
+            FramePacket::with_json(
+                Channel::Shell,
+                kind,
+                &json!({ "shell_id": "s1", "cols": 80, "rows": 24 }),
+                payload.to_vec(),
+            )
+            .unwrap()
+        };
+        inbound_tx
+            .send(shell(packet_kind::SHELL_OPEN, b""))
+            .unwrap();
+        inbound_tx
+            .send(shell(packet_kind::SHELL_DATA, b"echo DESQLO_PID=$$\n"))
+            .unwrap();
+        // Streaming, and a held key.
+        inbound_tx
+            .send(screen_packet(
+                packet_kind::SELECT_DISPLAY,
+                json!({ "display_idx": 0 }),
+            ))
+            .unwrap();
+        inbound_tx
+            .send(
+                FramePacket::with_json(
+                    Channel::Input,
+                    packet_kind::KEY_EVENT,
+                    &json!({ "key": "Shift", "down": true }),
+                    Vec::new(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+
+        let mut output = String::new();
+        let mut frame_seen = false;
+        let pid = loop {
+            let p = next_packet(&mut rx, &mut recv)
+                .await
+                .unwrap_or_else(|| panic!("no shell PID; output so far: {output:?}"));
+            if p.kind == packet_kind::FRAME_END && p.channel == Channel::Screen {
+                frame_seen = true;
+                cmd_ack(&inbound_tx, &p);
+            }
+            if p.channel == Channel::Shell && p.kind == packet_kind::SHELL_DATA {
+                output.push_str(&String::from_utf8_lossy(&p.payload));
+            }
+            let parsed = output.split("DESQLO_PID=").skip(1).find_map(|rest| {
+                let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+                digits.parse::<i32>().ok()
+            });
+            if let (Some(pid), true) = (parsed, frame_seen) {
+                break pid;
+            }
+        };
+        assert!(
+            unsafe { libc::kill(pid, 0) } == 0,
+            "shell {pid} not running"
+        );
+
+        // Abort without closing the session first: the guard must still clean up.
+        let started = Instant::now();
+        dispatcher.abort();
+        let _ = dispatcher.await;
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "abort blocked on cleanup"
+        );
+
+        assert!(process_gone(pid), "shell {pid} survived dispatcher abort");
+        let events = f.input.events.lock().unwrap().clone();
+        assert!(
+            events.contains(&InputEvent::ReleaseAll),
+            "held input not released: {events:?}"
+        );
+        // The streamer was aborted too: captures stop.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let calls = f.calls.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(
+            f.calls.load(Ordering::SeqCst),
+            calls,
+            "streamer still capturing"
+        );
+    }
+
+    fn cmd_ack(inbound: &mpsc::UnboundedSender<FramePacket>, frame_end: &FramePacket) {
+        let id = meta(frame_end)["frame_id"].clone();
+        let _ = inbound.send(screen_packet(
+            packet_kind::FRAME_ACK,
+            json!({ "frame_id": id }),
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_dropping_active_session_closes_sender() {
+        let (sender, _rx, _) = test_sender(4);
+        let (inbound_tx, mut inbound_rx) = mpsc::unbounded_channel::<FramePacket>();
+        let dispatcher = tokio::spawn(async move { while inbound_rx.recv().await.is_some() {} });
+        let (_, recv) =
+            SessionCipher::from_shared_secret(&[1; 32], &[2; 16], SessionRole::Responder)
+                .unwrap()
+                .split();
+        let session = ActiveSession {
+            session_id: Arc::from("s"),
+            recv,
+            inbound: Some(inbound_tx),
+            sender: sender.clone(),
+            dispatcher: Some(dispatcher),
+        };
+        drop(session);
+        assert!(sender.is_closed());
+        assert!(!sender.send_json(Channel::Control, 1, json!({})).await);
     }
 }

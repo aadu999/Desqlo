@@ -127,9 +127,31 @@ impl ShellManager {
         }
     }
 
+    /// Closes every shell, blocking until all children are reaped.
     pub fn close_all(&mut self) {
         for (_, shell) in self.shells.drain() {
             terminate(shell);
+        }
+    }
+
+    /// Like [`ShellManager::close_all`] but never blocks the caller (safe on async worker
+    /// threads and in `Drop`): the kill/reap runs on a helper thread.
+    pub fn close_all_detached(&mut self) {
+        if self.shells.is_empty() {
+            return;
+        }
+        let shells: Vec<ShellHandle> = self.shells.drain().map(|(_, s)| s).collect();
+        let spawned = thread::Builder::new()
+            .name("desqlo-shell-reaper".into())
+            .spawn(move || {
+                for shell in shells {
+                    terminate(shell);
+                }
+            });
+        if let Err(err) = spawned {
+            // The handles were dropped with the closure: the PTY masters are closed, which
+            // hangs up the shells, but they cannot be reaped here.
+            tracing::warn!("cannot spawn shell reaper thread: {err}");
         }
     }
 

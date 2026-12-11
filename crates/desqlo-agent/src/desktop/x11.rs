@@ -28,11 +28,7 @@ pub fn probe(display: Option<&str>) -> Result<DesktopBackends> {
     let geometry = capture
         .monitors
         .iter()
-        .map(|m| DisplayGeometry {
-            origin_x: i32::from(m.x),
-            origin_y: i32::from(m.y),
-            scale: 1.0,
-        })
+        .map(|m| DisplayGeometry::new(i32::from(m.x), i32::from(m.y), 1.0))
         .collect();
     let settings = enigo::Settings {
         x11_display: display.map(str::to_string),

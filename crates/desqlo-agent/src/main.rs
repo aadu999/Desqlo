@@ -97,14 +97,7 @@ fn real_main() -> Result<()> {
         Command::Run { headless } => {
             let config = AgentConfig::load(&config_path)?;
             println!("Device fingerprint: {}", config.fingerprint()?);
-            let runtime = tokio::runtime::Runtime::new()?;
-            runtime.block_on(async move {
-                let agent = AgentRuntime::new(config, config_path, !headless)?;
-                tokio::select! {
-                    res = agent.run_forever() => res,
-                    _ = tokio::signal::ctrl_c() => Ok(()),
-                }
-            })?;
+            run_agent(config, config_path, !headless)?;
         }
         Command::InstallService => {
             AgentConfig::load(&config_path)
@@ -118,4 +111,26 @@ fn real_main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn run_agent(config: AgentConfig, config_path: PathBuf, desktop: bool) -> Result<()> {
+    let body = move || -> Result<()> {
+        let runtime = tokio::runtime::Runtime::new()?;
+        runtime.block_on(async move {
+            let agent = AgentRuntime::new(config, config_path, desktop)?;
+            tokio::select! {
+                res = agent.run_forever() => res,
+                _ = tokio::signal::ctrl_c() => Ok(()),
+            }
+        })
+    };
+    // macOS input injection must run on the main thread, so the runtime moves to a worker.
+    #[cfg(target_os = "macos")]
+    {
+        desqlo_agent::main_thread::run(body)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        body()
+    }
 }

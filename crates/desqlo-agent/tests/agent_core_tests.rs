@@ -509,6 +509,230 @@ fn test_file_chunk_limit_and_error_paths() {
     assert!(renamed.exists());
 }
 
+/// Runs `f` on a helper thread, failing the test (instead of hanging it) after 5 s.
+fn within_deadline<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(Duration::from_secs(5))
+        .unwrap_or_else(|_| panic!("{what} blocked"))
+}
+
+#[cfg(unix)]
+#[test]
+fn test_special_files_are_rejected_without_blocking() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::FileTypeExt;
+    use std::os::unix::net::UnixListener;
+
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().to_path_buf();
+    let h = FilesHandler::new(root.clone());
+
+    // A FIFO with no writer/reader: a plain open() would block forever.
+    let fifo = root.join("pipe");
+    let c_path = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+    let sock = root.join("sock");
+    let _listener = UnixListener::bind(&sock).unwrap();
+    let link_to_fifo = root.join("pipe-link");
+    std::os::unix::fs::symlink(&fifo, &link_to_fifo).unwrap();
+
+    let mut targets = vec![fifo.clone(), sock, link_to_fifo];
+    if Path::new("/dev/null").exists() {
+        targets.push("/dev/null".into());
+    }
+    for (i, target) in targets.into_iter().enumerate() {
+        let h2 = h.clone();
+        let t = target.clone();
+        within_deadline("READ_CHUNK on a special file", move || {
+            err(
+                &h2,
+                packet_kind::FILE_READ_CHUNK,
+                100 + i as u64,
+                json!({ "path": p(&t), "offset": 0, "len": 16 }),
+                Vec::new(),
+                "not_a_file",
+            )
+        });
+        for truncate in [false, true] {
+            let h2 = h.clone();
+            let t = target.clone();
+            within_deadline("WRITE_CHUNK on a special file", move || {
+                err(
+                    &h2,
+                    packet_kind::FILE_WRITE_CHUNK,
+                    200 + i as u64,
+                    json!({ "path": p(&t), "offset": 0, "truncate": truncate }),
+                    b"data".to_vec(),
+                    "not_a_file",
+                )
+            });
+        }
+    }
+    assert!(
+        std::fs::symlink_metadata(&fifo)
+            .unwrap()
+            .file_type()
+            .is_fifo()
+    );
+
+    // Regular files (also through a symlink) still work.
+    let file = root.join("plain.txt");
+    std::fs::write(&file, b"hello").unwrap();
+    let link = root.join("plain-link");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    let (body, payload) = ok(
+        &h,
+        packet_kind::FILE_READ_CHUNK,
+        1,
+        json!({ "path": p(&link), "offset": 0, "len": 16 }),
+        Vec::new(),
+    );
+    assert_eq!(payload, b"hello");
+    assert_eq!(body["eof"], json!(true));
+    ok(
+        &h,
+        packet_kind::FILE_WRITE_CHUNK,
+        2,
+        json!({ "path": p(&link), "offset": 5, "truncate": false }),
+        b" world".to_vec(),
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), b"hello world");
+}
+
+#[cfg(unix)]
+#[test]
+fn test_list_dir_reports_symlinks() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().to_path_buf();
+    let h = FilesHandler::new(root.clone());
+
+    std::fs::write(root.join("file.txt"), vec![1u8; 10]).unwrap();
+    std::fs::create_dir(root.join("dir")).unwrap();
+    std::os::unix::fs::symlink(root.join("file.txt"), root.join("link-file")).unwrap();
+    std::os::unix::fs::symlink(root.join("dir"), root.join("link-dir")).unwrap();
+    std::os::unix::fs::symlink(root.join("missing"), root.join("link-dangling")).unwrap();
+
+    let (body, _) = ok(
+        &h,
+        packet_kind::FILE_LIST_DIR,
+        1,
+        json!({ "path": p(&root) }),
+        Vec::new(),
+    );
+    let entry = |name: &str| -> Value {
+        body["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["name"] == json!(name))
+            .unwrap_or_else(|| panic!("{name} missing: {body}"))
+            .clone()
+    };
+    assert_eq!(entry("file.txt")["is_symlink"], json!(false));
+    assert_eq!(entry("dir")["is_symlink"], json!(false));
+
+    let link_file = entry("link-file");
+    assert_eq!(link_file["is_symlink"], json!(true));
+    assert_eq!(link_file["is_dir"], json!(false));
+    assert_eq!(link_file["size"], json!(10), "size of the link target");
+
+    let link_dir = entry("link-dir");
+    assert_eq!(link_dir["is_symlink"], json!(true));
+    assert_eq!(link_dir["is_dir"], json!(true));
+
+    assert_eq!(entry("link-dangling")["is_symlink"], json!(true));
+    assert_eq!(entry("link-dangling")["is_dir"], json!(false));
+}
+
+#[cfg(unix)]
+#[test]
+fn test_delete_refuses_home_ancestors_and_aliases() {
+    let tmp = tempfile::tempdir().unwrap();
+    let top = tmp.path().join("top");
+    let home = top.join("users").join("me");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("keep.txt"), b"x").unwrap();
+    // Aliases of home's ancestors through symlinks.
+    std::os::unix::fs::symlink(top.join("users"), tmp.path().join("users-alias")).unwrap();
+    std::os::unix::fs::symlink(&top, tmp.path().join("top-alias")).unwrap();
+    let h = FilesHandler::new(home.clone());
+
+    let mut id = 0u64;
+    for path in [
+        top.join("users"),
+        top.clone(),
+        tmp.path().to_path_buf(),
+        tmp.path().join("users-alias").join("me"),
+        tmp.path().join("top-alias").join("users"),
+        tmp.path().join("top-alias").join("users").join("me"),
+    ] {
+        id += 1;
+        err(
+            &h,
+            packet_kind::FILE_DELETE,
+            id,
+            json!({ "path": p(&path), "recursive": true }),
+            Vec::new(),
+            "invalid_path",
+        );
+    }
+    assert!(home.join("keep.txt").exists());
+
+    // Home itself given through a symlinked home path is protected as well.
+    let h_alias = FilesHandler::new(tmp.path().join("users-alias").join("me"));
+    err(
+        &h_alias,
+        packet_kind::FILE_DELETE,
+        100,
+        json!({ "path": p(&home), "recursive": true }),
+        Vec::new(),
+        "invalid_path",
+    );
+    err(
+        &h_alias,
+        packet_kind::FILE_DELETE,
+        101,
+        json!({ "path": p(&top), "recursive": true }),
+        Vec::new(),
+        "invalid_path",
+    );
+
+    // Siblings and descendants of home, and a symlink pointing at home, may be deleted
+    // (removing the link never touches its target).
+    let sibling = top.join("users").join("other");
+    std::fs::create_dir(&sibling).unwrap();
+    ok(
+        &h,
+        packet_kind::FILE_DELETE,
+        200,
+        json!({ "path": p(&sibling), "recursive": true }),
+        Vec::new(),
+    );
+    assert!(!sibling.exists());
+    let home_link = tmp.path().join("home-link");
+    std::os::unix::fs::symlink(&home, &home_link).unwrap();
+    ok(
+        &h,
+        packet_kind::FILE_DELETE,
+        201,
+        json!({ "path": p(&home_link), "recursive": true }),
+        Vec::new(),
+    );
+    assert!(std::fs::symlink_metadata(&home_link).is_err());
+    assert!(home.join("keep.txt").exists());
+    ok(
+        &h,
+        packet_kind::FILE_DELETE,
+        202,
+        json!({ "path": p(&home.join("keep.txt")) }),
+        Vec::new(),
+    );
+}
+
 fn process_alive(pid: u32) -> bool {
     #[cfg(target_os = "linux")]
     {

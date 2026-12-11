@@ -223,14 +223,13 @@ impl FilesHandler {
             return Err(chunk_too_large(len));
         }
         let path = self.resolve_path(&req.path)?;
+        // `stat` (no open) first so FIFOs and devices are rejected without blocking.
         let meta = fs::metadata(&path).map_err(|e| FileError::io(e, &path))?;
-        if meta.is_dir() {
-            return Err(FileError::new(
-                "is_a_directory",
-                format!("{} is a directory", path.display()),
-            ));
-        }
-        let mut file = File::open(&path).map_err(|e| FileError::io(e, &path))?;
+        ensure_regular_file(&meta, &path)?;
+        let mut file = open_nonblocking(OpenOptions::new().read(true), &path)?;
+        // Re-check the opened handle in case the path was swapped after the `stat`.
+        let meta = file.metadata().map_err(|e| FileError::io(e, &path))?;
+        ensure_regular_file(&meta, &path)?;
         file.seek(SeekFrom::Start(req.offset))
             .map_err(|e| FileError::io(e, &path))?;
         let mut buf = Vec::with_capacity(len);
@@ -262,19 +261,20 @@ impl FilesHandler {
             ));
         }
         let path = self.resolve_path(&req.path)?;
-        if path.is_dir() {
-            return Err(FileError::new(
-                "is_a_directory",
-                format!("{} is a directory", path.display()),
-            ));
+        match fs::metadata(&path) {
+            Ok(meta) => ensure_regular_file(&meta, &path)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(FileError::io(e, &path)),
         }
         let mut opts = OpenOptions::new();
         opts.write(true);
         if req.truncate {
             opts.create(true).truncate(true);
         }
-        let mut file = opts.open(&path).map_err(|e| FileError::io(e, &path))?;
-        let current_len = file.metadata().map_err(|e| FileError::io(e, &path))?.len();
+        let mut file = open_nonblocking(&mut opts, &path)?;
+        let meta = file.metadata().map_err(|e| FileError::io(e, &path))?;
+        ensure_regular_file(&meta, &path)?;
+        let current_len = meta.len();
         if req.offset > current_len {
             return Err(FileError::new(
                 "invalid_request",
@@ -302,7 +302,7 @@ impl FilesHandler {
 
     fn delete(&self, req: DeleteReq) -> Result<(Value, Vec<u8>), FileError> {
         let path = self.resolve_path(&req.path)?;
-        if path.parent().is_none() || path == self.home {
+        if self.is_protected(&path) {
             return Err(FileError::new(
                 "invalid_path",
                 format!("refusing to delete {}", path.display()),
@@ -322,6 +322,19 @@ impl FilesHandler {
         Ok((json!({ "path": path.to_string_lossy() }), Vec::new()))
     }
 
+    /// `/`, the home directory, and every ancestor of it may never be deleted, compared both
+    /// lexically and after resolving symlinks.
+    fn is_protected(&self, path: &Path) -> bool {
+        if path.parent().is_none() || self.home.starts_with(path) {
+            return true;
+        }
+        let Some(target) = deletion_target(path) else {
+            return false;
+        };
+        let home = fs::canonicalize(&self.home).unwrap_or_else(|_| self.home.clone());
+        target.parent().is_none() || home.starts_with(&target) || self.home.starts_with(&target)
+    }
+
     fn rename(&self, req: RenameReq) -> Result<(Value, Vec<u8>), FileError> {
         let from = self.resolve_path(&req.from)?;
         let to = self.resolve_path(&req.to)?;
@@ -338,6 +351,44 @@ impl FilesHandler {
             Vec::new(),
         ))
     }
+}
+
+/// Rejects directories (`is_a_directory`) and FIFOs, sockets, and devices (`not_a_file`).
+fn ensure_regular_file(meta: &fs::Metadata, path: &Path) -> Result<(), FileError> {
+    if meta.is_dir() {
+        return Err(FileError::new(
+            "is_a_directory",
+            format!("{} is a directory", path.display()),
+        ));
+    }
+    if !meta.is_file() {
+        return Err(FileError::new(
+            "not_a_file",
+            format!("{} is not a regular file", path.display()),
+        ));
+    }
+    Ok(())
+}
+
+/// Opens with `O_NONBLOCK` on Unix so a path swapped for a FIFO after the type check cannot
+/// block; the flag has no effect on regular-file reads and writes.
+fn open_nonblocking(opts: &mut OpenOptions, path: &Path) -> Result<File, FileError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NONBLOCK);
+    }
+    opts.open(path).map_err(|e| FileError::io(e, path))
+}
+
+/// The path that deleting `path` actually removes: symlinks in the parent directories are
+/// resolved, the final component is kept as-is (deleting a symlink removes only the link).
+fn deletion_target(path: &Path) -> Option<PathBuf> {
+    let parent = fs::canonicalize(path.parent()?).ok()?;
+    Some(match path.file_name() {
+        Some(name) => parent.join(name),
+        None => parent,
+    })
 }
 
 fn parse<T: for<'de> Deserialize<'de>>(meta: Value) -> Result<T, FileError> {

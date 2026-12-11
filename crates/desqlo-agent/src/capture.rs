@@ -14,6 +14,13 @@ pub struct RawFrame {
     pub rgba: Vec<u8>,
 }
 
+/// Capture error meaning the backend is gone for good (e.g. the compositor closed the
+/// screen-cast session). Return it wrapped in `anyhow::Error`; the session then reports the
+/// desktop as lost immediately instead of retrying.
+#[derive(Debug, thiserror::Error)]
+#[error("desktop session lost: {0}")]
+pub struct DesktopLost(pub String);
+
 /// Screen capture over one or more monitors.
 pub trait CaptureBackend: Send {
     fn displays(&self) -> Vec<DisplayInfo>;
