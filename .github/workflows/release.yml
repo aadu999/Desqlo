@@ -1,0 +1,60 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag label (e.g. v0.1.0-rc1)"
+        required: false
+        default: "snapshot"
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            install_linux_deps: true
+          - os: macos-15
+            target: aarch64-apple-darwin
+            install_linux_deps: false
+          - os: macos-15
+            target: x86_64-apple-darwin
+            install_linux_deps: false
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux desktop dev dependencies
+        if: matrix.install_linux_deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config clang libclang-dev \
+            libpipewire-0.3-dev libspa-0.2-dev \
+            libxkbcommon-dev libdbus-1-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release binaries
+        run: cargo build --release --workspace --target ${{ matrix.target }}
+      - name: Package archives
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME:-${{ github.event.inputs.tag || 'snapshot' }}}"
+          STAGE="dist/desqlo-${TAG}-${{ matrix.target }}"
+          mkdir -p "$STAGE"
+          cp "target/${{ matrix.target }}/release/desqlo-server" "$STAGE/"
+          cp "target/${{ matrix.target }}/release/desqlo-agent" "$STAGE/"
+          cp README.md docs/protocol.md "$STAGE/"
+          tar -C dist -czf "dist/desqlo-${TAG}-${{ matrix.target }}.tar.gz" "desqlo-${TAG}-${{ matrix.target }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desqlo-${{ matrix.target }}
+          path: dist/*.tar.gz

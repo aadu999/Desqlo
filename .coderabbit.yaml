@@ -1,0 +1,44 @@
+# CodeRabbit configuration for Desqlo
+# Enables automatic PR reviews when the CodeRabbit GitHub App is installed on the repository.
+language: "en-US"
+
+reviews:
+  profile: "assertive"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - main
+  path_filters:
+    - "!**/target/**"
+    - "!**/node_modules/**"
+    - "!**/Cargo.lock"
+    - "!**/package-lock.json"
+  path_instructions:
+    - path: "crates/desqlo-proto/**"
+      instructions: >
+        Verify wire-format backwards compatibility with docs/protocol.md, strict X25519
+        low-order point checks, HKDF domain separation (desqlo-c2a / desqlo-a2c), and
+        strict replay-window counter updates (advance only after AEAD verification).
+    - path: "crates/desqlo-server/**"
+      instructions: >
+        Check WebAuthn step-up enforcement on sensitive endpoints, non-blocking relay
+        channels (try_send / slow-viewer eviction), Argon2 offloading, and session_id
+        validation bounds (1..=255, no implicit adoption or reuse).
+    - path: "crates/desqlo-agent/**"
+      instructions: >
+        Check non-blocking shutdown cleanup, safe file path handling (symlink/FIFO/home
+        protections), macOS HIToolbox main-thread input execution, and Wayland/X11
+        capture resilience.
+    - path: "web/**"
+      instructions: >
+        Reject any third-party CDN, analytics, telemetry, or RustDesk references. Verify
+        WebCrypto key handling, fingerprint pinning UI, and CSP/XSS hygiene.
+
+chat:
+  auto_reply: true
