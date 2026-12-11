@@ -1,5 +1,7 @@
 [workspace]
 members = [
+    "crates/aether-mcp",
+    "crates/aether-state",
     "crates/desqlo-proto",
     "crates/desqlo-server",
     "crates/desqlo-agent",

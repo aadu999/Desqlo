@@ -66,7 +66,7 @@ Relay messages relevant to the viewer:
 [channel: u8][kind: u8][meta_len: u32 big-endian][meta: UTF-8 JSON][payload: raw bytes]
 ```
 
-Channels: `1 Screen`, `2 Input`, `3 Shell`, `4 Files`, `5 Control`.
+Channels: `1 Screen`, `2 Input`, `3 Shell`, `4 Files`, `5 Control`, `6 Semantic` (Aether), `7 Action` (Aether).
 
 ### Control (5)
 
@@ -138,3 +138,22 @@ Every request carries a viewer-chosen `"req_id": u64`. The agent replies with ex
 `invalid_request`, `io`.
 
 Uploads: first chunk `truncate: true, offset: 0`, subsequent chunks `truncate: false` at increasing offsets.
+
+### Semantic (6) — Aether
+
+| kind | name                  | dir | meta |
+|------|-----------------------|-----|------|
+| 1    | SEMANTIC_SNAPSHOT     | a→v | `EnvironmentSnapshot` (`revision`, `active_app`, `focused_window_id`, `windows`, `nodes`, `provenance`) |
+| 2    | SEMANTIC_DELTA        | a→v | `SemanticDelta` (`from_revision`, `to_revision`, upserts/removals) |
+| 3    | SEMANTIC_QUERY        | v→a | `{"req_id": u64, "query": SemanticQuery}` (`window_id?`, `role?`, `name_contains?`, `max_nodes <= 256`) |
+| 4    | SEMANTIC_QUERY_RESULT | a→v | `{"req_id": u64, "revision": u64, "snapshot": EnvironmentSnapshot, "nodes": [SemanticNode]}` |
+
+### Action (7) — Aether
+
+| kind | name           | dir | meta |
+|------|----------------|-----|------|
+| 1    | ACTION_REQUEST | v→a | `ActionRequest` (`action_id`, `principal_id`, `expected_revision?`, `preconditions`, `capability`, `operation`, `idempotency_key`) |
+| 2    | ACTION_RESULT  | a→v | `ActionResult` (`action_id`, `status`, `outcome_revision`, `verification`, `observed_effects`) |
+| 3    | LEASE_REQUEST  | v→a | `{"req_id": u64, "owner_id": str, "mode": ControlMode, "ttl_ms": u64, "release": bool}` |
+| 4    | LEASE_STATE    | a→v | `{"req_id"?: u64, "lease": ControlLease, "ok": bool, "error"?: str}` |
+| 5    | HUMAN_TAKEOVER | v→a | `{"owner_id": str}` — immediately revokes any active agent input lease (`HumanOnly`) |

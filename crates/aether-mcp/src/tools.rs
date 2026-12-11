@@ -1,0 +1,587 @@
+use std::io::Write as _;
+
+use aether_state::{
+    ActionCapability, ActionOperation, ActionRequest, ControlMode, Precondition, Rect,
+    SemanticQuery,
+};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use uuid::Uuid;
+
+use crate::client::{ClientConfig, DesqloClient};
+
+/// Self-documenting JSON Schema definitions for all Aether MCP tools.
+pub fn tool_definitions() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "list_devices",
+            "description": "List enrolled Desqlo devices, online status, capabilities, displays, and Ed25519 fingerprints.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "connect_device",
+            "description": "Establish an end-to-end encrypted (E2EE) session with an online Desqlo device before querying semantics or running actions.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "device_id": {
+                        "type": "string",
+                        "description": "UUID of the target device returned by list_devices (e.g. 'ff0c1be4-561b-41c5-a677-f691bc025f33')."
+                    },
+                    "expected_fingerprint": {
+                        "type": "string",
+                        "description": "Optional colon-separated SHA-256 hex fingerprint to pin and verify during handshake."
+                    }
+                },
+                "required": ["device_id"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "get_environment",
+            "description": "Fetch the current versioned semantic environment snapshot (revision, active_app, focused_window_id, windows, bounded nodes, provenance) without streaming pixels.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "max_nodes": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256,
+                        "description": "Optional upper bound on accessibility nodes returned (default and max: 256)."
+                    }
+                },
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "query_accessibility",
+            "description": "Filter host semantic nodes by window_id, role, or name substring (capped to max 256 nodes).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "window_id": { "type": "string", "description": "Restrict matches to a specific window_id from get_environment." },
+                    "role": { "type": "string", "description": "Case-insensitive role filter (e.g. 'push_button', 'text', 'menu_item')." },
+                    "name_contains": { "type": "string", "description": "Case-insensitive substring match against element name." },
+                    "max_nodes": { "type": "integer", "minimum": 1, "maximum": 256, "description": "Maximum nodes to return (1..=256)." }
+                },
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "acquire_lease",
+            "description": "Acquire a time-bounded desktop input lease before sending agent GUI actions (HumanTakeover revokes automatically).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "owner_id": { "type": "string", "description": "Agent principal identifier (e.g. 'codex-agent-1')." },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["agent_only", "human_observing_agent", "collaborative"],
+                        "description": "Requested lease ownership mode."
+                    },
+                    "ttl_ms": { "type": "integer", "minimum": 1000, "maximum": 300000, "description": "Lease duration in milliseconds (default 30000)." }
+                },
+                "required": ["owner_id"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "release_lease",
+            "description": "Release a previously acquired desktop input lease back to human_only.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "owner_id": { "type": "string", "description": "Same owner_id used in acquire_lease." }
+                },
+                "required": ["owner_id"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "execute_action",
+            "description": "Execute a revision-bound, idempotent, verified host action (returns PreconditionFailed if expected_revision or focused_window changed).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "principal_id": { "type": "string", "description": "Caller principal ID matching active lease for GUI operations." },
+                    "expected_revision": { "type": "integer", "description": "Expected environment revision from get_environment; aborted cleanly if stale." },
+                    "focused_window_id": { "type": "string", "description": "Optional precondition requiring this window_id to remain focused." },
+                    "idempotency_key": { "type": "string", "description": "Optional deduplication key so retries do not duplicate side effects." },
+                    "operation": {
+                        "type": "string",
+                        "enum": ["observe_snapshot", "click_rect_center", "type_text", "terminal_command"],
+                        "description": "Action kind to execute."
+                    },
+                    "display_idx": { "type": "integer", "description": "Target display index for click_rect_center (default 0)." },
+                    "rect": {
+                        "type": "object",
+                        "description": "Bounding rectangle {x, y, width, height} for click_rect_center.",
+                        "properties": {
+                            "x": { "type": "integer" },
+                            "y": { "type": "integer" },
+                            "width": { "type": "integer" },
+                            "height": { "type": "integer" }
+                        },
+                        "required": ["x", "y", "width", "height"]
+                    },
+                    "text": { "type": "string", "description": "UTF-8 text for type_text." },
+                    "shell_id": { "type": "string", "description": "Open shell_id for terminal_command." },
+                    "command": { "type": "string", "description": "Command line string for terminal_command." }
+                },
+                "required": ["principal_id", "operation"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "terminal_execute",
+            "description": "Run a shell command on the connected device PTY (opens shell_id automatically if new) and return output.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "command": { "type": "string", "description": "Shell command to execute (e.g. 'git status --short')." },
+                    "shell_id": { "type": "string", "description": "Logical shell identifier (default 'mcp-main')." },
+                    "collect_ms": { "type": "integer", "minimum": 50, "maximum": 5000, "description": "Milliseconds to collect PTY output (default 350)." }
+                },
+                "required": ["command"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "list_files",
+            "description": "List directory entries on the connected device (defaults to agent home directory).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Directory path on remote host (e.g. '~/Work/Desqlo')." }
+                },
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "read_file",
+            "description": "Read up to 262,144 bytes from a regular file on the connected device (rejects FIFOs/devices cleanly).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Path to file on remote host." },
+                    "offset": { "type": "integer", "minimum": 0, "description": "Byte offset (default 0)." },
+                    "len": { "type": "integer", "minimum": 1, "maximum": 262144, "description": "Bytes to read (default 65536, max 262144)." }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "write_file",
+            "description": "Write up to 262,144 UTF-8 bytes to a regular file on the connected device.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Destination file path on remote host." },
+                    "content": { "type": "string", "description": "UTF-8 text content (<= 262144 bytes)." },
+                    "offset": { "type": "integer", "minimum": 0, "description": "Byte offset (default 0)." },
+                    "truncate": { "type": "boolean", "description": "Truncate before writing when offset == 0 (default true)." }
+                },
+                "required": ["path", "content"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "close_session",
+            "description": "Close the active E2EE viewer session gracefully.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }
+        }),
+    ]
+}
+
+pub struct AetherMcpServer {
+    client: DesqloClient,
+}
+
+impl AetherMcpServer {
+    pub fn new(config: ClientConfig) -> Self {
+        Self {
+            client: DesqloClient::new(config),
+        }
+    }
+
+    pub async fn handle_rpc(&mut self, msg: Value) -> Option<Value> {
+        let id = msg.get("id").cloned();
+        let method = msg.get("method").and_then(|v| v.as_str()).unwrap_or("");
+        let params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
+
+        // Notifications without an id never receive a JSON-RPC reply.
+        if id.is_none() || method == "notifications/initialized" {
+            return None;
+        }
+        let id = id.unwrap();
+
+        let result = match method {
+            "initialize" => Ok(json!({
+                "protocolVersion": "2024-11-05",
+                "capabilities": {
+                    "tools": {}
+                },
+                "serverInfo": {
+                    "name": "aether-mcp",
+                    "version": env!("CARGO_PKG_VERSION")
+                }
+            })),
+            "ping" => Ok(json!({})),
+            "tools/list" => Ok(json!({ "tools": tool_definitions() })),
+            "tools/call" => {
+                let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                let args = params
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                match self.call_tool(name, args).await {
+                    Ok(payload) => Ok(json!({
+                        "content": [{
+                            "type": "text",
+                            "text": serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string())
+                        }],
+                        "isError": false
+                    })),
+                    Err(msg) => Ok(json!({
+                        "content": [{ "type": "text", "text": msg }],
+                        "isError": true
+                    })),
+                }
+            }
+            other => {
+                return Some(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": {
+                        "code": -32601,
+                        "message": format!("unknown method '{other}'")
+                    }
+                }));
+            }
+        };
+
+        match result {
+            Ok(res) => Some(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": res,
+            })),
+            Err(err) => Some(err),
+        }
+    }
+
+    async fn call_tool(&mut self, name: &str, args: Value) -> std::result::Result<Value, String> {
+        match name {
+            "list_devices" => {
+                let devices = self
+                    .client
+                    .list_devices()
+                    .await
+                    .map_err(|e| format!("list_devices failed: {e}"))?;
+                Ok(json!({ "devices": devices }))
+            }
+            "connect_device" => {
+                let device_id = req_str(&args, "device_id")?;
+                let expected_fp = args.get("expected_fingerprint").and_then(|v| v.as_str());
+                let (fingerprint, extensions) = self
+                    .client
+                    .connect_device(&device_id, expected_fp)
+                    .await
+                    .map_err(|e| format!("connect_device('{device_id}') failed: {e}"))?;
+                Ok(json!({
+                    "connected": true,
+                    "device_id": device_id,
+                    "fingerprint": fingerprint,
+                    "extensions": extensions,
+                }))
+            }
+            "get_environment" => {
+                let max_nodes = args
+                    .get("max_nodes")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(256)
+                    .min(256) as usize;
+                let (snapshot, _) = self
+                    .client
+                    .semantic_query(SemanticQuery {
+                        max_nodes,
+                        ..Default::default()
+                    })
+                    .await
+                    .map_err(|e| format!("get_environment failed: {e}"))?;
+                Ok(serde_json::to_value(snapshot).unwrap_or(Value::Null))
+            }
+            "query_accessibility" => {
+                let query = SemanticQuery {
+                    window_id: args
+                        .get("window_id")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string),
+                    role: args
+                        .get("role")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string),
+                    name_contains: args
+                        .get("name_contains")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string),
+                    max_nodes: args
+                        .get("max_nodes")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(256)
+                        .min(256) as usize,
+                };
+                let (snapshot, nodes) = self
+                    .client
+                    .semantic_query(query)
+                    .await
+                    .map_err(|e| format!("query_accessibility failed: {e}"))?;
+                Ok(json!({
+                    "revision": snapshot.revision.0,
+                    "provenance": snapshot.provenance,
+                    "count": nodes.len(),
+                    "nodes": nodes,
+                }))
+            }
+            "acquire_lease" => {
+                let owner_id = req_str(&args, "owner_id")?;
+                let mode_str = args
+                    .get("mode")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("agent_only");
+                let mode: ControlMode = serde_json::from_value(json!(mode_str)).map_err(|_| {
+                    format!(
+                        "invalid mode '{mode_str}'; expected agent_only, human_observing_agent, or collaborative"
+                    )
+                })?;
+                let ttl_ms = args
+                    .get("ttl_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(30_000);
+                let lease = self
+                    .client
+                    .set_lease(&owner_id, mode, ttl_ms, false)
+                    .await
+                    .map_err(|e| format!("acquire_lease failed: {e}"))?;
+                Ok(serde_json::to_value(lease).unwrap_or(Value::Null))
+            }
+            "release_lease" => {
+                let owner_id = req_str(&args, "owner_id")?;
+                let lease = self
+                    .client
+                    .set_lease(&owner_id, ControlMode::AgentOnly, 0, true)
+                    .await
+                    .map_err(|e| format!("release_lease failed: {e}"))?;
+                Ok(serde_json::to_value(lease).unwrap_or(Value::Null))
+            }
+            "execute_action" => {
+                let principal_id = req_str(&args, "principal_id")?;
+                let op_name = req_str(&args, "operation")?;
+                let expected_revision = args.get("expected_revision").and_then(|v| v.as_u64());
+                let mut preconditions = Vec::new();
+                if let Some(wid) = args.get("focused_window_id").and_then(|v| v.as_str()) {
+                    preconditions.push(Precondition::FocusedWindowId {
+                        window_id: wid.to_string(),
+                    });
+                }
+                let (capability, operation) = match op_name.as_str() {
+                    "observe_snapshot" => (
+                        ActionCapability::SemanticObserve,
+                        ActionOperation::ObserveSnapshot,
+                    ),
+                    "click_rect_center" => {
+                        let rect: Rect = args
+                            .get("rect")
+                            .cloned()
+                            .ok_or_else(|| {
+                                "missing 'rect' object for click_rect_center".to_string()
+                            })
+                            .and_then(|v| {
+                                serde_json::from_value(v).map_err(|e| format!("invalid rect: {e}"))
+                            })?;
+                        let display_idx = args
+                            .get("display_idx")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(0) as u32;
+                        (
+                            ActionCapability::DesktopInput,
+                            ActionOperation::ClickRectCenter {
+                                display_idx,
+                                bounds: rect,
+                            },
+                        )
+                    }
+                    "type_text" => {
+                        let text = args
+                            .get("text")
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .ok_or_else(|| {
+                                "missing or empty string parameter 'text'".to_string()
+                            })?;
+                        (
+                            ActionCapability::DesktopInput,
+                            ActionOperation::TypeText { text },
+                        )
+                    }
+                    "terminal_command" => {
+                        let shell_id = req_str(&args, "shell_id")?;
+                        let command = req_str(&args, "command")?;
+                        (
+                            ActionCapability::TerminalExecute,
+                            ActionOperation::TerminalCommand { shell_id, command },
+                        )
+                    }
+                    other => {
+                        return Err(format!(
+                            "unsupported operation '{other}'; expected observe_snapshot, click_rect_center, type_text, or terminal_command"
+                        ));
+                    }
+                };
+                let idem = args
+                    .get("idempotency_key")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| Uuid::new_v4().to_string());
+                let session_id = self
+                    .client
+                    .active_device()
+                    .map(|(id, _, _)| id.to_string())
+                    .unwrap_or_default();
+                let req = ActionRequest {
+                    action_id: Uuid::new_v4().to_string(),
+                    principal_id,
+                    session_id,
+                    task_id: None,
+                    expected_revision,
+                    preconditions,
+                    capability,
+                    operation,
+                    idempotency_key: idem,
+                    timeout_ms: 10_000,
+                };
+                let res = self
+                    .client
+                    .execute_action(req)
+                    .await
+                    .map_err(|e| format!("execute_action failed: {e}"))?;
+                Ok(serde_json::to_value(res).unwrap_or(Value::Null))
+            }
+            "terminal_execute" => {
+                let command = req_str(&args, "command")?;
+                let shell_id = args
+                    .get("shell_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("mcp-main");
+                let collect_ms = args
+                    .get("collect_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(350);
+                let output = self
+                    .client
+                    .terminal_execute(shell_id, &command, collect_ms)
+                    .await
+                    .map_err(|e| format!("terminal_execute failed: {e}"))?;
+                Ok(json!({ "shell_id": shell_id, "output": output }))
+            }
+            "list_files" => {
+                let path = args.get("path").and_then(|v| v.as_str());
+                self.client
+                    .list_files(path)
+                    .await
+                    .map_err(|e| format!("list_files failed: {e}"))
+            }
+            "read_file" => {
+                let path = req_str(&args, "path")?;
+                let offset = args.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
+                let len = args
+                    .get("len")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(65_536)
+                    .min(262_144) as u32;
+                let (meta, bytes) = self
+                    .client
+                    .read_file_chunk(&path, offset, len)
+                    .await
+                    .map_err(|e| format!("read_file('{path}') failed: {e}"))?;
+                Ok(json!({
+                    "meta": meta,
+                    "utf8_text": String::from_utf8_lossy(&bytes),
+                    "bytes_len": bytes.len(),
+                }))
+            }
+            "write_file" => {
+                let path = req_str(&args, "path")?;
+                let content = args
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .ok_or_else(|| "missing string parameter 'content'".to_string())?;
+                let offset = args.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
+                let truncate = args
+                    .get("truncate")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(offset == 0);
+                self.client
+                    .write_file_chunk(&path, offset, truncate, content.into_bytes())
+                    .await
+                    .map_err(|e| format!("write_file('{path}') failed: {e}"))
+            }
+            "close_session" => {
+                self.client.close_session().await;
+                Ok(json!({ "closed": true }))
+            }
+            other => Err(format!(
+                "unknown tool '{other}'; call tools/list to discover valid tool names"
+            )),
+        }
+    }
+
+    pub async fn run_stdio(&mut self) -> anyhow::Result<()> {
+        let stdin = BufReader::new(tokio::io::stdin());
+        let mut lines = stdin.lines();
+        let mut stdout = std::io::stdout().lock();
+
+        while let Some(line) = lines.next_line().await? {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Ok(req) = serde_json::from_str::<Value>(trimmed) else {
+                let err = json!({
+                    "jsonrpc": "2.0",
+                    "id": null,
+                    "error": { "code": -32700, "message": "parse error: expected JSON-RPC object" }
+                });
+                writeln!(stdout, "{err}")?;
+                stdout.flush()?;
+                continue;
+            };
+            if let Some(reply) = self.handle_rpc(req).await {
+                writeln!(stdout, "{reply}")?;
+                stdout.flush()?;
+            }
+        }
+        self.client.close_session().await;
+        Ok(())
+    }
+}
+
+fn req_str(args: &Value, field: &str) -> std::result::Result<String, String> {
+    args.get(field)
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| format!("missing or empty string parameter '{field}'"))
+}

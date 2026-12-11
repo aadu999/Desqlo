@@ -44,6 +44,8 @@ pub enum Channel {
     Shell = 3,
     Files = 4,
     Control = 5,
+    Semantic = 6,
+    Action = 7,
 }
 
 impl TryFrom<u8> for Channel {
@@ -56,6 +58,8 @@ impl TryFrom<u8> for Channel {
             3 => Ok(Self::Shell),
             4 => Ok(Self::Files),
             5 => Ok(Self::Control),
+            6 => Ok(Self::Semantic),
+            7 => Ok(Self::Action),
             other => Err(ProtoError::InvalidChannel(other)),
         }
     }
@@ -108,6 +112,22 @@ pub mod packet_kind {
     pub const HANDSHAKE_INIT: u8 = 3;
     pub const HANDSHAKE_ACK: u8 = 4;
     pub const SESSION_INFO: u8 = 5;
+    pub const CAPABILITY_NEGOTIATE: u8 = 6;
+
+    // Semantic channel (6)
+    pub const SEMANTIC_SNAPSHOT: u8 = 1;
+    pub const SEMANTIC_DELTA: u8 = 2;
+    pub const SEMANTIC_QUERY: u8 = 3;
+    pub const SEMANTIC_QUERY_RESULT: u8 = 4;
+    pub const SEMANTIC_SUBSCRIBE: u8 = 5;
+    pub const SEMANTIC_EVENT: u8 = 6;
+
+    // Action channel (7)
+    pub const ACTION_REQUEST: u8 = 1;
+    pub const ACTION_RESULT: u8 = 2;
+    pub const LEASE_REQUEST: u8 = 3;
+    pub const LEASE_STATE: u8 = 4;
+    pub const HUMAN_TAKEOVER: u8 = 5;
 }
 
 /// Binary packet carried inside an encrypted E2EE envelope:
@@ -484,6 +504,30 @@ mod tests {
             let json = serde_json::to_string(&msg).unwrap();
             let decoded: RelayWireMsg = serde_json::from_str(&json).unwrap();
             assert_eq!(decoded, msg);
+        }
+    }
+
+    #[test]
+    fn test_aether_semantic_and_action_channels_roundtrip() {
+        for (channel, kind, payload) in [
+            (
+                Channel::Semantic,
+                packet_kind::SEMANTIC_QUERY,
+                br#"{"max_nodes":10}"#.to_vec(),
+            ),
+            (Channel::Action, packet_kind::ACTION_REQUEST, vec![1, 2, 3]),
+            (Channel::Control, packet_kind::CAPABILITY_NEGOTIATE, vec![]),
+        ] {
+            let pkt = FramePacket::with_json(
+                channel,
+                kind,
+                &serde_json::json!({ "v": 1 }),
+                payload.clone(),
+            )
+            .unwrap();
+            let encoded = pkt.encode_packet();
+            let decoded = FramePacket::decode_packet(&encoded).unwrap();
+            assert_eq!(decoded, pkt);
         }
     }
 }
