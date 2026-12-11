@@ -24,6 +24,7 @@ use uuid::Uuid;
 use webauthn_rs::prelude::*;
 
 use crate::db::{Database, DbError, PasskeyRecord, unix_now_secs};
+use crate::relay::AgentConnection;
 
 pub const SESSION_COOKIE_NAME: &str = "desqlo_session";
 pub const SESSION_TTL_SECS: i64 = 7 * 24 * 3600;
@@ -34,12 +35,16 @@ const CEREMONY_TTL_SECS: u64 = 300;
 pub enum AuthError {
     #[error("unauthorized: {0}")]
     Unauthorized(String),
+    #[error("forbidden: {0}")]
+    Forbidden(String),
     #[error("bad request: {0}")]
     BadRequest(String),
     #[error("not found: {0}")]
     NotFound(String),
     #[error("conflict: {0}")]
     Conflict(String),
+    #[error("service unavailable: {0}")]
+    ServiceUnavailable(String),
     #[error("configuration error: {0}")]
     Config(String),
     #[error("database error: {0}")]
@@ -54,9 +59,11 @@ impl IntoResponse for AuthError {
     fn into_response(self) -> Response {
         let status = match &self {
             Self::Unauthorized(_) => StatusCode::UNAUTHORIZED,
+            Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Config(_) | Self::Db(_) | Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::Webauthn(_) => StatusCode::BAD_REQUEST,
         };
@@ -121,6 +128,7 @@ pub struct AppState {
     pub webauthn: Arc<Webauthn>,
     pub pending_ceremonies: Arc<DashMap<String, PendingCeremony>>,
     pub online_devices: Arc<DashMap<String, OnlineDeviceState>>,
+    pub live_agents: Arc<DashMap<String, Arc<AgentConnection>>>,
 }
 
 impl AppState {
@@ -140,6 +148,7 @@ impl AppState {
             webauthn: Arc::new(webauthn),
             pending_ceremonies: Arc::new(DashMap::new()),
             online_devices: Arc::new(DashMap::new()),
+            live_agents: Arc::new(DashMap::new()),
         })
     }
 

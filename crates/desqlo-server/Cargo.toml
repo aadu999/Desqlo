@@ -11,7 +11,9 @@ base64 = { workspace = true }
 clap = { workspace = true }
 dashmap = { workspace = true }
 desqlo-proto = { path = "../desqlo-proto" }
+futures-util = { workspace = true }
 getrandom = { workspace = true }
+mime_guess = { workspace = true }
 rust-embed = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -27,4 +29,5 @@ webauthn-rs = { workspace = true }
 ed25519-dalek = { workspace = true }
 http-body-util = { workspace = true }
 tempfile = { workspace = true }
+tokio-tungstenite = { workspace = true }
 tower = { workspace = true }
