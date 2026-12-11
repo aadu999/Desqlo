@@ -15,6 +15,7 @@ pub mod service;
 pub mod session;
 pub mod shell;
 pub mod tile_encoder;
+pub mod visual;
 
 pub use aether::AetherRuntime;
 pub use capture::{

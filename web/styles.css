@@ -398,6 +398,29 @@ h1, h2, h3 { margin: 0; font-weight: 650; letter-spacing: -0.01em; }
 .toast-out { opacity: 0; transform: translateY(6px); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
+/* ---------- aether supervision ---------- */
+
+.aether-panel { background: var(--bg); }
+.aether-filter { width: min(280px, 100%); }
+.aether-scroll { flex: 1; min-height: 0; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 14px; }
+.aether-meta { padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-elev); }
+.aether-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.aether-card {
+  background: var(--bg-elev); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; min-height: 120px;
+}
+.aether-card-title { font-size: 13px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.aether-section-body { display: flex; flex-direction: column; gap: 8px; max-height: 220px; overflow: auto; }
+.aether-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 10px; border-radius: var(--radius-sm); background: var(--bg-elev-2); border: 1px solid var(--border);
+}
+.aether-row.is-focused { border-color: var(--accent); }
+.aether-row-main { display: flex; flex-direction: column; min-width: 0; }
+.aether-row-main strong, .aether-row-main span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aether-nodes-card { flex: 1; min-height: 220px; }
+.aether-table-wrap { overflow: auto; max-height: 360px; }
+
 /* ---------- responsive ---------- */
 
 @media (max-width: 720px) {

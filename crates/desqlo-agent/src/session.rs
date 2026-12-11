@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use desqlo_proto::{
     BINARY_ENVELOPE_MAGIC, Channel, DisplayInfo, EncryptedEnvelope, EphemeralSecret, FramePacket,
-    RecvCipher, RelayWireMsg, SendCipher, SessionCipher, SigningKey, UnifiedKey, X25519PublicKey,
-    decode_binary_envelope, encode_binary_envelope, packet_kind, sign_challenge, sign_handshake,
+    RecvCipher, RelayWireMsg, SendCipher, SessionCipher, SigningKey, UnifiedKey,
+    VISUAL_CACHE_EXTENSION, X25519PublicKey, decode_binary_envelope, encode_binary_envelope,
+    packet_kind, sign_challenge, sign_handshake,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
@@ -571,12 +572,16 @@ struct SessionContext {
     status_tx: mpsc::UnboundedSender<RuntimeEvent>,
 }
 
+type SharedVisualCaps =
+    Arc<Mutex<Option<(crate::visual::VisualCaps, aether_visual::VisualEncoder)>>>;
+
 /// Per-session resources, released when the dispatcher task ends **or is aborted/dropped**.
 /// Nothing here blocks, so it is safe to drop on an async worker thread.
 struct SessionResources {
     shells: ShellManager,
     input: Option<Arc<dyn InputBackend>>,
     streamer: Option<JoinHandle<()>>,
+    visual: SharedVisualCaps,
 }
 
 impl Drop for SessionResources {
@@ -648,11 +653,13 @@ struct FrameAckMeta {
 async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::UnboundedReceiver<FramePacket>) {
     let (shell_tx, mut shell_rx) = mpsc::unbounded_channel();
     let desktop = current_desktop(&ctx.desktop);
+    let visual: SharedVisualCaps = Arc::new(Mutex::new(None));
     // Created before the first await so cleanup also runs if this task is aborted early.
     let mut res = SessionResources {
         shells: ShellManager::new(shell_tx),
         input: desktop.as_ref().map(|d| d.input.clone()),
         streamer: None,
+        visual: visual.clone(),
     };
     let files = FilesHandler::default();
     let mut aether =
@@ -667,6 +674,7 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::UnboundedReceive
             d.clone(),
             ctx.desktop.clone(),
             ctx.status_tx.clone(),
+            visual.clone(),
             screen_rx,
         ))
     });
@@ -679,7 +687,11 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::UnboundedReceive
                 "hostname": ctx.hostname,
                 "os": local_os(),
                 "capabilities": caps,
-                "extensions": ["aether.semantic.v1", "aether.action.v1"],
+                "extensions": [
+                    "aether.semantic.v1",
+                    "aether.action.v1",
+                    VISUAL_CACHE_EXTENSION,
+                ],
                 "displays": displays,
             }),
         )
@@ -689,7 +701,7 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::UnboundedReceive
         tokio::select! {
             packet = inbound.recv() => {
                 let Some(packet) = packet else { break };
-                handle_packet(&ctx, &mut res.shells, &files, &mut aether, desktop.as_ref(), &screen_tx, packet).await;
+                handle_packet(&ctx, &mut res, &files, &mut aether, desktop.as_ref(), &screen_tx, packet).await;
             }
             Some(event) = shell_rx.recv() => {
                 let packet = match event {
@@ -709,7 +721,7 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::UnboundedReceive
 
 async fn handle_packet(
     ctx: &SessionContext,
-    shells: &mut ShellManager,
+    res: &mut SessionResources,
     files: &FilesHandler,
     aether: &mut crate::aether::AetherRuntime,
     desktop: Option<&DesktopHandle>,
@@ -728,7 +740,7 @@ async fn handle_packet(
                 ctx.sender.send(&pong).await;
             }
         }
-        Channel::Shell => handle_shell(ctx, shells, packet).await,
+        Channel::Shell => handle_shell(ctx, &mut res.shells, packet).await,
         Channel::Files => {
             let files = files.clone();
             let response = tokio::task::spawn_blocking(move || files.handle(&packet)).await;
@@ -762,8 +774,138 @@ async fn handle_packet(
         }
         Channel::Semantic | Channel::Action => {
             aether
-                .handle_packet(&ctx.sender, shells, desktop, packet)
+                .handle_packet(&ctx.sender, &mut res.shells, desktop, packet)
                 .await;
+        }
+        Channel::VisualCache => {
+            handle_visual_cache(ctx, &res.visual, desktop, packet).await;
+        }
+    }
+}
+
+/// Handles `Channel::VisualCache` packets: `CACHE_CAPS` negotiation and
+/// `VISUAL_REPAIR_REQUEST` selective recovery.
+async fn handle_visual_cache(
+    ctx: &SessionContext,
+    shared: &SharedVisualCaps,
+    desktop: Option<&DesktopHandle>,
+    packet: FramePacket,
+) {
+    match packet.kind {
+        packet_kind::CACHE_CAPS => {
+            let Some(caps) = crate::visual::VisualCaps::from_packet(&packet) else {
+                return;
+            };
+            tracing::info!(
+                "visual cache negotiated: {} entries, {} bytes",
+                caps.limits.max_entries,
+                caps.limits.max_bytes
+            );
+            if let Some(ack) = caps.ack_packet() {
+                ctx.sender.send(&ack).await;
+            }
+            if let Ok(mut guard) = shared.lock() {
+                *guard = Some((caps, caps.encoder()));
+            }
+        }
+        packet_kind::VISUAL_REPAIR_REQUEST => {
+            let Some(repair) = crate::visual::VisualRepair::from_packet(&packet) else {
+                return;
+            };
+            let do_reset = repair.reset;
+            let packets = {
+                let Ok(mut guard) = shared.lock() else {
+                    return;
+                };
+                let Some((_, encoder)) = guard.as_mut() else {
+                    return;
+                };
+                if do_reset {
+                    encoder.reset();
+                    None
+                } else if repair.requests.is_empty() {
+                    return;
+                } else {
+                    match encoder.repair(&repair.requests) {
+                        Ok(frame) if !frame.ops.is_empty() => crate::visual::batch_packets(
+                            &frame,
+                            crate::visual::BatchInfo {
+                                frame_id: frame.seq,
+                                display_idx: 0,
+                                width: 0,
+                                height: 0,
+                                repair: true,
+                            },
+                        )
+                        .ok(),
+                        Err(err) => {
+                            tracing::debug!("visual repair encode failed: {err}");
+                            return;
+                        }
+                        _ => return,
+                    }
+                }
+            };
+            // Guard is dropped; safe to await.
+            if do_reset {
+                if let Some(d) = desktop {
+                    emit_visual_keyframe(ctx, shared, d).await;
+                }
+            } else if let Some(pkts) = packets {
+                for p in pkts {
+                    if !ctx.sender.send(&p).await {
+                        break;
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+async fn emit_visual_keyframe(
+    ctx: &SessionContext,
+    shared: &SharedVisualCaps,
+    desktop: &DesktopHandle,
+) {
+    let capture = desktop.capture.clone();
+    let frame = tokio::task::spawn_blocking(move || {
+        capture
+            .lock()
+            .map_err(|_| anyhow!("capture lock poisoned"))
+            .and_then(|mut c| c.capture(0))
+    })
+    .await;
+    let Ok(Ok(raw)) = frame else { return };
+    let Ok(aframe) = aether_visual::Frame::from_rgba(raw.width, raw.height, raw.rgba) else {
+        return;
+    };
+    let packets = {
+        let Ok(mut guard) = shared.lock() else { return };
+        let Some((_, encoder)) = guard.as_mut() else {
+            return;
+        };
+        encoder.reset();
+        let ef = match encoder.encode(&aframe) {
+            Ok(ef) if !ef.ops.is_empty() => ef,
+            _ => return,
+        };
+        crate::visual::batch_packets(
+            &ef,
+            crate::visual::BatchInfo {
+                frame_id: ef.seq,
+                display_idx: 0,
+                width: raw.width,
+                height: raw.height,
+                repair: false,
+            },
+        )
+    };
+    if let Ok(pkts) = packets {
+        for p in pkts {
+            if !ctx.sender.send(&p).await {
+                break;
+            }
         }
     }
 }
@@ -954,6 +1096,7 @@ async fn run_screen_streamer(
     desktop: DesktopHandle,
     shared: SharedDesktop,
     status_tx: mpsc::UnboundedSender<RuntimeEvent>,
+    visual: SharedVisualCaps,
     mut cmds: mpsc::UnboundedReceiver<ScreenCmd>,
 ) {
     let mut state = StreamState::new();
@@ -1045,6 +1188,11 @@ async fn run_screen_streamer(
             if let Some(enc) = state.encoder.as_mut() {
                 enc.reset();
             }
+            if let Ok(mut vg) = visual.lock()
+                && let Some((_, ve)) = vg.as_mut()
+            {
+                ve.reset();
+            }
             let ok = sender
                 .send_json(
                     Channel::Screen,
@@ -1057,46 +1205,83 @@ async fn run_screen_streamer(
             }
         }
 
-        let Some(mut enc) = state.encoder.take() else {
-            return;
-        };
-        let encoded = tokio::task::spawn_blocking(move || {
-            let tiles = enc.encode_diff(display_idx, frame.width, frame.height, &frame.rgba);
-            (enc, tiles, frame.width, frame.height)
-        })
-        .await;
-        let Ok((enc, tiles, width, height)) = encoded else {
-            return;
-        };
-        state.encoder = Some(enc);
-
-        if !tiles.is_empty() {
-            for tile in tiles {
-                let Ok(packet) = FramePacket::with_json(
-                    Channel::Screen,
-                    packet_kind::TILE_UPDATE,
-                    &tile.meta,
-                    tile.data,
-                ) else {
-                    continue;
+        // Visual cache path: use VisualEncoder when negotiated.
+        let visual_active = visual.lock().map(|g| g.is_some()).unwrap_or(false);
+        if visual_active {
+            let visual_clone = visual.clone();
+            let rgba = frame.rgba.clone();
+            let (w, h) = (frame.width, frame.height);
+            let fid = next_frame_id;
+            let result = tokio::task::spawn_blocking(move || {
+                let Ok(mut guard) = visual_clone.lock() else {
+                    return None;
                 };
-                if !sender.send(&packet).await {
-                    return;
+                let (_, encoder) = guard.as_mut()?;
+                let aframe = aether_visual::Frame::from_rgba(w, h, rgba).ok()?;
+                let ef = encoder.encode(&aframe).ok()?;
+                let info = crate::visual::BatchInfo {
+                    frame_id: fid,
+                    display_idx,
+                    width: w,
+                    height: h,
+                    repair: false,
+                };
+                crate::visual::batch_packets(&ef, info).ok()
+            })
+            .await;
+            if let Ok(Some(pkts)) = result {
+                if !pkts.is_empty() {
+                    next_frame_id += 1;
+                }
+                for p in pkts {
+                    if !sender.send(&p).await {
+                        return;
+                    }
                 }
             }
-            let frame_id = next_frame_id;
-            next_frame_id += 1;
-            let ok = sender
-                .send_json(
-                    Channel::Screen,
-                    packet_kind::FRAME_END,
-                    json!({ "frame_id": frame_id, "display_idx": display_idx, "width": width, "height": height }),
-                )
-                .await;
-            if !ok {
+        } else {
+            // Baseline Screen channel path.
+            let Some(mut enc) = state.encoder.take() else {
                 return;
+            };
+            let encoded = tokio::task::spawn_blocking(move || {
+                let tiles = enc.encode_diff(display_idx, frame.width, frame.height, &frame.rgba);
+                (enc, tiles, frame.width, frame.height)
+            })
+            .await;
+            let Ok((enc, tiles, width, height)) = encoded else {
+                return;
+            };
+            state.encoder = Some(enc);
+
+            if !tiles.is_empty() {
+                for tile in tiles {
+                    let Ok(packet) = FramePacket::with_json(
+                        Channel::Screen,
+                        packet_kind::TILE_UPDATE,
+                        &tile.meta,
+                        tile.data,
+                    ) else {
+                        continue;
+                    };
+                    if !sender.send(&packet).await {
+                        return;
+                    }
+                }
+                let frame_id = next_frame_id;
+                next_frame_id += 1;
+                let ok = sender
+                    .send_json(
+                        Channel::Screen,
+                        packet_kind::FRAME_END,
+                        json!({ "frame_id": frame_id, "display_idx": display_idx, "width": width, "height": height }),
+                    )
+                    .await;
+                if !ok {
+                    return;
+                }
+                state.in_flight.push_back((frame_id, Instant::now()));
             }
-            state.in_flight.push_back((frame_id, Instant::now()));
         }
 
         let elapsed = started.elapsed();
@@ -1379,6 +1564,7 @@ mod tests {
             f.handle.clone(),
             f.shared.clone(),
             status_tx,
+            Arc::new(Mutex::new(None)),
             cmd_rx,
         ));
 
@@ -1426,6 +1612,7 @@ mod tests {
             f.handle.clone(),
             f.shared.clone(),
             status_tx,
+            Arc::new(Mutex::new(None)),
             cmd_rx,
         ));
         cmd_tx.send(ScreenCmd::Select(0)).unwrap();
@@ -1450,6 +1637,7 @@ mod tests {
             f.handle.clone(),
             f.shared.clone(),
             status_tx,
+            Arc::new(Mutex::new(None)),
             cmd_rx,
         ));
         cmd_tx.send(ScreenCmd::Select(0)).unwrap();
@@ -1477,6 +1665,7 @@ mod tests {
             f.handle.clone(),
             f.shared.clone(),
             status_tx,
+            Arc::new(Mutex::new(None)),
             cmd_rx,
         ));
         cmd_tx.send(ScreenCmd::Select(0)).unwrap();
@@ -1510,6 +1699,7 @@ mod tests {
             f.handle.clone(),
             f.shared.clone(),
             status_tx,
+            Arc::new(Mutex::new(None)),
             cmd_rx,
         ));
         cmd_tx.send(ScreenCmd::Select(1)).unwrap();

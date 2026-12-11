@@ -72,6 +72,31 @@ pub fn tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "observe_region",
+            "description": "Capture a lossless WebP screenshot of only a targeted display region {x, y, width, height} instead of streaming the entire desktop.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "display_idx": { "type": "integer", "description": "Target monitor index (default 0)." },
+                    "rect": {
+                        "type": "object",
+                        "description": "Region bounds {x, y, width, height} in logical display coordinates.",
+                        "properties": {
+                            "x": { "type": "integer" },
+                            "y": { "type": "integer" },
+                            "width": { "type": "integer", "minimum": 1 },
+                            "height": { "type": "integer", "minimum": 1 }
+                        },
+                        "required": ["x", "y", "width", "height"]
+                    },
+                    "principal_id": { "type": "string", "description": "Caller principal ID (default 'mcp-observer')." },
+                    "expected_revision": { "type": "integer", "description": "Optional StateRevision precondition guard." }
+                },
+                "required": ["rect"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
             "name": "acquire_lease",
             "description": "Acquire a time-bounded desktop input lease before sending agent GUI actions (HumanTakeover revokes automatically).",
             "inputSchema": {
@@ -350,6 +375,60 @@ impl AetherMcpServer {
                     "provenance": snapshot.provenance,
                     "count": nodes.len(),
                     "nodes": nodes,
+                }))
+            }
+            "observe_region" => {
+                let rect: Rect = args
+                    .get("rect")
+                    .cloned()
+                    .ok_or_else(|| "missing 'rect' object for observe_region".to_string())
+                    .and_then(|v| {
+                        serde_json::from_value(v).map_err(|e| format!("invalid rect: {e}"))
+                    })?;
+                let display_idx = args
+                    .get("display_idx")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0) as u32;
+                let principal_id = args
+                    .get("principal_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("mcp-observer")
+                    .to_string();
+                let expected_revision = args.get("expected_revision").and_then(|v| v.as_u64());
+                let session_id = self
+                    .client
+                    .active_device()
+                    .map(|(id, _, _)| id.to_string())
+                    .unwrap_or_default();
+                let req = ActionRequest {
+                    action_id: Uuid::new_v4().to_string(),
+                    principal_id,
+                    session_id,
+                    task_id: None,
+                    expected_revision,
+                    preconditions: Vec::new(),
+                    capability: ActionCapability::DesktopObserve,
+                    operation: ActionOperation::ObserveRegion {
+                        display_idx,
+                        bounds: rect,
+                    },
+                    idempotency_key: Uuid::new_v4().to_string(),
+                    timeout_ms: 10_000,
+                };
+                let res = self
+                    .client
+                    .execute_action(req)
+                    .await
+                    .map_err(|e| format!("observe_region failed: {e}"))?;
+                Ok(json!({
+                    "status": res.status,
+                    "outcome_revision": res.outcome_revision,
+                    "bounds": res.artifact_bounds,
+                    "mime_type": res.artifact_webp_b64.as_ref().map(|_| "image/webp"),
+                    "webp_base64": res.artifact_webp_b64,
+                    "verification": res.verification,
+                    "error_code": res.error_code,
+                    "message": res.message,
                 }))
             }
             "acquire_lease" => {

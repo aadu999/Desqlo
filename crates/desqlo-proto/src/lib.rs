@@ -13,7 +13,7 @@ pub use ed25519_dalek::{SigningKey, VerifyingKey};
 pub use keys::UnifiedKey;
 pub use wire::{
     BINARY_ENVELOPE_MAGIC, Channel, DisplayInfo, EncryptedEnvelope, FramePacket,
-    MAX_FILE_CHUNK_BYTES, ProtoError, RelayWireMsg, TileEncoding, TileMeta, decode_binary_envelope,
-    decode_packet, encode_binary_envelope, encode_packet, packet_kind,
+    MAX_FILE_CHUNK_BYTES, ProtoError, RelayWireMsg, TileEncoding, TileMeta, VISUAL_CACHE_EXTENSION,
+    decode_binary_envelope, decode_packet, encode_binary_envelope, encode_packet, packet_kind,
 };
 pub use x25519_dalek::{EphemeralSecret, PublicKey as X25519PublicKey};

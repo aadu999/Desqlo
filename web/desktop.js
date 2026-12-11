@@ -1,6 +1,6 @@
 // Desktop tab: dirty-tile canvas renderer plus mouse/keyboard/clipboard input.
 
-import { Channel, Kind, keyEventToUnifiedKey } from "./protocol.js";
+import { Channel, Kind, encodePacket, keyEventToUnifiedKey } from "./protocol.js";
 import { h, promptModal } from "./ui.js";
 
 const MIME_BY_ENCODING = { WebP: "image/webp", Jpeg: "image/jpeg" };
@@ -12,6 +12,358 @@ const HUD_HIDE_MS = 2500;
 const HUD_REVEAL_EDGE_PX = 48;
 /** Above this many monitors the HUD shows a compact select instead of one pill each. */
 const HUD_MAX_PILLS = 4;
+
+// ---- Visual cache: bounded LRU tile cache + batch decoding (aether.visual_cache.v1) ----
+
+const VC_DEFAULT_MAX_ENTRIES = 2048;
+const VC_DEFAULT_MAX_BYTES = 2048 * 64 * 64 * 4;
+
+// Op tags (little-endian wire format, matching aether-visual codec.rs)
+const TAG_PUT = 1;
+const TAG_DEFINE = 2;
+const TAG_REF = 3;
+const TAG_COPY = 4;
+const TAG_EVICT = 5;
+const TAG_FRAME_END = 0xf0;
+
+// Tile codecs
+const CODEC_RAW = 0;
+const CODEC_WEBP_LOSSLESS = 1;
+
+/** Bounded LRU cache of decoded RGBA tiles keyed by hex content id. */
+export class TileLRU {
+  constructor(maxEntries = VC_DEFAULT_MAX_ENTRIES, maxBytes = VC_DEFAULT_MAX_BYTES) {
+    this.maxEntries = maxEntries;
+    this.maxBytes = maxBytes;
+    this.map = new Map(); // id(hex) -> { w, h, rgba, tick }
+    this.bytes = 0;
+    this.tick = 0;
+  }
+
+  get(id) {
+    const entry = this.map.get(id);
+    if (entry) entry.tick = ++this.tick;
+    return entry ?? null;
+  }
+
+  set(id, w, h, rgba) {
+    const size = rgba.byteLength;
+    this.remove(id);
+    this._evictUntil(this.maxEntries - 1, this.maxBytes - size);
+    if (size > this.maxBytes) return; // single tile too large
+    this.map.set(id, { w, h, rgba, tick: ++this.tick });
+    this.bytes += size;
+  }
+
+  remove(id) {
+    const entry = this.map.get(id);
+    if (!entry) return;
+    this.bytes -= entry.rgba.byteLength;
+    this.map.delete(id);
+  }
+
+  _evictUntil(maxEntries, maxBytes) {
+    while (this.map.size > maxEntries || this.bytes > maxBytes) {
+      let oldest = null;
+      let oldestKey = null;
+      for (const [k, v] of this.map) {
+        if (!oldest || v.tick < oldest.tick) {
+          oldest = v;
+          oldestKey = k;
+        }
+      }
+      if (!oldestKey) break;
+      this.bytes -= oldest.rgba.byteLength;
+      this.map.delete(oldestKey);
+    }
+  }
+
+  clear() {
+    this.map.clear();
+    this.bytes = 0;
+    this.tick = 0;
+  }
+
+  get size() {
+    return this.map.size;
+  }
+}
+
+function hexId(buf, offset) {
+  let s = "";
+  for (let i = 0; i < 32; i++) s += buf[offset + i].toString(16).padStart(2, "0");
+  return s;
+}
+
+function leU16(buf, off) {
+  return buf[off] | (buf[off + 1] << 8);
+}
+
+function leU32(buf, off) {
+  return buf[off] | (buf[off + 1] << 8) | (buf[off + 2] << 16) | ((buf[off + 3] << 24) >>> 0);
+}
+
+function leU64(buf, off) {
+  const lo = leU32(buf, off);
+  const hi = leU32(buf, off + 4);
+  return lo + hi * 0x100000000;
+}
+
+/**
+ * Decode an aether-visual codec frame from binary payload.
+ * Returns `{ seq, ops }` where each op is `{ tag, ... }` or null on failure.
+ */
+export function decodeVisualFrame(buf) {
+  const ops = [];
+  let pos = 0;
+  const u8 = new Uint8Array(buf.buffer ?? buf, buf.byteOffset ?? 0, buf.byteLength ?? buf.length);
+
+  while (pos < u8.length) {
+    if (u8[pos] === TAG_FRAME_END) {
+      if (pos + 13 > u8.length) return null; // truncated
+      const seq = leU64(u8, pos + 1);
+      const count = leU32(u8, pos + 9);
+      if (count !== ops.length) return null;
+      if (pos + 13 !== u8.length) return null; // trailing
+      return { seq, ops };
+    }
+    const tag = u8[pos++];
+    switch (tag) {
+      case TAG_PUT: {
+        if (pos + 9 > u8.length) return null;
+        const x = leU16(u8, pos); const y = leU16(u8, pos + 2);
+        const w = leU16(u8, pos + 4); const h = leU16(u8, pos + 6);
+        const codec = u8[pos + 8]; pos += 9;
+        if (pos + 4 > u8.length) return null;
+        const len = leU32(u8, pos); pos += 4;
+        if (pos + len > u8.length) return null;
+        const payload = u8.subarray(pos, pos + len); pos += len;
+        ops.push({ tag, x, y, w, h, codec, payload });
+        break;
+      }
+      case TAG_DEFINE: {
+        if (pos + 41 > u8.length) return null;
+        const x = leU16(u8, pos); const y = leU16(u8, pos + 2);
+        const w = leU16(u8, pos + 4); const h = leU16(u8, pos + 6);
+        const id = hexId(u8, pos + 8);
+        const codec = u8[pos + 40]; pos += 41;
+        if (pos + 4 > u8.length) return null;
+        const len = leU32(u8, pos); pos += 4;
+        if (pos + len > u8.length) return null;
+        const payload = u8.subarray(pos, pos + len); pos += len;
+        ops.push({ tag, x, y, w, h, id, codec, payload });
+        break;
+      }
+      case TAG_REF: {
+        if (pos + 36 > u8.length) return null;
+        const x = leU16(u8, pos); const y = leU16(u8, pos + 2);
+        const id = hexId(u8, pos + 4); pos += 36;
+        ops.push({ tag, x, y, id });
+        break;
+      }
+      case TAG_COPY: {
+        if (pos + 12 > u8.length) return null;
+        const srcX = leU16(u8, pos); const srcY = leU16(u8, pos + 2);
+        const dstX = leU16(u8, pos + 4); const dstY = leU16(u8, pos + 6);
+        const w = leU16(u8, pos + 8); const h = leU16(u8, pos + 10); pos += 12;
+        ops.push({ tag, srcX, srcY, dstX, dstY, w, h });
+        break;
+      }
+      case TAG_EVICT: {
+        if (pos + 32 > u8.length) return null;
+        const id = hexId(u8, pos); pos += 32;
+        ops.push({ tag, id });
+        break;
+      }
+      default:
+        return null; // unknown tag
+    }
+  }
+  return null; // no FRAME_END found
+}
+
+/** Decode a tile codec payload to RGBA Uint8Array (or null). */
+function decodeTileCodec(codec, w, h, payload) {
+  if (codec === CODEC_RAW) {
+    if (payload.byteLength !== w * h * 4) return null;
+    return new Uint8Array(payload.buffer ?? payload, payload.byteOffset ?? 0, payload.byteLength);
+  }
+  // WebP lossless — decode on main thread via OffscreenCanvas/ImageBitmap is async,
+  // return a Promise. Callers must handle both sync and async returns.
+  if (codec === CODEC_WEBP_LOSSLESS) {
+    return createImageBitmap(new Blob([payload], { type: "image/webp" }))
+      .then((bmp) => {
+        const canvas = new OffscreenCanvas(w, h);
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(bmp, 0, 0);
+        bmp.close();
+        return ctx.getImageData(0, 0, w, h).data;
+      })
+      .catch(() => null);
+  }
+  return null;
+}
+
+/** Manages VisualCache batch decoding on the viewer side. */
+export class VisualCacheClient {
+  constructor(session, ctx, enqueueRender) {
+    this.session = session;
+    this.ctx = ctx;
+    this.enqueueRender = enqueueRender;
+    this.cache = new TileLRU();
+    this.negotiated = false;
+    this.offscreen = null;
+    this.offCtx = null;
+  }
+
+  sendCacheCaps() {
+    if (!this.session.ready) return;
+    this.session.send(Channel.VisualCache, Kind.CACHE_CAPS, {
+      version: 1,
+      max_entries: this.cache.maxEntries,
+      max_bytes: this.cache.maxBytes,
+    });
+  }
+
+  sendRepairRequest(repairs, reset = false) {
+    if (!this.session.ready) return;
+    this.session.send(Channel.VisualCache, Kind.VISUAL_REPAIR_REQUEST, { reset, repairs });
+  }
+
+  handlePacket(packet) {
+    const { kind, meta, payload } = packet;
+    if (kind === Kind.CACHE_CAPS) {
+      this.negotiated = true;
+      if (meta.max_entries) this.cache.maxEntries = meta.max_entries;
+      if (meta.max_bytes) this.cache.maxBytes = meta.max_bytes;
+      return;
+    }
+    if (kind === Kind.TILE_OP_BATCH) {
+      const frame = decodeVisualFrame(payload);
+      if (!frame) {
+        console.warn("desqlo: visual frame decode failed, requesting repair");
+        this.sendRepairRequest([], true);
+        return;
+      }
+      this._applyFrame(frame);
+    }
+  }
+
+  _applyFrame(frame) {
+    const repairs = [];
+
+    // Snapshot the canvas for CopyRect (reads pre-frame state)
+    const hasCopy = frame.ops.some((op) => op.tag === TAG_COPY);
+    if (hasCopy) this._ensureOffscreen();
+
+    for (let i = 0; i < frame.ops.length; i++) {
+      const op = frame.ops[i];
+      switch (op.tag) {
+        case TAG_PUT:
+          this._drawTileOp(op, repairs, i);
+          break;
+        case TAG_DEFINE:
+          this._drawDefineOp(op, repairs, i);
+          break;
+        case TAG_REF:
+          this._drawRefOp(op, repairs);
+          break;
+        case TAG_COPY:
+          this._drawCopyOp(op, repairs);
+          break;
+        case TAG_EVICT:
+          this.cache.remove(op.id);
+          break;
+      }
+    }
+
+    if (repairs.length > 0) {
+      this.sendRepairRequest(repairs);
+    }
+  }
+
+  _drawTileOp(op, repairs, _idx) {
+    const decoded = decodeTileCodec(op.codec, op.w, op.h, op.payload);
+    if (decoded === null) {
+      repairs.push({ type: "region", x: op.x, y: op.y, w: op.w, h: op.h });
+      return;
+    }
+    if (decoded instanceof Promise) {
+      this.enqueueRender(async () => {
+        const rgba = await decoded;
+        if (rgba) this._blitRGBA(op.x, op.y, op.w, op.h, rgba);
+        else repairs.push({ type: "region", x: op.x, y: op.y, w: op.w, h: op.h });
+      });
+    } else {
+      this.enqueueRender(() => this._blitRGBA(op.x, op.y, op.w, op.h, decoded));
+    }
+  }
+
+  _drawDefineOp(op, repairs, _idx) {
+    const decoded = decodeTileCodec(op.codec, op.w, op.h, op.payload);
+    if (decoded === null) {
+      repairs.push({ type: "region", x: op.x, y: op.y, w: op.w, h: op.h });
+      return;
+    }
+    if (decoded instanceof Promise) {
+      this.enqueueRender(async () => {
+        const rgba = await decoded;
+        if (rgba) {
+          this.cache.set(op.id, op.w, op.h, rgba);
+          this._blitRGBA(op.x, op.y, op.w, op.h, rgba);
+        } else {
+          repairs.push({ type: "region", x: op.x, y: op.y, w: op.w, h: op.h });
+        }
+      });
+    } else {
+      this.cache.set(op.id, op.w, op.h, decoded);
+      this.enqueueRender(() => this._blitRGBA(op.x, op.y, op.w, op.h, decoded));
+    }
+  }
+
+  _drawRefOp(op, repairs) {
+    const entry = this.cache.get(op.id);
+    if (!entry) {
+      repairs.push({ type: "missing_object", id: op.id, x: op.x, y: op.y });
+      return;
+    }
+    this.enqueueRender(() => this._blitRGBA(op.x, op.y, entry.w, entry.h, entry.rgba));
+  }
+
+  _drawCopyOp(op, repairs) {
+    this.enqueueRender(() => {
+      try {
+        const src = this.offCtx
+          ? this.offCtx.getImageData(op.srcX, op.srcY, op.w, op.h)
+          : this.ctx.getImageData(op.srcX, op.srcY, op.w, op.h);
+        this.ctx.putImageData(src, op.dstX, op.dstY);
+      } catch {
+        repairs.push({ type: "region", x: op.dstX, y: op.dstY, w: op.w, h: op.h });
+      }
+    });
+  }
+
+  _blitRGBA(x, y, w, h, rgba) {
+    const clamped = rgba instanceof Uint8ClampedArray ? rgba : new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength);
+    this.ctx.putImageData(new ImageData(clamped, w, h), x, y);
+  }
+
+  _ensureOffscreen() {
+    const { width, height } = this.ctx.canvas;
+    if (!this.offscreen || this.offscreen.width !== width || this.offscreen.height !== height) {
+      this.offscreen = new OffscreenCanvas(width, height);
+      this.offCtx = this.offscreen.getContext("2d");
+    }
+    this.offCtx.drawImage(this.ctx.canvas, 0, 0);
+  }
+
+  reset() {
+    this.cache.clear();
+    this.negotiated = false;
+    this.offscreen = null;
+    this.offCtx = null;
+  }
+}
 
 export class DesktopPanel {
   constructor({ container, session, toast }) {
@@ -31,7 +383,9 @@ export class DesktopPanel {
     this.stats = { frames: 0, bytes: 0 };
     this.gotFrame = false;
     this.hudTimer = 0;
+    this.visualCache = null; // initialized after canvas build
     this.build(container);
+    this.visualCache = new VisualCacheClient(session, this.ctx, (step) => this.enqueue(step));
     this.statsTimer = setInterval(() => this.updateStats(), 1000);
   }
 
@@ -264,6 +618,7 @@ export class DesktopPanel {
   onSessionReady() {
     this.epoch++;
     this.drawChain = Promise.resolve();
+    if (this.visualCache) this.visualCache.reset();
     if (this.visible) this.startStream();
   }
 
@@ -272,6 +627,7 @@ export class DesktopPanel {
     this.drawChain = Promise.resolve();
     this.heldKeys.clear();
     this.heldButtons.clear();
+    if (this.visualCache) this.visualCache.reset();
     this.overlay.textContent = "Connection lost — reconnecting…";
     this.overlay.classList.remove("hidden");
   }
@@ -280,6 +636,23 @@ export class DesktopPanel {
   enqueue(step) {
     const epoch = this.epoch;
     this.drawChain = this.drawChain.then(() => (epoch === this.epoch ? step() : undefined)).catch((err) => console.warn("desqlo: render step failed", err));
+  }
+
+  /** Called for channel 8 (VisualCache) packets routed from app.js. */
+  handleVisualCachePacket(packet) {
+    if (!this.visualCache) return;
+    this.visualCache.handlePacket(packet);
+    if (!this.gotFrame && this.visualCache.negotiated) {
+      this.gotFrame = true;
+      this.overlay.classList.add("hidden");
+    }
+  }
+
+  /** Notify the desktop panel of session extensions so it can negotiate CACHE_CAPS. */
+  onExtensions(extensions) {
+    if (Array.isArray(extensions) && extensions.includes("aether.visual_cache.v1") && this.visualCache) {
+      this.visualCache.sendCacheCaps();
+    }
   }
 
   handlePacket(packet) {
@@ -468,6 +841,7 @@ export class DesktopPanel {
     cancelAnimationFrame(this.moveRaf);
     document.removeEventListener("fullscreenchange", this.onFullscreenChange);
     if (document.fullscreenElement === this.stage) document.exitFullscreen().catch(() => {});
+    if (this.visualCache) this.visualCache.reset();
     this.root.remove();
   }
 }

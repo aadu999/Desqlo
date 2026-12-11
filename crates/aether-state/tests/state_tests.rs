@@ -139,6 +139,8 @@ fn test_idempotency_journal_deduplicates_and_bounds_fifo() {
             detail: "ok".into(),
         },
         observed_effects: vec!["clicked".into()],
+        artifact_webp_b64: None,
+        artifact_bounds: None,
     };
 
     journal.record("k1", make("a1", 2));
