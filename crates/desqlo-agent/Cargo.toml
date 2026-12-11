@@ -8,7 +8,7 @@ license.workspace = true
 default = ["desktop"]
 # GUI capture + input backends. Disable (`--no-default-features`) for headless hosts,
 # in which case the agent only advertises `["shell", "files"]`.
-desktop = ["dep:xcap", "dep:enigo", "dep:ashpd", "dep:pipewire", "dep:x11rb"]
+desktop = ["dep:xcap", "dep:enigo", "dep:ashpd", "dep:pipewire", "dep:x11rb", "dep:zbus"]
 
 [dependencies]
 anyhow = { workspace = true }
@@ -38,6 +38,7 @@ libc = { workspace = true }
 ashpd = { workspace = true, optional = true }
 pipewire = { workspace = true, optional = true }
 x11rb = { workspace = true, optional = true }
+zbus = { workspace = true, optional = true }
 enigo = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]

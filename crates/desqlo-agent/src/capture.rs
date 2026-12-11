@@ -74,6 +74,30 @@ pub fn capabilities(desktop_available: bool) -> Vec<String> {
     caps
 }
 
+/// `DESQLO_WAYLAND_BACKEND=portal` skips the GNOME Mutter backend and uses the XDG portal.
+#[cfg(all(feature = "desktop", target_os = "linux"))]
+fn force_portal() -> bool {
+    std::env::var("DESQLO_WAYLAND_BACKEND").is_ok_and(|v| v.eq_ignore_ascii_case("portal"))
+}
+
+/// Whether probing can succeed without a human answering a consent dialog, so the agent may
+/// retry in the background.
+pub async fn can_probe_unattended(env: &DesktopEnv, config: &AgentConfig) -> bool {
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    {
+        if env.has_wayland() {
+            return config.wayland_restore_token.is_some()
+                || (!force_portal() && crate::desktop::mutter::is_available().await);
+        }
+        env.has_x11()
+    }
+    #[cfg(not(all(feature = "desktop", target_os = "linux")))]
+    {
+        let _ = (env, config);
+        false
+    }
+}
+
 /// Probes desktop backends using the current process environment.
 pub async fn probe_desktop_backends(config: &mut AgentConfig) -> Option<DesktopBackends> {
     probe_desktop_backends_with(&DesktopEnv::from_process(), config).await
@@ -89,6 +113,12 @@ pub async fn probe_desktop_backends_with(
     #[cfg(all(feature = "desktop", target_os = "linux"))]
     {
         if env.has_wayland() {
+            if !force_portal() && crate::desktop::mutter::is_available().await {
+                match crate::desktop::mutter::probe().await {
+                    Ok(backends) => return Some(backends),
+                    Err(err) => tracing::warn!("GNOME Mutter desktop unavailable: {err:#}"),
+                }
+            }
             match crate::desktop::portal::probe(config).await {
                 Ok(backends) => return Some(backends),
                 Err(err) => tracing::warn!("Wayland portal desktop unavailable: {err:#}"),

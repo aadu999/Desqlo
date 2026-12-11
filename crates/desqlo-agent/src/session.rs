@@ -284,8 +284,8 @@ impl AgentRuntime {
                 _ = reprobe.tick() => {
                     if self.desktop_enabled && active.is_none() && current_desktop(&self.desktop).is_none() {
                         let env = DesktopEnv::detect();
-                        let unattended_ok = (env.has_x11() && !env.has_wayland())
-                            || (env.has_wayland() && self.config.wayland_restore_token.is_some());
+                        let unattended_ok =
+                            crate::capture::can_probe_unattended(&env, &self.config).await;
                         if unattended_ok && self.probe_desktop().await {
                             let _ = self.status_tx.send(());
                         }

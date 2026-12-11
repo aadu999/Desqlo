@@ -54,3 +54,4 @@ webauthn-rs = "0.6"
 x11rb = { version = "0.13", features = ["randr"] }
 xcap = "0.10"
 x25519-dalek = { version = "3.0", features = ["getrandom"] }
+zbus = { version = "6", default-features = false, features = ["tokio"] }
