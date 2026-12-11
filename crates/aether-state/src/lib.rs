@@ -1,3 +1,11 @@
+//! Authoritative semantic environment graph, execution lease state machine,
+//! precondition validation, and bounded FIFO idempotency journal for Desqlo Aether.
+//!
+//! This crate intentionally performs zero I/O so host agents, MCP gateways, and tests
+//! share identical deterministic types and security invariants (such as the
+//! provenance firewall in [`Provenance::is_trusted_policy_input`] and immediate human
+//! takeover in [`ControlLease::human_takeover`]).
+
 pub mod action;
 pub mod graph;
 pub mod journal;

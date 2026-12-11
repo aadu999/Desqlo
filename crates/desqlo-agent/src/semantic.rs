@@ -1,3 +1,10 @@
+//! Host accessibility and window observation backend for Desqlo Aether.
+//!
+//! On Linux desktop builds (`feature = "desktop"`), queries AT-SPI (`org.a11y.Bus`)
+//! under a 350 ms wall-clock budget and bounds app/child enumeration so slow accessibility
+//! trees never stall the encrypted session dispatcher. Falls back cleanly to
+//! `Provenance::Degraded` on headless hosts, macOS, or timed-out sessions.
+
 use std::future::Future;
 use std::pin::Pin;
 

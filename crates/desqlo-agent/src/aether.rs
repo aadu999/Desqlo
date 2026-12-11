@@ -1,3 +1,14 @@
+//! Host-side Desqlo Aether runtime handling `Channel::Semantic` observations
+//! and `Channel::Action` leased, precondition-checked operations inside each E2EE session.
+//!
+//! Why execution order matters:
+//! 1. Idempotency lookup runs first so duplicate retries over flaky links return the cached
+//!    result without re-applying non-idempotent side effects.
+//! 2. `ControlLease` ownership is checked before injecting desktop input; human operator input
+//!    on `Channel::Input` or `HUMAN_TAKEOVER` revokes agent leases immediately.
+//! 3. Preconditions (`expected_revision`, `FocusedWindowId`, `ElementEnabled`) are validated
+//!    against a freshly refreshed `EnvironmentGraph` so stale coordinates cannot misfire.
+
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 

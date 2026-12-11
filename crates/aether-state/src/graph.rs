@@ -57,6 +57,7 @@ impl Provenance {
     }
 }
 
+/// Screen-space bounding rectangle in logical display coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rect {
     pub x: i32,
@@ -114,6 +115,7 @@ pub struct SemanticDelta {
     pub provenance: Provenance,
 }
 
+/// Bounded structural query over [`EnvironmentGraph`] snapshots.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SemanticQuery {
     pub window_id: Option<String>,

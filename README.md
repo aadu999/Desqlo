@@ -45,11 +45,17 @@ Workspace layout:
 
 | Path | Contents |
 |------|----------|
-| `crates/desqlo-proto` | Wire protocol, key types, E2EE crypto helpers |
+| `crates/desqlo-proto` | Wire protocol (`Channel` `1..=7`), key types, E2EE crypto helpers |
 | `crates/desqlo-server` | Axum gateway: auth, SQLite, WebSocket relay, embedded web assets |
-| `crates/desqlo-agent` | Linux/macOS agent: desktop capture/input, PTY shell, files, service installer |
+| `crates/desqlo-agent` | Linux/macOS/RPi agent: desktop capture/input, PTY shell, files, Aether semantic/action runtime |
+| `crates/aether-state` | Authoritative semantic environment graph, control leases, preconditions, idempotency journal |
+| `crates/aether-mcp` | MCP `stdio` server exposing enrolled Desqlo devices to AI agents over E2EE |
+| `crates/aether-visual` | Content-addressed `64×64` tile cache, binary op codec, verified scroll/drag motion reuse, repair |
+| `crates/aether-bench` | Synthetic `1920×1080` visual cache & motion ablation benchmark |
 | `web/` | Browser UI (no build step, no external dependencies) |
 | `docs/protocol.md` | Wire protocol specification |
+| `docs/aether.md` | Desqlo Aether semantic engine, `aether-mcp` setup, and ablation benchmark guide |
+| `docs/raspberry-pi.md` | Raspberry Pi (`arm64` / `armhf`) install, unattended setup, and server hosting guide |
 
 ## Security model
 
@@ -98,7 +104,39 @@ sudo -u desqlo desqlo-server --db /var/lib/desqlo/desqlo.db add-device laptop
 
 The packaged unit (`/usr/lib/systemd/system/desqlo-server.service`) listens on `127.0.0.1:8090`, runs as the `desqlo` user with systemd sandboxing, and also reads `KEY=value` lines from `/etc/default/desqlo-server`. The tarball has the same unit in `share/desqlo/systemd/`.
 
-Packaging sources are in `packaging/linux/`. `make-dist.sh --build --deb` builds the same artifacts locally (requires `cargo install cargo-deb`), and `render-icons.sh` regenerates the PNG icons from the SVGs.
+Packaging sources are in `packaging/linux/`. `make-dist.sh --build --deb` builds the same artifacts locally (requires `cargo install cargo-deb`; pass `--target <triple> --headless-only` for Raspberry Pi cross-builds), and `render-icons.sh` regenerates the PNG icons from the SVGs.
+
+## Install on Raspberry Pi
+
+Tagged releases on [GitHub Releases](https://github.com/aadu999/Desqlo/releases) include dedicated Raspberry Pi `.deb` packages and `.tar.gz` bundles:
+
+- **Raspberry Pi 3 / 4 / 5 / Zero 2 W (64-bit Raspberry Pi OS Bookworm/Trixie & Debian ARM64):** `desqlo-agent-headless_*_arm64.deb`, `desqlo-server_*_arm64.deb`, `aether-mcp_*_arm64.deb`, and `desqlo-*-linux-aarch64-rpi-arm64.tar.gz`
+- **Ubuntu 24.04 ARM64 Desktop (full GUI capture + launcher on Pi 4/5):** `desqlo-agent_*_arm64.deb` and `desqlo-*-linux-aarch64-ubuntu-24.04-arm.tar.gz`
+- **Raspberry Pi 2 / 3 / 4 / Zero 2 W (32-bit Raspberry Pi OS `armhf`):** `desqlo-agent-headless_*_armhf.deb`, `desqlo-server_*_armhf.deb`, `aether-mcp_*_armhf.deb`, and `desqlo-*-linux-armv7-rpi-armv7.tar.gz`
+
+Quick setup on a headless Raspberry Pi:
+
+```bash
+sudo apt install ./desqlo-agent-headless_*_arm64.deb   # or _armhf.deb for 32-bit OS
+desqlo-agent enroll --server https://dv.adarsh.one --token DESQLO_ENROLL_xxxxxxxx
+desqlo-agent install-service
+sudo loginctl enable-linger "$USER"
+```
+
+See [`docs/raspberry-pi.md`](docs/raspberry-pi.md) for Raspberry Pi OS desktop builds, hosting `desqlo-server` on a Pi, and cross-compilation instructions.
+
+## Desqlo Aether & MCP Server (`aether-mcp`)
+
+Desqlo Aether adds semantic desktop/accessibility observation (`Channel::Semantic`), leased precondition-checked execution (`Channel::Action`), and an MCP `stdio` server (`aether-mcp`) on top of the exact same E2EE tunnel.
+
+```bash
+DESQLO_SERVER_URL=https://dv.adarsh.one \
+DESQLO_USERNAME=admin \
+DESQLO_PASSWORD=<owner-password> \
+aether-mcp
+```
+
+See [`docs/aether.md`](docs/aether.md) for the full tool reference (`get_environment`, `query_accessibility`, `acquire_lease`, `execute_action`, `terminal_execute`, `read_file`, `write_file`), human-takeover precedence rules, and how to run the `aether-bench` visual ablation harness.
 
 ## Building
 
@@ -331,7 +369,7 @@ cargo test --workspace
 node --test tests/web/
 ```
 
-The wire protocol is specified in [`docs/protocol.md`](docs/protocol.md). The design notes are in [`docs/superpowers/specs/`](docs/superpowers/specs/).
+The wire protocol is specified in [`docs/protocol.md`](docs/protocol.md). Desqlo Aether and Raspberry Pi guides live in [`docs/aether.md`](docs/aether.md) and [`docs/raspberry-pi.md`](docs/raspberry-pi.md). The design notes are in [`docs/superpowers/specs/`](docs/superpowers/specs/).
 
 ## Troubleshooting
 

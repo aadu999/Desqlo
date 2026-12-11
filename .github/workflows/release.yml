@@ -20,24 +20,54 @@ env:
 
 jobs:
   linux:
-    name: Linux (${{ matrix.os }})
+    name: Linux (${{ matrix.label }})
     strategy:
       fail-fast: false
       matrix:
-        # Each Ubuntu release gets its own build: binaries link against the runner's glibc
-        # and libpipewire, so a 24.04 build does not run on 22.04.
-        # 22.04 ships PipeWire 0.3.48, whose headers the `libspa` 0.10 crate does not
-        # compile against, so 22.04 gets the server + headless agent (Shell + Files) only.
+        # Native x86_64 builds (Ubuntu 24.04 full desktop + 22.04 headless), native ARM64
+        # (Ubuntu 24.04 ARM64 / Raspberry Pi 4-5 64-bit desktop), plus glibc-2.35
+        # cross-builds targeting Raspberry Pi OS Bookworm/Trixie (arm64 & armhf).
         include:
           - os: ubuntu-24.04
+            label: ubuntu-24.04
+            rust_target: ""
             dist_flags: ""
+            extra_apt: ""
             test_cmd: cargo test --workspace --release --locked
           - os: ubuntu-22.04
+            label: ubuntu-22.04
+            rust_target: ""
             dist_flags: --headless-only
+            extra_apt: ""
             test_cmd: >-
               cargo test --workspace --release --locked --exclude desqlo-agent &&
               cargo test -p desqlo-agent --no-default-features --release --locked
+          - os: ubuntu-24.04-arm
+            label: ubuntu-24.04-arm
+            rust_target: ""
+            dist_flags: ""
+            extra_apt: ""
+            test_cmd: cargo test --workspace --release --locked
+          - os: ubuntu-22.04
+            label: rpi-arm64
+            rust_target: aarch64-unknown-linux-gnu
+            dist_flags: --headless-only --target aarch64-unknown-linux-gnu
+            extra_apt: gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross
+            test_cmd: ""
+          - os: ubuntu-22.04
+            label: rpi-armv7
+            rust_target: armv7-unknown-linux-gnueabihf
+            dist_flags: --headless-only --target armv7-unknown-linux-gnueabihf
+            extra_apt: gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf libc6-dev-armhf-cross
+            test_cmd: ""
     runs-on: ${{ matrix.os }}
+    env:
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+      CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+      CXX_aarch64_unknown_linux_gnu: aarch64-linux-gnu-g++
+      CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER: arm-linux-gnueabihf-gcc
+      CC_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-gcc
+      CXX_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-g++
     steps:
       - uses: actions/checkout@v4
       - name: Install native desktop dev dependencies
@@ -46,9 +76,9 @@ jobs:
           for attempt in 1 2 3; do
             if sudo apt-get -o Acquire::Retries=5 update && \
                sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends --fix-missing \
-                 pkg-config clang libclang-dev \
+                 pkg-config clang libclang-dev cmake \
                  libpipewire-0.3-dev libspa-0.2-dev \
-                 libxkbcommon-dev libdbus-1-dev dpkg-dev; then
+                 libxkbcommon-dev libdbus-1-dev dpkg-dev ${{ matrix.extra_apt }}; then
               break
             fi
             if [ "$attempt" -eq 3 ]; then
@@ -57,9 +87,11 @@ jobs:
             sleep 5
           done
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release-${{ matrix.os }}
+          key: release-${{ matrix.label }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deb
@@ -79,28 +111,32 @@ jobs:
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "Version: $v"
       - name: Test workspace (release profile)
+        if: matrix.test_cmd != ''
         run: ${{ matrix.test_cmd }}
       - name: Build binaries, tarball and .debs
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        run: packaging/linux/make-dist.sh --build --deb --out dist --label ${{ matrix.os }} ${{ matrix.dist_flags }}
+        run: packaging/linux/make-dist.sh --build --deb --out dist --label ${{ matrix.label }} ${{ matrix.dist_flags }}
       - name: Inspect packages
         run: |
           for d in dist/*.deb; do
             echo "== $d"
-            dpkg-deb -f "$d" Package Version Depends
+            dpkg-deb -f "$d" Package Architecture Version Depends
             dpkg-deb -c "$d" | awk '{print $6}'
           done
           tar -tzf dist/*.tar.gz
-          target/release/desqlo-server --help >/dev/null
-          target/release/desqlo-agent --help >/dev/null
-          target/release/desqlo-agent-headless --help >/dev/null
-          if ldd target/release/desqlo-agent-headless | grep -q libpipewire; then
-            echo "headless agent must not link PipeWire"; exit 1
+          if [ -z "${{ matrix.rust_target }}" ]; then
+            target/release/desqlo-server --help >/dev/null
+            target/release/desqlo-agent --help >/dev/null
+            target/release/desqlo-agent-headless --help >/dev/null
+            target/release/aether-mcp --help >/dev/null
+            if ldd target/release/desqlo-agent-headless | grep -q libpipewire; then
+              echo "headless agent must not link PipeWire"; exit 1
+            fi
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: desqlo-linux-${{ matrix.os }}
+          name: desqlo-linux-${{ matrix.label }}
           path: |
             dist/*.tar.gz
             dist/*.deb
@@ -122,7 +158,7 @@ jobs:
         with:
           key: release-${{ matrix.target }}
       - name: Build release binaries
-        run: cargo build --release --locked -p desqlo-server -p desqlo-agent --target ${{ matrix.target }}
+        run: cargo build --release --locked -p desqlo-server -p desqlo-agent -p aether-mcp --target ${{ matrix.target }}
       - name: Package tarball
         env:
           INPUT_VERSION: ${{ github.event.inputs.version }}
@@ -138,8 +174,9 @@ jobs:
           name="desqlo-${v}-macos-${arch%%-*}"
           mkdir -p "dist/$name/bin"
           cp "target/${{ matrix.target }}/release/desqlo-server" \
-             "target/${{ matrix.target }}/release/desqlo-agent" "dist/$name/bin/"
-          cp README.md "dist/$name/"
+             "target/${{ matrix.target }}/release/desqlo-agent" \
+             "target/${{ matrix.target }}/release/aether-mcp" "dist/$name/bin/"
+          cp README.md docs/aether.md "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
       - uses: actions/upload-artifact@v4
         with:

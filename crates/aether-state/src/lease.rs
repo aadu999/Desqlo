@@ -1,15 +1,21 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+/// Active desktop input ownership policy for an agent session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ControlMode {
+    /// Only human operator input is accepted; agent desktop input is rejected.
     HumanOnly,
+    /// Single-agent exclusive input lease until expiry, release, or human takeover.
     AgentOnly,
+    /// Agent holds input lease while the human monitors live output; human input revokes the lease.
     HumanObservingAgent,
+    /// Explicit shared mode; `HUMAN_TAKEOVER` or direct human input still takes precedence.
     Collaborative,
 }
 
+/// Errors returned when acquiring or releasing a [`ControlLease`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum LeaseError {
     #[error("input lease held by human operator ({0})")]
@@ -45,6 +51,10 @@ impl ControlLease {
         }
     }
 
+    /// Grants a time-bounded input lease to `agent_id` if no other active owner holds it.
+    ///
+    /// Why: returning [`LeaseError::HeldByHuman`] or [`LeaseError::HeldByOtherAgent`] prevents
+    /// silent input interleaving while allowing the same `agent_id` to renew its TTL.
     pub fn acquire_agent(
         &mut self,
         agent_id: impl Into<String>,
@@ -73,6 +83,7 @@ impl ControlLease {
         Ok(())
     }
 
+    /// Releases a held lease if `owner_id` matches the active holder, restoring [`ControlMode::HumanOnly`].
     pub fn release(&mut self, owner_id: &str) -> Result<(), LeaseError> {
         if self.owner_id.as_deref() != Some(owner_id) {
             return Err(LeaseError::OwnerMismatch);

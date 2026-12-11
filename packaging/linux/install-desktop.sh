@@ -78,7 +78,7 @@ refresh_caches() {
 }
 
 if [ "$mode" = uninstall ]; then
-    for f in desqlo-agent desqlo-server desqlo-agent-launcher; do
+    for f in desqlo-agent desqlo-server aether-mcp desqlo-agent-launcher; do
         rm -f "$bindir/$f"
     done
     for f in $desktop_files; do rm -f "$datadir/applications/$f"; done
@@ -105,6 +105,10 @@ if [ "$binaries" = 1 ]; then
     fi
     if [ -f "$bin_src/desqlo-server" ]; then
         install -m 0755 "$bin_src/desqlo-server" "$bindir/desqlo-server"
+        installed=1
+    fi
+    if [ -f "$bin_src/aether-mcp" ]; then
+        install -m 0755 "$bin_src/aether-mcp" "$bindir/aether-mcp"
         installed=1
     fi
     if [ "$installed" = 0 ]; then

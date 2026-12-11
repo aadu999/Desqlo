@@ -84,6 +84,22 @@ assets = [
     ["../../README.md", "usr/share/doc/desqlo-agent-headless/README.md", "644"],
 ]
 
+# Cross-compilation variant (used by make-dist.sh --target for Raspberry Pi arm64/armhf).
+# Uses explicit Depends instead of $auto so dpkg-shlibdeps doesn't require foreign multiarch
+# packages installed on the x86_64 builder host.
+[package.metadata.deb.variants.headless-cross]
+name = "desqlo-agent-headless"
+conflicts = "desqlo-agent"
+replaces = "desqlo-agent"
+provides = "desqlo-agent"
+depends = "libc6 (>= 2.31)"
+recommends = ""
+suggests = ""
+assets = [
+    ["target/release/desqlo-agent-headless", "usr/bin/desqlo-agent", "755"],
+    ["../../README.md", "usr/share/doc/desqlo-agent-headless/README.md", "644"],
+]
+
 [dev-dependencies]
 axum = { workspace = true }
 desqlo-server = { path = "../desqlo-server" }
