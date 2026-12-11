@@ -47,6 +47,9 @@ assets = [
     ["../../README.md", "usr/share/doc/desqlo-server/README.md", "644"],
 ]
 
+[package.metadata.deb.variants.cross]
+depends = "libc6 (>= 2.31), adduser"
+
 [dev-dependencies]
 ed25519-dalek = { workspace = true }
 http-body-util = { workspace = true }

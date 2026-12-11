@@ -1,0 +1,94 @@
+# Desqlo Aether
+
+Desqlo Aether extends the self-hosted Desqlo gateway and agent so both humans and autonomous AI agents can observe and control enrolled computers over the same end-to-end encrypted (`X25519 + Ed25519 + HKDF-SHA256 + AES-256-GCM`) tunnel.
+
+- **Gateway (`desqlo-server`) remains blind**: semantic queries, control leases, action requests, terminal I/O, and file transfers travel inside encrypted envelopes alongside desktop pixels.
+- **No external dependencies**: `aether-mcp` connects directly to your self-hosted Desqlo server over HTTP + WebSocket and speaks MCP JSON-RPC 2.0 on `stdio`.
+
+## Workspace Crates
+
+| Crate | Purpose |
+|---|---|
+| `crates/aether-state` | Pure, no-I/O deterministic state engine: `EnvironmentGraph`, `StateRevision`, `Provenance` firewall, `ControlLease`, `Precondition` checks, and `IdempotencyJournal`. |
+| `crates/aether-mcp` | MCP `stdio` server exposing enrolled Desqlo devices to Claude Code, OpenCode, Codex, and Antigravity CLI. |
+| `crates/aether-visual` | Content-addressed `64×64` tile cache, binary op wire codec (`VisualEncoder` / `ClientFramebuffer`), verified `CopyRect` scroll/drag motion reuse, and selective tile repair. |
+| `crates/aether-bench` | Deterministic synthetic `1920×1080` ablation harness comparing baseline dirty tiles vs `+cache` vs `+cache+motion` and packet-loss repair. |
+
+## Wire Channels (`docs/protocol.md`)
+
+- **Channels `1..=5`**: `Control`, `Desktop`, `Input`, `Shell`, `Files` (unchanged Desqlo human viewer channels).
+- **Channel `6` (`Channel::Semantic`)**: versioned environment snapshots, bounded AT-SPI accessibility queries (`MAX_QUERY_NODES = 256`), and provenance metadata (`HostNative`, `Accessibility`, `Terminal`, `Degraded`, etc.).
+- **Channel `7` (`Channel::Action`)**: time-bounded `ControlLease` negotiation, `HUMAN_TAKEOVER`, `ACTION_REQUEST`, and verified `ACTION_RESULT`.
+
+## Safety & Collaboration Model
+
+1. **Human precedence (`HUMAN_TAKEOVER`)**: any direct human keyboard/mouse activity on `Channel::Input` or an explicit takeover frame immediately revokes an `AgentOnly` lease, sends `ReleaseAll`, and rejects subsequent agent desktop actions with `LeaseDenied`.
+2. **Precondition gating**: actions can assert `expected_revision`, `FocusedWindowId`, or `ElementEnabled` against a fresh host observation so stale screenshots/coordinates cannot click a newly opened dialog.
+3. **Bounded idempotency**: `ACTION_REQUEST` carries an `idempotency_key`; retries within the bounded 512-entry FIFO `IdempotencyJournal` replay the prior `ActionResult` without re-executing side effects.
+4. **Degraded mode**: on headless Linux (`--no-default-features`), Raspberry Pi CLI nodes, or macOS (where AT-SPI is absent), `SemanticObserver` returns `Provenance::Degraded` within 350 ms and `terminal_execute`, `list_files`, `read_file`, and `write_file` keep working normally.
+
+## Using `aether-mcp` with AI Agents
+
+Build or install `aether-mcp` from a release tarball / `.deb` / Cargo:
+
+```bash
+cargo build --release -p aether-mcp
+# binary at target/release/aether-mcp
+```
+
+Set credentials via flags or environment variables:
+
+```bash
+export DESQLO_SERVER_URL="https://dv.adarsh.one"   # or http://127.0.0.1:8090
+export DESQLO_USERNAME="admin"
+export DESQLO_PASSWORD="your-owner-password"
+# Optional strict device key pinning:
+# export DESQLO_EXPECTED_FINGERPRINT="41:4c:12:..."
+aether-mcp
+```
+
+Example MCP client configuration (`mcp_config.json` / `.mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "desqlo-aether": {
+      "command": "/usr/bin/aether-mcp",
+      "env": {
+        "DESQLO_SERVER_URL": "https://dv.adarsh.one",
+        "DESQLO_USERNAME": "admin",
+        "DESQLO_PASSWORD": "<owner-password>"
+      }
+    }
+  }
+}
+```
+
+### Available MCP Tools
+
+| Tool | Purpose |
+|---|---|
+| `list_devices` | List enrolled machines, online status, monitors, capabilities, and Ed25519 fingerprints. |
+| `connect_device` | Pin fingerprint and perform X25519 + Ed25519 E2EE handshake with an online device. |
+| `get_environment` | Retrieve current `StateRevision`, `active_app`, `focused_window_id`, windows, and provenance. |
+| `query_accessibility` | Filter semantic nodes by `window_id`, `role`, or `name_contains` (max 256 nodes). |
+| `acquire_lease` / `release_lease` | Manage agent desktop input lease (`agent_only`, `human_observing_agent`, `collaborative`). |
+| `execute_action` | Run leased, precondition-checked `observe_snapshot`, `click_rect_center`, `type_text`, or `terminal_command`. |
+| `terminal_execute` | Execute a command inside an interactive remote PTY shell and return captured output. |
+| `list_files` / `read_file` / `write_file` | Browse directories and read/write file chunks with the agent OS user's permissions. |
+| `close_session` | Cleanly tear down the active E2EE device session. |
+
+## Visual Cache & Motion Benchmark (`aether-bench`)
+
+Reproduce the Sprint 0 `1920×1080` synthetic ablation benchmark (comparing baseline dirty tiles vs tile cache vs tile cache + verified `CopyRect` motion reuse, plus 50‰ op-drop selective repair):
+
+```bash
+cargo run -p aether-bench --release -- \
+  --width 1920 --height 1080 --frames 60 --seed 0xae7e0001 \
+  --cache-entries 2048 --cache-mib 32 --loss-permille 50 \
+  --json-out research/results/sprint0-ablation.json \
+  --md-out research/results/sprint0-ablation.md \
+  --timing
+```
+
+Latest generated results live in [`research/results/sprint0-ablation.md`](../research/results/sprint0-ablation.md).

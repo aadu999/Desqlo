@@ -1,22 +1,24 @@
 #!/bin/sh
 # Builds the Linux release artifacts. Used by .github/workflows/release.yml and locally.
 #
-#   packaging/linux/make-dist.sh [--build] [--deb] [--out DIR] [--label NAME]
+#   packaging/linux/make-dist.sh [--build] [--deb] [--headless-only] [--target TRIPLE] [--out DIR] [--label NAME]
 #
 #   --build   cargo build --release --locked: headless agent (--no-default-features, saved
-#             as desqlo-agent-headless), then desqlo-server + desqlo-agent (desktop)
+#             as desqlo-agent-headless), then desqlo-server + aether-mcp (+ desktop desqlo-agent)
 #   --deb     also build .debs with cargo-deb (desqlo-agent, desqlo-agent-headless,
-#             desqlo-server); needs `cargo install cargo-deb`
+#             desqlo-server, aether-mcp); needs `cargo install cargo-deb`
 #   --headless-only
 #             skip the desktop agent (for distros whose PipeWire is too old for the
-#             `pipewire` crate, e.g. Ubuntu 22.04 with 0.3.48)
+#             `pipewire` crate, e.g. Ubuntu 22.04, or cross-compiled RPi builds)
+#   --target  cross-compilation Rust target triple (e.g. aarch64-unknown-linux-gnu,
+#             armv7-unknown-linux-gnueabihf); implies cross-packaging deb variants
 #   --out     output directory (default: target/dist)
 #   --label   distro label used in file names (default: <ID>-<VERSION_ID> from os-release)
 #
 # Env: VERSION (default: workspace version from Cargo.toml), CARGO_TARGET_DIR,
 # SOURCE_DATE_EPOCH (default: last commit time; used for reproducible tarball mtimes).
 #
-# Output: desqlo-<version>-linux-x86_64-<label>.tar.gz, *.deb, SHA256SUMS.
+# Output: desqlo-<version>-linux-<arch>-<label>.tar.gz, *.deb, SHA256SUMS.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -26,6 +28,7 @@ cd "$repo"
 build=0
 deb=0
 headless_only=0
+target=""
 out=$repo/target/dist
 label=""
 while [ $# -gt 0 ]; do
@@ -33,9 +36,10 @@ while [ $# -gt 0 ]; do
         --build) build=1 ;;
         --deb) deb=1 ;;
         --headless-only) headless_only=1 ;;
+        --target) target=${2:?}; shift ;;
         --out) out=${2:?}; shift ;;
         --label) label=${2:?}; shift ;;
-        -h | --help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h | --help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -48,27 +52,44 @@ fi
 if [ -z "${VERSION:-}" ]; then
     VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
 fi
-case $(uname -m) in
-    x86_64) arch=x86_64 ;;
-    aarch64) arch=aarch64 ;;
-    *) arch=$(uname -m) ;;
-esac
-target_dir=${CARGO_TARGET_DIR:-$repo/target}
-rel=$target_dir/release
+if [ -n "$target" ]; then
+    case $target in
+        x86_64-*) arch=x86_64; strip_bin=strip ;;
+        aarch64-*) arch=aarch64; strip_bin=aarch64-linux-gnu-strip ;;
+        armv7-*) arch=armv7; strip_bin=arm-linux-gnueabihf-strip ;;
+        *) arch=${target%%-*}; strip_bin=strip ;;
+    esac
+    target_flag="--target $target"
+    target_dir=${CARGO_TARGET_DIR:-$repo/target}
+    rel=$target_dir/$target/release
+else
+    case $(uname -m) in
+        x86_64) arch=x86_64 ;;
+        aarch64) arch=aarch64 ;;
+        *) arch=$(uname -m) ;;
+    esac
+    strip_bin=strip
+    target_flag=""
+    target_dir=${CARGO_TARGET_DIR:-$repo/target}
+    rel=$target_dir/release
+fi
 : "${SOURCE_DATE_EPOCH:=$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
 export SOURCE_DATE_EPOCH
 
 if [ "$build" = 1 ]; then
-    cargo build --release --locked -p desqlo-agent --no-default-features
+    # shellcheck disable=SC2086
+    cargo build --release --locked $target_flag -p desqlo-agent --no-default-features
     cp -f "$rel/desqlo-agent" "$rel/desqlo-agent-headless"
     if [ "$headless_only" = 1 ]; then
-        cargo build --release --locked -p desqlo-server
+        # shellcheck disable=SC2086
+        cargo build --release --locked $target_flag -p desqlo-server -p aether-mcp
     else
-        cargo build --release --locked -p desqlo-server -p desqlo-agent
+        # shellcheck disable=SC2086
+        cargo build --release --locked $target_flag -p desqlo-server -p desqlo-agent -p aether-mcp
     fi
 fi
-bins="desqlo-server desqlo-agent desqlo-agent-headless"
-[ "$headless_only" = 1 ] && bins="desqlo-server desqlo-agent-headless"
+bins="desqlo-server desqlo-agent desqlo-agent-headless aether-mcp"
+[ "$headless_only" = 1 ] && bins="desqlo-server desqlo-agent-headless aether-mcp"
 for b in $bins; do
     if [ ! -x "$rel/$b" ]; then
         echo "error: $rel/$b missing (run with --build)" >&2
@@ -84,7 +105,9 @@ mkdir -p "$stage/bin" "$stage/share/applications" "$stage/share/metainfo" \
 
 for b in $bins; do
     install -m 0755 "$rel/$b" "$stage/bin/$b"
-    strip --strip-unneeded "$stage/bin/$b" 2>/dev/null || true
+    if command -v "$strip_bin" >/dev/null 2>&1; then
+        "$strip_bin" --strip-unneeded "$stage/bin/$b" 2>/dev/null || true
+    fi
 done
 install -m 0755 "$here/desqlo-agent-launcher" "$stage/bin/"
 install -m 0644 "$here/one.desqlo.Agent.desktop" "$here/one.desqlo.Console.desktop" \
@@ -110,12 +133,19 @@ if [ "$deb" = 1 ]; then
     # 0.2.0-rc1 -> 0.2.0~rc1 so pre-releases sort before the final release.
     deb_version=$(echo "$VERSION" | tr - '~')
     revision="1~$(echo "$label" | tr -d -)"
-    deb_args="--no-build --deb-version $deb_version-$revision"
+    deb_args="--no-build $target_flag --deb-version $deb_version-$revision"
     # shellcheck disable=SC2086
     {
         [ "$headless_only" = 1 ] || cargo deb $deb_args -p desqlo-agent --output "$out"
-        cargo deb $deb_args -p desqlo-agent --variant headless --output "$out"
-        cargo deb $deb_args -p desqlo-server --output "$out"
+        if [ -n "$target" ]; then
+            cargo deb $deb_args -p desqlo-agent --variant headless-cross --output "$out"
+            cargo deb $deb_args -p desqlo-server --variant cross --output "$out"
+            cargo deb $deb_args -p aether-mcp --variant cross --output "$out"
+        else
+            cargo deb $deb_args -p desqlo-agent --variant headless --output "$out"
+            cargo deb $deb_args -p desqlo-server --output "$out"
+            cargo deb $deb_args -p aether-mcp --output "$out"
+        fi
     }
 fi
 

@@ -21,6 +21,25 @@ ureq = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 
+[package.metadata.deb]
+name = "aether-mcp"
+maintainer = "aadu999 <aadu999@users.noreply.github.com>"
+copyright = "Desqlo contributors"
+extended-description = """\
+Desqlo Aether MCP stdio gateway: connects AI coding and desktop agents to enrolled \
+Desqlo machines over end-to-end encrypted sessions with leased semantic observation, \
+precondition-checked actions, shell, and file tools."""
+section = "net"
+priority = "optional"
+depends = "$auto"
+assets = [
+    ["target/release/aether-mcp", "usr/bin/", "755"],
+    ["../../docs/aether.md", "usr/share/doc/aether-mcp/aether.md", "644"],
+]
+
+[package.metadata.deb.variants.cross]
+depends = "libc6 (>= 2.31)"
+
 [dev-dependencies]
 axum = { workspace = true }
 desqlo-agent = { path = "../desqlo-agent", default-features = false }

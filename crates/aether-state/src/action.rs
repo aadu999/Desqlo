@@ -3,6 +3,7 @@ use thiserror::Error;
 
 use crate::graph::{EnvironmentSnapshot, Provenance, Rect};
 
+/// Capability category required by an [`ActionRequest`] before host execution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ActionCapability {
@@ -17,6 +18,7 @@ pub enum ActionCapability {
     ClipboardSet,
 }
 
+/// Pre-execution guard evaluated against the host [`EnvironmentSnapshot`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Precondition {
@@ -25,6 +27,7 @@ pub enum Precondition {
     ElementEnabled { window_id: String, node_id: String },
 }
 
+/// Structured host operation executed by the Aether runtime.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum ActionOperation {
@@ -121,6 +124,10 @@ pub enum PreconditionFailure {
     ElementUnavailable { window_id: String, node_id: String },
 }
 
+/// Validated [`check_preconditions`] against the current host snapshot before execution.
+///
+/// Checking both `expected_revision` and every explicit [`Precondition`] prevents agents
+/// from clicking or typing into a window after focus or state changed mid-flight.
 pub fn check_preconditions(
     expected_revision: Option<u64>,
     preconditions: &[Precondition],
