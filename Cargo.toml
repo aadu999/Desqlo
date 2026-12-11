@@ -5,6 +5,8 @@ members = [
     "crates/desqlo-proto",
     "crates/desqlo-server",
     "crates/desqlo-agent",
+    "crates/aether-visual",
+    "crates/aether-bench",
 ]
 resolver = "3"
 
