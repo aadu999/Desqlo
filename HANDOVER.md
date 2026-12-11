@@ -7,6 +7,13 @@
 **Wire protocol (source of truth for agent ↔ web):** [docs/protocol.md](docs/protocol.md)
 **SDD Ledger:** `.superpowers/sdd/2026-12-11-desqlo-mvp/progress.md`
 
+## Session 2 outcome (latest)
+- Everything through Task 6 is committed and green: `cargo fmt`, `clippy -D warnings`, 27 Rust tests (incl. in-process server↔agent↔viewer E2EE test), 20 web Node tests, Playwright browser E2E (`tests/e2e/run.sh`, real server + headless agent + Chrome, 0 external requests).
+- **Live desktop verified** on this host (GNOME 50 Wayland, 2 monitors) via `tests/e2e/live_desktop_check.mjs` against server `127.0.0.1:8090` + agent (`/tmp/opencode/live/`, admin pw `desqlo-test-pw`).
+- **GNOME portal bug:** `xdg-desktop-portal-gnome 50.0-0ubuntu1` SEGVs after RemoteDesktop consent (reproduced with a pure Python client, `/tmp/opencode/portal_test.py`; crash in `/var/crash`). Workaround committed (`fbafe66`): on GNOME the agent uses Mutter's `org.gnome.Mutter.RemoteDesktop`/`ScreenCast` D-Bus API directly (no consent dialog, unattended); portal remains fallback (`DESQLO_WAYLAND_BACKEND=portal`).
+- **External review:** `REVIEW_PACKET.md` (untracked, from another reviewer agent). Two claims verified false (enigo `ROption`/`RCommand` exist on macOS; `DirEntry::metadata` is lstat). Remaining findings being fixed by two subagents: server hardening (step-up on passkey mgmt, relay try_send/eviction, session-id hygiene, Argon2 in spawn_blocking, ceremony cap, login rate limit, sliding step-up) and agent hardening (macOS main-thread input, teardown Drop guard, FIFO rejection, display_idx validation, logical-size fallback, home-ancestor delete guard).
+- Not yet done: live input injection test (moves the real mouse — needs user OK), Cloudflare quick-tunnel test, push/PR.
+
 ## Progress Status
 - [x] **Task 1 (`desqlo-proto`)** — `0aab722`, `36ea971`. Later additions: binary `RelayEnvelope` frames `[0xE1][sid_len][sid][seq u64 BE][ct]` + packet kinds `STREAM_STOP=6`, `FRAME_END=7` (Screen), `SESSION_INFO=5` (Control) (`a70f525`); `SessionCipher::split()` into `SendCipher`/`RecvCipher` (`d7b2af1`).
 - [x] **Task 2 (server auth/storage)** — `bca9707`.
