@@ -1,0 +1,324 @@
+// One viewer WebSocket + one E2EE session, with keepalives and auto-reconnect.
+
+import { ViewerHandshake } from "./crypto.js";
+import { Channel, Kind, decodeBinaryEnvelope, decodePacket, encodeBinaryEnvelope, encodePacket } from "./protocol.js";
+
+const PING_INTERVAL_MS = 25000;
+const HANDSHAKE_TIMEOUT_MS = 15000;
+const BACKOFF_MS = [1000, 2000, 4000, 8000, 15000, 30000];
+
+/** Errors thrown from `beforeConnect` that should pause reconnection until the user acts. */
+export class NeedsUserAction extends Error {
+  constructor(message, action) {
+    super(message);
+    this.name = "NeedsUserAction";
+    this.action = action;
+  }
+}
+
+export class FatalSessionError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "FatalSessionError";
+  }
+}
+
+/**
+ * Events (CustomEvent.detail):
+ *  - "status"  {state, message}  state ∈ connecting|handshaking|ready|waiting|takeover|needs-action|fatal|closed
+ *  - "ready"   {}                a fresh E2EE session is established
+ *  - "lost"    {}                the current E2EE session ended (before any reconnect)
+ *  - "packet"  {channel, kind, meta, metaJson, payload}
+ *  - "info"    SESSION_INFO meta
+ *  - "latency" {ms}
+ */
+export class RemoteSession extends EventTarget {
+  constructor({ deviceId, pinnedPublicKey, beforeConnect }) {
+    super();
+    this.deviceId = deviceId;
+    this.pinnedPublicKey = pinnedPublicKey;
+    this.beforeConnect = beforeConnect;
+    this.ws = null;
+    this.cipher = null;
+    this.sessionId = null;
+    this.state = "closed";
+    this.stopped = false;
+    this.attempt = 0;
+    this.retryTimer = null;
+    this.pingTimer = null;
+    this.handshakeTimer = null;
+    this.generation = 0;
+  }
+
+  start() {
+    this.stopped = false;
+    this.connect();
+  }
+
+  /** User-initiated disconnect; no reconnect afterwards. */
+  stop() {
+    this.stopped = true;
+    clearTimeout(this.retryTimer);
+    this.teardown("viewer disconnected");
+    this.setStatus("closed", "Disconnected");
+  }
+
+  reconnectNow() {
+    this.stopped = false;
+    clearTimeout(this.retryTimer);
+    this.teardown("reconnect");
+    this.attempt = 0;
+    this.connect();
+  }
+
+  get ready() {
+    return this.state === "ready" && !!this.cipher;
+  }
+
+  emit(type, detail = {}) {
+    this.dispatchEvent(new CustomEvent(type, { detail }));
+  }
+
+  setStatus(state, message = "") {
+    this.state = state;
+    this.emit("status", { state, message });
+  }
+
+  async connect() {
+    const gen = ++this.generation;
+    this.setStatus("connecting", this.attempt ? "Reconnecting…" : "Connecting…");
+    try {
+      await this.beforeConnect?.();
+    } catch (err) {
+      if (gen !== this.generation || this.stopped) return;
+      if (err instanceof NeedsUserAction) {
+        this.setStatus("needs-action", err.message);
+        return;
+      }
+      if (err instanceof FatalSessionError) {
+        this.setStatus("fatal", err.message);
+        return;
+      }
+      this.scheduleReconnect(err.message);
+      return;
+    }
+    if (gen !== this.generation || this.stopped) return;
+    this.openSocket(gen);
+  }
+
+  openSocket(gen) {
+    const scheme = location.protocol === "https:" ? "wss" : "ws";
+    const ws = new WebSocket(`${scheme}://${location.host}/ws/viewer/${encodeURIComponent(this.deviceId)}`);
+    ws.binaryType = "arraybuffer";
+    this.ws = ws;
+    let sessionLive = false;
+
+    ws.addEventListener("open", async () => {
+      if (gen !== this.generation) return ws.close();
+      this.setStatus("handshaking", "Negotiating end-to-end encryption…");
+      try {
+        this.sessionId = crypto.randomUUID();
+        this.handshake = await ViewerHandshake.create(this.sessionId);
+      } catch (err) {
+        this.setStatus("fatal", `WebCrypto X25519 unavailable: ${err.message}`);
+        this.stopped = true;
+        return ws.close();
+      }
+      if (gen !== this.generation || ws.readyState !== WebSocket.OPEN) return;
+      ws.send(
+        JSON.stringify({
+          type: "OpenSession",
+          session_id: this.sessionId,
+          viewer_eph_pk: Array.from(this.handshake.publicKey),
+          session_nonce: Array.from(this.handshake.nonce),
+        }),
+      );
+      this.handshakeTimer = setTimeout(() => {
+        if (!this.cipher && ws === this.ws) ws.close(4002, "handshake timeout");
+      }, HANDSHAKE_TIMEOUT_MS);
+      this.pingTimer = setInterval(() => this.sendKeepalives(), PING_INTERVAL_MS);
+    });
+
+    ws.addEventListener("message", (event) => {
+      if (ws !== this.ws) return;
+      if (typeof event.data === "string") {
+        this.onRelayMessage(event.data, ws, () => {
+          sessionLive = true;
+        });
+      } else {
+        this.onEnvelope(new Uint8Array(event.data));
+      }
+    });
+
+    ws.addEventListener("close", (event) => {
+      if (ws !== this.ws) return;
+      const wasLive = sessionLive || !!this.cipher;
+      this.cleanupSocket();
+      if (wasLive) this.emit("lost");
+      if (this.stopped || this.state === "takeover" || this.state === "fatal") return;
+      if (wasLive) this.attempt = 0;
+      this.scheduleReconnect(event.reason || (wasLive ? "Connection lost" : "Unable to connect"));
+    });
+  }
+
+  async onRelayMessage(text, ws, markLive) {
+    let msg;
+    try {
+      msg = JSON.parse(text);
+    } catch {
+      return;
+    }
+    switch (msg.type) {
+      case "HandshakeAck":
+        if (msg.session_id !== this.sessionId || this.cipher) return;
+        try {
+          const cipher = await this.handshake.complete(this.pinnedPublicKey, msg.agent_eph_pk, msg.signature);
+          if (ws !== this.ws) return;
+          this.cipher = cipher;
+        } catch (err) {
+          if (ws !== this.ws) return;
+          this.stopped = true;
+          this.setStatus("fatal", `${err.message}. The device identity could not be verified; refusing to continue.`);
+          this.teardown("handshake verification failed");
+          return;
+        }
+        clearTimeout(this.handshakeTimer);
+        markLive();
+        this.attempt = 0;
+        this.setStatus("ready", "End-to-end encrypted");
+        this.emit("ready");
+        break;
+      case "SessionClosed":
+        if (msg.session_id === this.sessionId) {
+          this.ws?.close(1000, msg.reason || "session closed");
+        }
+        break;
+      case "TakeoverNotice":
+        this.setStatus("takeover", "Session taken over by another tab");
+        this.teardown(null);
+        break;
+      default:
+        break;
+    }
+  }
+
+  onEnvelope(bytes) {
+    if (!this.cipher) return;
+    let env;
+    try {
+      env = decodeBinaryEnvelope(bytes);
+    } catch {
+      return;
+    }
+    if (env.sessionId !== this.sessionId) return;
+    const cipher = this.cipher;
+    cipher.decrypt(env.seq, env.ciphertext).then(
+      (plaintext) => {
+        if (cipher !== this.cipher) return;
+        let packet;
+        try {
+          packet = decodePacket(plaintext);
+        } catch (err) {
+          console.warn("desqlo: bad packet", err);
+          return;
+        }
+        this.dispatchPacket(packet);
+      },
+      (err) => {
+        if (cipher !== this.cipher) return;
+        if (err?.name === "ReplayError") {
+          console.warn("desqlo:", err.message);
+          return;
+        }
+        console.error("desqlo: envelope authentication failed", err);
+        this.ws?.close(4003, "decryption failed");
+      },
+    );
+  }
+
+  dispatchPacket(packet) {
+    if (packet.channel === Channel.Control) {
+      if (packet.kind === Kind.KEEPALIVE_PING) {
+        this.send(Channel.Control, Kind.KEEPALIVE_PONG, packet.metaJson || "{}");
+      } else if (packet.kind === Kind.KEEPALIVE_PONG) {
+        const t = Number(packet.meta?.t);
+        if (Number.isFinite(t)) this.emit("latency", { ms: Math.max(0, Date.now() - t) });
+      } else if (packet.kind === Kind.SESSION_INFO) {
+        this.emit("info", packet.meta);
+      }
+      return;
+    }
+    this.emit("packet", packet);
+  }
+
+  /** Encrypt and send an application packet. Returns false if no session is ready. */
+  send(channel, kind, meta = {}, payload = null) {
+    if (!this.ready) return false;
+    const ws = this.ws;
+    const cipher = this.cipher;
+    const sessionId = this.sessionId;
+    cipher.encrypt(encodePacket(channel, kind, meta, payload)).then(
+      ({ seq, ciphertext }) => {
+        if (ws.readyState === WebSocket.OPEN && cipher === this.cipher) {
+          ws.send(encodeBinaryEnvelope(sessionId, seq, ciphertext));
+        }
+      },
+      (err) => console.error("desqlo: encrypt failed", err),
+    );
+    return true;
+  }
+
+  /** Bytes queued in the socket — used by bulk senders for backpressure. */
+  get bufferedAmount() {
+    return this.ws?.bufferedAmount ?? 0;
+  }
+
+  sendKeepalives() {
+    if (this.ws?.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: "Ping" }));
+    if (this.ready) this.send(Channel.Control, Kind.KEEPALIVE_PING, { t: Date.now() });
+  }
+
+  scheduleReconnect(reason) {
+    if (this.stopped) return;
+    const delay = BACKOFF_MS[Math.min(this.attempt, BACKOFF_MS.length - 1)];
+    this.attempt++;
+    const until = Date.now() + delay;
+    this.setStatus("waiting", `${reason}. Reconnecting in ${Math.ceil(delay / 1000)}s…`);
+    this.emit("retry", { until, reason });
+    clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => this.connect(), delay);
+  }
+
+  cleanupSocket() {
+    clearInterval(this.pingTimer);
+    clearTimeout(this.handshakeTimer);
+    this.pingTimer = null;
+    this.handshakeTimer = null;
+    this.cipher = null;
+    this.handshake = null;
+    this.ws = null;
+  }
+
+  /** Close the socket (sending SessionClosed if possible) without scheduling a reconnect. */
+  teardown(reason) {
+    this.generation++;
+    const ws = this.ws;
+    const hadSession = !!this.cipher;
+    if (!ws) return;
+    if (reason && this.sessionId && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify({ type: "SessionClosed", session_id: this.sessionId, reason }));
+      } catch {
+        /* socket already failing */
+      }
+    }
+    this.cleanupSocket();
+    try {
+      ws.close(1000, "closed by viewer");
+    } catch {
+      /* ignore */
+    }
+    if (hadSession) this.emit("lost");
+  }
+}

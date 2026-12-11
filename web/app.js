@@ -1,0 +1,655 @@
+// Desqlo SPA entry point: login, devices dashboard, settings, and session workspace.
+
+import { ApiError, api } from "./api.js";
+import { base64ToBytes, fingerprintFromBase64 } from "./crypto.js";
+import { DesktopPanel } from "./desktop.js";
+import { FilesPanel } from "./files.js";
+import { clearPin, getPin, pinStatus, setPin } from "./pins.js";
+import { FatalSessionError, NeedsUserAction, RemoteSession } from "./session.js";
+import { ShellPanel } from "./terminal.js";
+import { clear, confirmModal, formatRelative, h, modal, toast } from "./ui.js";
+import { enrollSecurityKey, isWebAuthnAvailable, loginWithSecurityKey, performStepUp } from "./webauthn.js";
+
+const DEVICE_POLL_MS = 5000;
+const appRoot = document.getElementById("app");
+
+const state = {
+  me: null,
+  pollTimer: null,
+  workspace: null,
+  lastDevicesJson: "",
+};
+
+const fingerprintCache = new Map();
+
+async function deviceFingerprint(pkB64) {
+  if (!fingerprintCache.has(pkB64)) fingerprintCache.set(pkB64, fingerprintFromBase64(pkB64).catch(() => null));
+  return fingerprintCache.get(pkB64);
+}
+
+const shortFp = (fp) => (fp ? `${fp.split(":").slice(0, 6).join(":")}…` : "invalid key");
+
+function isAuthError(err) {
+  return err instanceof ApiError && err.status === 401;
+}
+
+function leaveViews() {
+  clearInterval(state.pollTimer);
+  state.pollTimer = null;
+  if (state.workspace) {
+    state.workspace.destroy();
+    state.workspace = null;
+  }
+}
+
+function logoMark() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 32 32");
+  svg.setAttribute("class", "logo-mark");
+  svg.setAttribute("aria-hidden", "true");
+  const rect = document.createElementNS(ns, "rect");
+  Object.entries({ x: 3, y: 5, width: 26, height: 18, rx: 4, fill: "none", stroke: "currentColor", "stroke-width": 2.5 }).forEach(([k, v]) => rect.setAttribute(k, v));
+  const path = document.createElementNS(ns, "path");
+  Object.entries({ d: "M11 28h10M16 23v5M12 14l3 3 5-6", fill: "none", stroke: "currentColor", "stroke-width": 2.5, "stroke-linecap": "round", "stroke-linejoin": "round" }).forEach(([k, v]) => path.setAttribute(k, v));
+  svg.append(rect, path);
+  return svg;
+}
+
+function brand() {
+  return h("div", { class: "brand" }, logoMark(), h("span", { class: "brand-name" }, "Desqlo"));
+}
+
+// ---------------------------------------------------------------- login
+
+function showLogin(message) {
+  leaveViews();
+  state.me = null;
+  const username = h("input", { class: "input", type: "text", name: "username", autocomplete: "username", required: true, value: "admin" });
+  const password = h("input", { class: "input", type: "password", name: "password", autocomplete: "current-password", required: true, autofocus: true });
+  const error = h("div", { class: "form-error", role: "alert" }, message || "");
+  const submit = h("button", { class: "btn btn-primary btn-block", type: "submit" }, "Sign in");
+  const setBusy = (busy) => {
+    submit.disabled = busy;
+    keyButton.disabled = busy;
+  };
+  const form = h(
+    "form",
+    { class: "login-form" },
+    h("label", { class: "field" }, h("span", { class: "field-label" }, "Username"), username),
+    h("label", { class: "field" }, h("span", { class: "field-label" }, "Password"), password),
+    error,
+    submit,
+  );
+  const keyButton = h("button", { class: "btn btn-block btn-key", type: "button" }, "🔑 Sign in with security key");
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    error.textContent = "";
+    setBusy(true);
+    try {
+      await api.loginPassword(username.value.trim(), password.value);
+      await afterLogin();
+    } catch (err) {
+      error.textContent = isAuthError(err) ? "Invalid username or password." : err.message;
+      password.select();
+    } finally {
+      setBusy(false);
+    }
+  });
+  keyButton.addEventListener("click", async () => {
+    error.textContent = "";
+    setBusy(true);
+    try {
+      await loginWithSecurityKey(username.value.trim() || undefined);
+      await afterLogin();
+    } catch (err) {
+      error.textContent = err.message;
+    } finally {
+      setBusy(false);
+    }
+  });
+  const webauthn = isWebAuthnAvailable();
+  clear(appRoot).append(
+    h(
+      "main",
+      { class: "login-view" },
+      h(
+        "div",
+        { class: "login-card" },
+        brand(),
+        h("p", { class: "muted login-sub" }, "Self-hosted remote desktop, shell & files — end-to-end encrypted."),
+        form,
+        webauthn ? h("div", { class: "divider" }, h("span", {}, "or")) : null,
+        webauthn ? keyButton : null,
+      ),
+    ),
+  );
+  password.focus();
+}
+
+async function afterLogin() {
+  state.me = await api.me();
+  showDashboard();
+}
+
+async function logout() {
+  leaveViews();
+  try {
+    await api.logout();
+  } catch {
+    /* already signed out */
+  }
+  showLogin();
+}
+
+// ---------------------------------------------------------------- shared header
+
+function appHeader(extra = []) {
+  return h(
+    "header",
+    { class: `app-header ${extra.length ? "in-workspace" : ""}` },
+    brand(),
+    h("div", { class: "header-extra" }, extra),
+    h("span", { class: "spacer" }),
+    h("span", { class: "user-chip", title: "Signed in" }, "👤 ", state.me?.username ?? ""),
+    h("button", { class: "btn btn-ghost", type: "button", onclick: () => openSettings() }, "⚙ Settings"),
+    h("button", { class: "btn btn-ghost", type: "button", onclick: () => logout() }, "Log out"),
+  );
+}
+
+// ---------------------------------------------------------------- dashboard
+
+function showDashboard() {
+  leaveViews();
+  state.lastDevicesJson = "";
+  const banner = h("div", { class: "banner-stack" });
+  const grid = h("div", { class: "device-grid" }, h("div", { class: "empty" }, "Loading devices…"));
+  clear(appRoot).append(
+    appHeader(),
+    h(
+      "main",
+      { class: "dashboard" },
+      h("div", { class: "section-head" }, h("h1", {}, "Devices"), h("span", { class: "muted" }, "Auto-refreshes every 5 seconds")),
+      banner,
+      grid,
+    ),
+  );
+  const refresh = async () => {
+    try {
+      const devices = await api.devices();
+      const json = JSON.stringify(devices) + Math.floor(Date.now() / 30000);
+      if (json === state.lastDevicesJson) return;
+      state.lastDevicesJson = json;
+      await renderDevices(grid, banner, devices);
+    } catch (err) {
+      if (isAuthError(err)) return showLogin("Your session expired. Please sign in again.");
+      toast(`Could not load devices: ${err.message}`);
+    }
+  };
+  state.redrawDevices = () => {
+    state.lastDevicesJson = "";
+    refresh();
+  };
+  refresh();
+  state.pollTimer = setInterval(refresh, DEVICE_POLL_MS);
+}
+
+async function renderDevices(grid, banner, devices) {
+  const mismatched = devices.filter((d) => pinStatus(d) === "mismatch");
+  banner.replaceChildren(...mismatched.map((d) => mismatchBanner(d)));
+  if (!devices.length) {
+    grid.replaceChildren(
+      h("div", { class: "empty" }, h("p", {}, "No devices enrolled yet."), h("p", { class: "muted" }, "Run ", h("code", {}, "desqlo-agent enroll"), " on a machine to add it.")),
+    );
+    return;
+  }
+  const sorted = devices.slice().sort((a, b) => Number(b.online) - Number(a.online) || a.label.localeCompare(b.label));
+  const cards = await Promise.all(sorted.map((d) => deviceCard(d)));
+  grid.replaceChildren(...cards);
+}
+
+function mismatchBanner(device) {
+  return h(
+    "div",
+    { class: "banner banner-danger", role: "alert" },
+    h("div", { class: "banner-icon" }, "⛔"),
+    h(
+      "div",
+      { class: "banner-body" },
+      h("strong", {}, `Identity key changed for “${device.label}” — connection blocked`),
+      h(
+        "p",
+        {},
+        "The server now reports a different Ed25519 key than the one this browser pinned. This happens if the agent was re-enrolled, " +
+          "but it can also mean the server or network is attempting a man-in-the-middle attack. Only reset the pin if you re-enrolled this device yourself.",
+      ),
+    ),
+    h("button", { class: "btn btn-danger", type: "button", onclick: () => resetPin(device) }, "Reset pinned key"),
+  );
+}
+
+async function resetPin(device) {
+  const fp = await deviceFingerprint(device.ed25519_pk_b64);
+  const ok = await confirmModal(
+    "Reset pinned key?",
+    `Forget the pinned key for “${device.label}”. On the next connect you will be asked to verify the new fingerprint (${shortFp(fp)}) against the output of desqlo-agent enroll.`,
+    { confirmLabel: "Reset pin", danger: true },
+  );
+  if (!ok) return;
+  clearPin(device.id);
+  toast(`Pinned key for ${device.label} cleared.`, "info");
+  state.redrawDevices?.();
+}
+
+async function deviceCard(device) {
+  const fp = await deviceFingerprint(device.ed25519_pk_b64);
+  const pin = pinStatus(device);
+  const caps = device.capabilities || [];
+  const capBadge = (cap, label) => h("span", { class: `badge ${caps.includes(cap) ? "badge-on" : "badge-off"}` }, label);
+  const pinBadge =
+    pin === "match"
+      ? h("span", { class: "badge badge-ok", title: "Identity key pinned in this browser" }, "✓ Verified")
+      : pin === "mismatch"
+        ? h("span", { class: "badge badge-danger" }, "⚠ Key changed")
+        : h("span", { class: "badge badge-warn", title: "You will be asked to verify the fingerprint on first connect" }, "Unverified");
+  const monitors = device.displays?.length ?? 0;
+  const connect = h(
+    "button",
+    { class: "btn btn-primary", type: "button", disabled: !device.online || pin === "mismatch", onclick: () => connectDevice(device) },
+    pin === "mismatch" ? "Blocked" : "Connect",
+  );
+  return h(
+    "article",
+    { class: `device-card ${device.online ? "online" : "offline"}` },
+    h(
+      "div",
+      { class: "card-head" },
+      h("span", { class: `status-dot ${device.online ? "on" : "off"}`, title: device.online ? "Online" : "Offline" }),
+      h("h3", { class: "card-title", title: device.label }, device.label),
+      h("span", { class: "badge" }, device.os || "unknown OS"),
+    ),
+    h("div", { class: "card-meta" }, h("span", {}, "🖥 ", device.hostname || "—"), h("span", {}, device.online ? `${monitors} monitor${monitors === 1 ? "" : "s"}` : "offline")),
+    h("div", { class: "card-badges" }, capBadge("desktop", "Desktop"), capBadge("shell", "Shell"), capBadge("files", "Files")),
+    h("div", { class: "card-fp" }, h("span", { class: "fp mono", title: fp || "" }, `🔑 ${shortFp(fp)}`), pinBadge),
+    h(
+      "div",
+      { class: "card-foot" },
+      h("span", { class: "muted" }, device.online ? "Online now" : `Last seen ${formatRelative(device.last_seen_at)}`),
+      connect,
+    ),
+  );
+}
+
+// ---------------------------------------------------------------- connect flow
+
+async function confirmFingerprint(device, fp) {
+  const body = h(
+    "div",
+    { class: "fp-confirm" },
+    h("p", {}, `First connection to “${device.label}” from this browser. Compare this fingerprint with the one printed by `, h("code", {}, "desqlo-agent enroll"), " on that machine:"),
+    h("div", { class: "fp-big mono" }, [0, 8, 16, 24].map((i) => h("div", {}, fp.split(":").slice(i, i + 8).join(":")))),
+    h("p", { class: "muted" }, "Computed locally from the device public key. Accepting pins this key; every future session must be signed by it."),
+  );
+  const result = await modal({
+    title: "Verify device identity",
+    body,
+    actions: [
+      { label: "Cancel", value: false },
+      { label: "Fingerprints match — trust", value: true, kind: "primary" },
+    ],
+  });
+  return result === true;
+}
+
+function stepUpRequired(me) {
+  return me.require_stepup && me.passkey_count > 0 && !me.stepup_ok;
+}
+
+async function ensureStepUp() {
+  const me = await api.me();
+  state.me = me;
+  if (!stepUpRequired(me)) return;
+  toast("Touch your security key to authorize this session…", "info", 8000);
+  await performStepUp();
+}
+
+async function connectDevice(device) {
+  const status = pinStatus(device);
+  if (status === "mismatch") return resetPin(device);
+  let pinned = getPin(device.id);
+  if (!pinned) {
+    const fp = await deviceFingerprint(device.ed25519_pk_b64);
+    if (!fp) return toast("The server returned an invalid device key.");
+    if (!(await confirmFingerprint(device, fp))) return;
+    setPin(device.id, device.ed25519_pk_b64);
+    pinned = device.ed25519_pk_b64;
+  }
+  try {
+    await ensureStepUp();
+  } catch (err) {
+    if (isAuthError(err)) return showLogin("Your session expired. Please sign in again.");
+    return toast(`Security key verification failed: ${err.message}`);
+  }
+  leaveViews();
+  state.workspace = new Workspace(device, pinned);
+}
+
+// ---------------------------------------------------------------- workspace
+
+class Workspace {
+  constructor(device, pinnedB64) {
+    this.device = device;
+    this.pinnedB64 = pinnedB64;
+    this.capabilities = device.capabilities?.length ? device.capabilities : ["shell", "files"];
+    this.panels = {};
+    this.activeTab = null;
+    this.countdownTimer = null;
+    this.session = new RemoteSession({
+      deviceId: device.id,
+      pinnedPublicKey: base64ToBytes(pinnedB64),
+      beforeConnect: () => this.beforeConnect(),
+    });
+    this.build();
+    this.bindSession();
+    this.session.start();
+  }
+
+  async beforeConnect() {
+    let me;
+    try {
+      me = await api.me();
+    } catch (err) {
+      if (isAuthError(err)) {
+        setTimeout(() => showLogin("Your session expired. Please sign in again."));
+        throw new FatalSessionError("Signed out");
+      }
+      throw err;
+    }
+    if (!stepUpRequired(me)) return;
+    if (document.hasFocus()) {
+      try {
+        await performStepUp();
+        return;
+      } catch {
+        /* fall through: needs an explicit click */
+      }
+    }
+    throw new NeedsUserAction("Security key verification is required to reconnect.", "stepup");
+  }
+
+  build() {
+    this.e2eeBadge = h("span", { class: "e2ee-badge pending" }, "Connecting…");
+    this.latency = h("span", { class: "muted mono latency" });
+    const titleBlock = h(
+      "div",
+      { class: "ws-title" },
+      h("button", { class: "btn btn-ghost btn-sm", type: "button", onclick: () => showDashboard() }, "← Devices"),
+      h("strong", {}, this.device.label),
+      h("span", { class: "muted" }, this.device.hostname),
+      this.e2eeBadge,
+      this.latency,
+    );
+    const disconnect = h("button", { class: "btn btn-danger btn-sm", type: "button", onclick: () => showDashboard() }, "Disconnect");
+    this.banner = h("div", { class: "ws-banner hidden" });
+    this.tabBar = h("div", { class: "tabs", role: "tablist" });
+    this.panelHost = h("div", { class: "panel-host" });
+    clear(appRoot).append(
+      appHeader([titleBlock, disconnect]),
+      h("main", { class: "workspace" }, this.banner, this.tabBar, this.panelHost),
+    );
+    this.syncPanels();
+    this.selectTab(this.has("desktop") ? "desktop" : "shell");
+    deviceFingerprint(this.pinnedB64).then((fp) => {
+      this.fp = fp;
+      this.renderBadge();
+    });
+  }
+
+  has(cap) {
+    return this.capabilities.includes(cap);
+  }
+
+  syncPanels() {
+    const ctx = { container: this.panelHost, session: this.session, toast };
+    const wanted = [
+      ["desktop", "🖥 Desktop", () => new DesktopPanel(ctx)],
+      ["shell", "⌨ Shell", () => new ShellPanel(ctx)],
+      ["files", "📁 Files", () => new FilesPanel(ctx)],
+    ];
+    const tabs = [];
+    for (const [name, label, create] of wanted) {
+      const enabled = name !== "desktop" || this.has("desktop");
+      if (enabled && !this.panels[name]) {
+        this.panels[name] = create();
+        this.panels[name].root.classList.add("hidden");
+        if (this.session.ready) this.panels[name].onSessionReady();
+      }
+      if (!enabled && this.panels[name]) {
+        if (this.activeTab === name) this.selectTab("shell");
+        this.panels[name].destroy();
+        delete this.panels[name];
+      }
+      if (enabled) {
+        tabs.push(
+          h("button", { class: `tab ${this.activeTab === name ? "active" : ""}`, type: "button", role: "tab", "aria-selected": String(this.activeTab === name), dataset: { tab: name }, onclick: () => this.selectTab(name) }, label),
+        );
+      }
+    }
+    if (this.panels.desktop) this.panels.desktop.setDisplays(this.device.displays || []);
+    this.tabBar.replaceChildren(...tabs);
+  }
+
+  selectTab(name) {
+    if (!this.panels[name] || this.activeTab === name) return;
+    const previous = this.panels[this.activeTab];
+    if (previous) {
+      previous.hide();
+      previous.root.classList.add("hidden");
+    }
+    this.activeTab = name;
+    for (const tab of this.tabBar.children) {
+      tab.classList.toggle("active", tab.dataset.tab === name);
+      tab.setAttribute("aria-selected", String(tab.dataset.tab === name));
+    }
+    this.panels[name].root.classList.remove("hidden");
+    this.panels[name].show();
+  }
+
+  bindSession() {
+    const s = this.session;
+    s.addEventListener("status", (e) => this.onStatus(e.detail));
+    s.addEventListener("retry", (e) => this.startCountdown(e.detail));
+    s.addEventListener("ready", () => {
+      for (const panel of Object.values(this.panels)) panel.onSessionReady();
+    });
+    s.addEventListener("lost", () => {
+      for (const panel of Object.values(this.panels)) panel.onSessionLost();
+      this.latency.textContent = "";
+    });
+    s.addEventListener("packet", (e) => this.route(e.detail));
+    s.addEventListener("info", (e) => this.onInfo(e.detail));
+    s.addEventListener("latency", (e) => {
+      this.latency.textContent = `${e.detail.ms} ms`;
+    });
+  }
+
+  route(packet) {
+    const target = { 1: this.panels.desktop, 3: this.panels.shell, 4: this.panels.files }[packet.channel];
+    target?.handlePacket(packet);
+  }
+
+  onInfo(info) {
+    if (Array.isArray(info.capabilities)) this.capabilities = info.capabilities;
+    if (Array.isArray(info.displays)) this.device = { ...this.device, displays: info.displays };
+    this.syncPanels();
+  }
+
+  renderBadge() {
+    const ready = this.session.state === "ready";
+    this.e2eeBadge.className = `e2ee-badge ${ready ? "ok" : "pending"}`;
+    this.e2eeBadge.title = this.fp ? `Pinned device fingerprint\n${this.fp}` : "";
+    this.e2eeBadge.textContent = ready ? `🔒 End-to-end encrypted · fp ${shortFp(this.fp)}` : "Not connected";
+  }
+
+  showBanner(kind, message, actions = []) {
+    this.banner.className = `ws-banner banner banner-${kind}`;
+    this.banner.replaceChildren(
+      h("div", { class: "banner-body" }, h("span", { class: "banner-text" }, message)),
+      ...actions.map(([label, fn, style]) => h("button", { class: `btn btn-sm ${style || ""}`, type: "button", onclick: fn }, label)),
+    );
+  }
+
+  hideBanner() {
+    this.banner.className = "ws-banner hidden";
+  }
+
+  onStatus({ state: st, message }) {
+    this.renderBadge();
+    if (st !== "waiting") clearInterval(this.countdownTimer);
+    const back = ["Back to devices", () => showDashboard()];
+    switch (st) {
+      case "ready":
+        this.hideBanner();
+        break;
+      case "connecting":
+      case "handshaking":
+        this.showBanner("info", message);
+        break;
+      case "waiting":
+        this.showBanner("warn", message, [["Retry now", () => this.session.reconnectNow()], back]);
+        break;
+      case "takeover":
+        this.showBanner("warn", "Session taken over by another tab or browser. This view has stopped.", [["Reconnect here", () => this.session.reconnectNow(), "btn-primary"], back]);
+        break;
+      case "needs-action":
+        this.showBanner("warn", message, [["🔑 Verify & reconnect", () => this.verifyAndReconnect(), "btn-primary"], back]);
+        break;
+      case "fatal":
+        this.showBanner("danger", message, [back]);
+        break;
+      case "closed":
+        this.showBanner("info", message || "Disconnected", [["Reconnect", () => this.session.reconnectNow()], back]);
+        break;
+      default:
+        break;
+    }
+  }
+
+  startCountdown({ until, reason }) {
+    clearInterval(this.countdownTimer);
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+      const text = this.banner.querySelector(".banner-text");
+      if (text) text.textContent = `${reason}. Reconnecting in ${left}s…`;
+    };
+    this.countdownTimer = setInterval(tick, 1000);
+  }
+
+  async verifyAndReconnect() {
+    try {
+      await performStepUp();
+      this.session.reconnectNow();
+    } catch (err) {
+      toast(`Security key verification failed: ${err.message}`);
+    }
+  }
+
+  destroy() {
+    clearInterval(this.countdownTimer);
+    for (const panel of Object.values(this.panels)) panel.destroy();
+    this.session.stop();
+  }
+}
+
+// ---------------------------------------------------------------- settings
+
+async function openSettings() {
+  const content = h("div", { class: "settings" }, h("p", { class: "muted" }, "Loading…"));
+  const render = async () => {
+    let me;
+    let keys;
+    try {
+      [me, keys] = await Promise.all([api.me(), api.passkeys()]);
+      state.me = me;
+    } catch (err) {
+      content.replaceChildren(h("p", { class: "form-error" }, err.message));
+      return;
+    }
+    const label = h("input", { class: "input", type: "text", placeholder: "e.g. YubiKey 5C (blue)", maxlength: 64 });
+    const enrollBtn = h("button", { class: "btn btn-primary", type: "button" }, "Enroll security key");
+    enrollBtn.addEventListener("click", async () => {
+      enrollBtn.disabled = true;
+      try {
+        await enrollSecurityKey(label.value.trim() || "Security key");
+        toast("Security key enrolled.", "success");
+        await render();
+      } catch (err) {
+        toast(`Enrollment failed: ${err.message}`);
+      } finally {
+        enrollBtn.disabled = false;
+      }
+    });
+    const stepupText = me.require_stepup
+      ? me.passkey_count > 0
+        ? `Required — touch a security key before opening remote sessions (currently ${me.stepup_ok ? "authorized" : "not authorized"}).`
+        : "Required by server, but inactive until a security key is enrolled."
+      : "Not required by server configuration.";
+    content.replaceChildren(
+      h("section", { class: "settings-section" }, h("h3", {}, "Account"), h("p", {}, "Signed in as ", h("strong", {}, me.username))),
+      h("section", { class: "settings-section" }, h("h3", {}, "Step-up verification"), h("p", { class: "muted" }, stepupText)),
+      h(
+        "section",
+        { class: "settings-section" },
+        h("h3", {}, "Security keys"),
+        keys.length
+          ? h(
+              "ul",
+              { class: "key-list" },
+              keys.map((k) =>
+                h(
+                  "li",
+                  { class: "key-item" },
+                  h("div", {}, h("strong", {}, `🔑 ${k.label || "Security key"}`), h("div", { class: "muted small" }, `Added ${formatRelative(k.created_at)}`, k.last_used_at ? ` · used ${formatRelative(k.last_used_at)}` : "")),
+                  h(
+                    "button",
+                    {
+                      class: "btn btn-sm btn-danger",
+                      type: "button",
+                      onclick: async () => {
+                        if (!(await confirmModal("Remove security key?", `Remove “${k.label}”? It will no longer be able to sign in or authorize sessions.`, { confirmLabel: "Remove", danger: true }))) return;
+                        try {
+                          await api.deletePasskey(k.id);
+                          await render();
+                        } catch (err) {
+                          toast(`Could not remove key: ${err.message}`);
+                        }
+                      },
+                    },
+                    "Remove",
+                  ),
+                ),
+              ),
+            )
+          : h("p", { class: "muted" }, "No security keys enrolled."),
+        isWebAuthnAvailable()
+          ? h("div", { class: "enroll-row" }, label, enrollBtn)
+          : h("p", { class: "form-error" }, "WebAuthn is unavailable (requires HTTPS or localhost)."),
+      ),
+    );
+  };
+  render();
+  await modal({ title: "Settings", body: content, actions: [{ label: "Close", value: true }], className: "modal-wide" });
+}
+
+// ---------------------------------------------------------------- boot
+
+async function boot() {
+  try {
+    state.me = await api.me();
+    showDashboard();
+  } catch (err) {
+    showLogin(isAuthError(err) ? "" : `Server unreachable: ${err.message}`);
+  }
+}
+
+boot();
