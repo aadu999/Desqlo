@@ -1,0 +1,139 @@
+# Desqlo Wire Protocol (v1)
+
+This document is the single source of truth shared by `desqlo-proto`, `desqlo-agent`,
+`desqlo-server`, and the `web/` client.
+
+## 1. Relay layer (WebSocket, server-visible)
+
+Endpoints:
+
+- Agent: `GET /ws/agent` (outbound from the agent).
+- Viewer: `GET /ws/viewer/{device_id}` (requires the `desqlo_session` cookie; `401` without it,
+  `403` when step-up is required, `503` when the agent is offline).
+
+Two frame encodings are used on both sockets:
+
+1. **JSON text frames** — `RelayWireMsg` serialized with `serde` (`{"type": "...", ...}`).
+   Fixed-size byte arrays (`[u8; 32]`, `[u8; 16]`) and `Vec<u8>` are JSON arrays of numbers.
+2. **Binary envelope frames** — used for every `RelayEnvelope` (the server always emits this form;
+   it also accepts JSON `RelayEnvelope` text frames):
+
+   ```text
+   [0xE1][sid_len: u8][session_id: utf8 (sid_len bytes)][seq: u64 big-endian][ciphertext ...]
+   ```
+
+Relay messages relevant to the viewer:
+
+| Direction        | Message                                                                                       |
+|------------------|-----------------------------------------------------------------------------------------------|
+| viewer → server  | `{"type":"OpenSession","session_id":S,"viewer_eph_pk":[32],"session_nonce":[16]}`             |
+| server → viewer  | `{"type":"HandshakeAck","session_id":S,"agent_eph_pk":[32],"signature":[64]}`                 |
+| both             | binary envelope (`RelayEnvelope`)                                                             |
+| both             | `{"type":"SessionClosed","session_id":S,"reason":R}`                                          |
+| server → viewer  | `{"type":"TakeoverNotice","reason":R}` then close code `4000`                                 |
+| viewer → server  | `{"type":"Ping"}` every 25 s (server answers `{"type":"Pong"}`)                               |
+
+`session_id` is a random UUID string chosen by the viewer (≤ 255 bytes).
+
+## 2. E2EE handshake
+
+1. Viewer generates an ephemeral X25519 key pair and a random 16-byte `session_nonce`, sends `OpenSession`.
+2. Agent generates its ephemeral X25519 key pair and signs with its Ed25519 identity key:
+
+   ```text
+   transcript = b"desqlo-e2ee-v1" || utf8(session_id) || viewer_eph_pk(32) || agent_eph_pk(32) || session_nonce(16)
+   ```
+
+3. Viewer verifies the 64-byte Ed25519 signature against the **pinned** device public key
+   (`ed25519_pk_b64`, standard base64 of 32 bytes; fingerprint = lowercase colon-separated SHA-256 hex
+   of the 32 raw bytes). Abort on failure.
+4. Both compute `shared = X25519(own_eph_sk, peer_eph_pk)` (reject all-zero) and derive with
+   HKDF-SHA256 (`salt = session_nonce`, `ikm = shared`):
+   - `c2a_key = HKDF-Expand(info = "desqlo-c2a", L = 32)` — viewer → agent
+   - `a2c_key = HKDF-Expand(info = "desqlo-a2c", L = 32)` — agent → viewer
+5. AES-256-GCM, no AAD, 128-bit tag appended to ciphertext. Nonce (12 bytes):
+
+   ```text
+   [dir, 0, 0, 0, seq: u64 big-endian]   dir = 0x01 viewer→agent, 0x02 agent→viewer
+   ```
+
+   Each direction's `seq` starts at 0 and increments by 1 per envelope. The receiver rejects any
+   `seq` lower than the next expected value (replay); the counter only advances after the tag verifies.
+
+## 3. Application packets (inside the ciphertext)
+
+```text
+[channel: u8][kind: u8][meta_len: u32 big-endian][meta: UTF-8 JSON][payload: raw bytes]
+```
+
+Channels: `1 Screen`, `2 Input`, `3 Shell`, `4 Files`, `5 Control`.
+
+### Control (5)
+
+| kind | name           | dir | meta                                                                              |
+|------|----------------|-----|-----------------------------------------------------------------------------------|
+| 1    | KEEPALIVE_PING | ↔   | `{"t": <ms>}` — peer replies with PONG echoing `t`                                |
+| 2    | KEEPALIVE_PONG | ↔   | `{"t": <ms>}`                                                                     |
+| 5    | SESSION_INFO   | a→v | `{"hostname","os","capabilities":["desktop"?, "shell","files"],"displays":[DisplayInfo]}` sent right after the handshake |
+
+`DisplayInfo = {"index": u32, "name": str, "width": u32, "height": u32, "is_primary": bool}`.
+
+### Screen (1)
+
+| kind | name             | dir | meta / payload                                                                       |
+|------|------------------|-----|--------------------------------------------------------------------------------------|
+| 3    | SELECT_DISPLAY   | v→a | `{"display_idx": n}` — starts (or switches) streaming; implies a full keyframe       |
+| 4    | REQUEST_KEYFRAME | v→a | `{}` — resend every tile on the next frame                                           |
+| 6    | STREAM_STOP      | v→a | `{}` — stop streaming (Desktop tab hidden)                                           |
+| 2    | DISPLAY_LIST     | a→v | `{"displays":[DisplayInfo],"active": n}` — sent on SELECT_DISPLAY and on resolution change, always before tiles of the new geometry |
+| 1    | TILE_UPDATE      | a→v | `TileMeta = {"display_idx","x","y","width","height","encoding":"WebP"\|"Jpeg"\|"RawRgba"}`; payload = encoded image (`image/webp`, `image/jpeg`, or raw RGBA) |
+| 7    | FRAME_END        | a→v | `{"frame_id": u64, "display_idx", "width", "height"}` — all tiles of the frame sent   |
+| 5    | FRAME_ACK        | v→a | `{"frame_id": u64}` — sent once the frame's tiles are drawn (agent keeps ≤ 2 frames un-acked) |
+
+### Input (2) — viewer → agent
+
+Coordinates are in captured-frame pixels of the given display.
+
+| kind | name          | meta                                                                                   |
+|------|---------------|----------------------------------------------------------------------------------------|
+| 1    | MOUSE_MOVE    | `{"display_idx": n, "x": i32, "y": i32}`                                               |
+| 2    | MOUSE_BUTTON  | `{"button": "left"\|"right"\|"middle"\|"back"\|"forward", "down": bool}`               |
+| 3    | MOUSE_WHEEL   | `{"dx": i32, "dy": i32}` — notches; positive `dy` scrolls down, positive `dx` right     |
+| 4    | KEY_EVENT     | `{"key": UnifiedKey, "down": bool}`                                                    |
+| 5    | CLIPBOARD_SET | `{"text": str}` — agent types the text into the focused window                         |
+
+`UnifiedKey` JSON: a string for named keys (`"Return"`, `"NumpadEnter"`, `"Space"`, `"Tab"`,
+`"Backspace"`, `"Escape"`, `"Delete"`, `"Insert"`, `"Home"`, `"End"`, `"PageUp"`, `"PageDown"`,
+`"UpArrow"`, `"DownArrow"`, `"LeftArrow"`, `"RightArrow"`, `"CapsLock"`, `"Apps"`, `"F1"`..`"F12"`,
+`"Control"`, `"RControl"`, `"Shift"`, `"RShift"`, `"Alt"`, `"RAlt"`, `"Meta"`, `"RWin"`) or
+`{"Char": "a"}` for a single printable character.
+
+### Shell (3)
+
+| kind | name         | dir | meta / payload                                                |
+|------|--------------|-----|---------------------------------------------------------------|
+| 1    | SHELL_OPEN   | v→a | `{"shell_id": str, "cols": u16, "rows": u16}`                 |
+| 2    | SHELL_DATA   | ↔   | `{"shell_id": str}`; payload = raw terminal bytes             |
+| 3    | SHELL_RESIZE | v→a | `{"shell_id": str, "cols": u16, "rows": u16}`                 |
+| 4    | SHELL_CLOSE  | v→a | `{"shell_id": str}`                                           |
+| 5    | SHELL_EXIT   | a→v | `{"shell_id": str, "code": i32 \| null}`                       |
+
+### Files (4)
+
+Every request carries a viewer-chosen `"req_id": u64`. The agent replies with exactly one
+`FILE_RESPONSE (7)` or `FILE_ERROR (8)` carrying the same `req_id`.
+
+| kind | request      | request meta (+payload)                                   | FILE_RESPONSE meta (+payload)                         |
+|------|--------------|-----------------------------------------------------------|-------------------------------------------------------|
+| 1    | LIST_DIR     | `{"path": str?}` (empty/missing → home dir; `~` expanded) | `{"path","parent": str\|null,"entries":[{"name","is_dir","is_symlink","size","modified": i64\|null}]}` |
+| 2    | READ_CHUNK   | `{"path","offset": u64,"len": u32}` (`len` ≤ 262144)      | `{"path","offset","len","size","eof": bool}` + bytes   |
+| 3    | WRITE_CHUNK  | `{"path","offset": u64,"truncate": bool}` + bytes (≤ 262144) | `{"path","written","size"}`                        |
+| 4    | MKDIR        | `{"path"}`                                                | `{"path"}`                                            |
+| 5    | DELETE       | `{"path","recursive": bool}`                              | `{"path"}`                                            |
+| 6    | RENAME       | `{"from","to"}`                                           | `{"from","to"}`                                       |
+
+`FILE_ERROR` meta: `{"req_id", "code", "message"}` where `code` ∈ `not_found`,
+`permission_denied`, `chunk_too_large`, `invalid_path`, `already_exists`, `not_a_directory`,
+`is_a_directory`, `invalid_request`, `io`.
+
+Uploads: first chunk `truncate: true, offset: 0`, subsequent chunks `truncate: false` at increasing offsets.

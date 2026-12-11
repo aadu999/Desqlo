@@ -1,0 +1,51 @@
+[package]
+name = "desqlo-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["desktop"]
+# GUI capture + input backends. Disable (`--no-default-features`) for headless hosts,
+# in which case the agent only advertises `["shell", "files"]`.
+desktop = ["dep:xcap", "dep:enigo", "dep:ashpd", "dep:pipewire", "dep:x11rb"]
+
+[dependencies]
+anyhow = { workspace = true }
+base64 = { workspace = true }
+clap = { workspace = true }
+desqlo-proto = { path = "../desqlo-proto" }
+dirs = { workspace = true }
+futures-util = { workspace = true }
+getrandom = { workspace = true }
+hostname = { workspace = true }
+image = { workspace = true }
+portable-pty = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+ureq = { workspace = true }
+uuid = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { workspace = true, optional = true }
+pipewire = { workspace = true, optional = true }
+x11rb = { workspace = true, optional = true }
+enigo = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+xcap = { workspace = true, optional = true }
+enigo = { workspace = true, optional = true }
+
+[dev-dependencies]
+axum = { workspace = true }
+desqlo-server = { path = "../desqlo-server" }
+sha2 = { workspace = true }
+tempfile = { workspace = true }

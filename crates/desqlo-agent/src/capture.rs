@@ -1,0 +1,125 @@
+use std::sync::Arc;
+
+use anyhow::Result;
+use desqlo_proto::DisplayInfo;
+
+use crate::config::AgentConfig;
+use crate::input::InputBackend;
+
+/// A captured frame as tightly packed RGBA (`width * height * 4` bytes).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawFrame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Screen capture over one or more monitors.
+pub trait CaptureBackend: Send {
+    fn displays(&self) -> Vec<DisplayInfo>;
+    fn capture(&mut self, display_idx: u32) -> Result<RawFrame>;
+}
+
+/// Capture + input pair for an unlocked GUI session.
+pub struct DesktopBackends {
+    pub kind: &'static str,
+    pub capture: Box<dyn CaptureBackend>,
+    pub input: Arc<dyn InputBackend>,
+}
+
+/// The parts of the process environment that decide which desktop backend to use.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DesktopEnv {
+    pub session_type: Option<String>,
+    pub display: Option<String>,
+    pub wayland_display: Option<String>,
+}
+
+impl DesktopEnv {
+    pub fn from_process() -> Self {
+        let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+        Self {
+            session_type: var("XDG_SESSION_TYPE"),
+            display: var("DISPLAY"),
+            wayland_display: var("WAYLAND_DISPLAY"),
+        }
+    }
+
+    /// A fully headless environment (no X11 or Wayland display).
+    pub fn headless() -> Self {
+        Self::default()
+    }
+
+    pub fn has_wayland(&self) -> bool {
+        self.wayland_display.is_some()
+            || self
+                .session_type
+                .as_deref()
+                .is_some_and(|t| t.eq_ignore_ascii_case("wayland"))
+    }
+
+    pub fn has_x11(&self) -> bool {
+        self.display.is_some()
+    }
+}
+
+/// Capabilities advertised to the server and viewers.
+pub fn capabilities(desktop_available: bool) -> Vec<String> {
+    let mut caps = Vec::with_capacity(3);
+    if desktop_available {
+        caps.push("desktop".to_string());
+    }
+    caps.push("shell".to_string());
+    caps.push("files".to_string());
+    caps
+}
+
+/// Probes desktop backends using the current process environment.
+pub async fn probe_desktop_backends(config: &mut AgentConfig) -> Option<DesktopBackends> {
+    probe_desktop_backends_with(&DesktopEnv::from_process(), config).await
+}
+
+/// Probes for a usable GUI capture/input backend. Returns `None` (never an error) when the
+/// host is headless, locked, the user declines consent, or desktop support is compiled out,
+/// so the agent keeps serving Shell + Files.
+pub async fn probe_desktop_backends_with(
+    env: &DesktopEnv,
+    config: &mut AgentConfig,
+) -> Option<DesktopBackends> {
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    {
+        if env.has_wayland() {
+            match crate::desktop::portal::probe(config).await {
+                Ok(backends) => return Some(backends),
+                Err(err) => tracing::warn!("Wayland portal desktop unavailable: {err:#}"),
+            }
+            // Under Wayland, Xwayland only exposes X11 clients, so don't fall back to it.
+            return None;
+        }
+        if env.has_x11() {
+            match crate::desktop::x11::probe(env.display.as_deref()) {
+                Ok(backends) => return Some(backends),
+                Err(err) => tracing::warn!("X11 desktop unavailable: {err:#}"),
+            }
+        }
+        None
+    }
+
+    #[cfg(all(feature = "desktop", target_os = "macos"))]
+    {
+        let _ = (env, config);
+        match crate::desktop::macos::probe() {
+            Ok(backends) => Some(backends),
+            Err(err) => {
+                tracing::warn!("macOS desktop unavailable: {err:#}");
+                None
+            }
+        }
+    }
+
+    #[cfg(not(all(feature = "desktop", any(target_os = "linux", target_os = "macos"))))]
+    {
+        let _ = (env, config);
+        None
+    }
+}
