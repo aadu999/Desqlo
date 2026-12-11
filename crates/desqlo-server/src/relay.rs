@@ -9,7 +9,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64_STD;
-use desqlo_proto::{RelayWireMsg, VerifyingKey, verify_challenge};
+use desqlo_proto::{
+    BINARY_ENVELOPE_MAGIC, RelayWireMsg, VerifyingKey, decode_binary_envelope,
+    encode_binary_envelope, verify_challenge,
+};
 use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use rust_embed::RustEmbed;
@@ -223,6 +226,17 @@ async fn send_wire_msg(
     ws_tx: &mut SplitSink<WebSocket, Message>,
     msg: &RelayWireMsg,
 ) -> Result<(), ()> {
+    if let RelayWireMsg::RelayEnvelope {
+        session_id,
+        envelope,
+    } = msg
+    {
+        let bytes = encode_binary_envelope(session_id, envelope).map_err(|_| ())?;
+        return ws_tx
+            .send(Message::Binary(bytes.into()))
+            .await
+            .map_err(|_| ());
+    }
     let json = serde_json::to_string(msg).map_err(|_| ())?;
     ws_tx.send(Message::Text(json.into())).await.map_err(|_| ())
 }
@@ -232,6 +246,13 @@ fn decode_wire_msg(msg: Message) -> Result<Option<RelayWireMsg>, ()> {
         Message::Text(txt) => serde_json::from_str::<RelayWireMsg>(&txt)
             .map(Some)
             .map_err(|_| ()),
+        Message::Binary(bin) if bin.first() == Some(&BINARY_ENVELOPE_MAGIC) => {
+            let (session_id, envelope) = decode_binary_envelope(&bin).map_err(|_| ())?;
+            Ok(Some(RelayWireMsg::RelayEnvelope {
+                session_id,
+                envelope,
+            }))
+        }
         Message::Binary(bin) => serde_json::from_slice::<RelayWireMsg>(&bin)
             .map(Some)
             .map_err(|_| ()),

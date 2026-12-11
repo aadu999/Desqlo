@@ -75,6 +75,8 @@ pub mod packet_kind {
     pub const SELECT_DISPLAY: u8 = 3;
     pub const REQUEST_KEYFRAME: u8 = 4;
     pub const FRAME_ACK: u8 = 5;
+    pub const STREAM_STOP: u8 = 6;
+    pub const FRAME_END: u8 = 7;
 
     // Input channel (2)
     pub const MOUSE_MOVE: u8 = 1;
@@ -105,6 +107,7 @@ pub mod packet_kind {
     pub const KEEPALIVE_PONG: u8 = 2;
     pub const HANDSHAKE_INIT: u8 = 3;
     pub const HANDSHAKE_ACK: u8 = 4;
+    pub const SESSION_INFO: u8 = 5;
 }
 
 /// Binary packet carried inside an encrypted E2EE envelope:
@@ -275,6 +278,62 @@ pub enum RelayWireMsg {
     Pong,
 }
 
+/// Leading byte of a compact binary `RelayEnvelope` WebSocket frame.
+///
+/// JSON relay messages always start with `{`, so this byte cannot collide with them.
+pub const BINARY_ENVELOPE_MAGIC: u8 = 0xE1;
+
+/// Encode a `RelayEnvelope` as a compact binary WebSocket frame:
+/// `[0xE1][sid_len: u8][session_id utf8][seq: u64 BE][ciphertext]`.
+pub fn encode_binary_envelope(
+    session_id: &str,
+    envelope: &EncryptedEnvelope,
+) -> Result<Vec<u8>, ProtoError> {
+    let sid = session_id.as_bytes();
+    let sid_len = u8::try_from(sid.len())
+        .map_err(|_| ProtoError::InvalidJson("session_id longer than 255 bytes".to_string()))?;
+    let mut out = Vec::with_capacity(2 + sid.len() + 8 + envelope.ciphertext.len());
+    out.push(BINARY_ENVELOPE_MAGIC);
+    out.push(sid_len);
+    out.extend_from_slice(sid);
+    out.extend_from_slice(&envelope.seq.to_be_bytes());
+    out.extend_from_slice(&envelope.ciphertext);
+    Ok(out)
+}
+
+/// Decode a compact binary `RelayEnvelope` frame produced by [`encode_binary_envelope`].
+pub fn decode_binary_envelope(bytes: &[u8]) -> Result<(String, EncryptedEnvelope), ProtoError> {
+    if bytes.len() < 2 {
+        return Err(ProtoError::PacketTooShort {
+            expected: 2,
+            actual: bytes.len(),
+        });
+    }
+    if bytes[0] != BINARY_ENVELOPE_MAGIC {
+        return Err(ProtoError::InvalidChannel(bytes[0]));
+    }
+    let sid_len = bytes[1] as usize;
+    let header_len = 2 + sid_len + 8;
+    if bytes.len() < header_len {
+        return Err(ProtoError::PacketTooShort {
+            expected: header_len,
+            actual: bytes.len(),
+        });
+    }
+    let session_id = std::str::from_utf8(&bytes[2..2 + sid_len])
+        .map_err(|e| ProtoError::InvalidJson(e.to_string()))?
+        .to_string();
+    let mut seq_bytes = [0u8; 8];
+    seq_bytes.copy_from_slice(&bytes[2 + sid_len..header_len]);
+    Ok((
+        session_id,
+        EncryptedEnvelope {
+            seq: u64::from_be_bytes(seq_bytes),
+            ciphertext: bytes[header_len..].to_vec(),
+        },
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -328,6 +387,25 @@ mod tests {
                 actual: 2
             })
         );
+    }
+
+    #[test]
+    fn test_binary_envelope_roundtrip_and_rejects_malformed() {
+        let env = EncryptedEnvelope {
+            seq: 0x0102_0304_0506_0708,
+            ciphertext: vec![0xAA, 0xBB, 0xCC],
+        };
+        let bytes = encode_binary_envelope("sess-42", &env).unwrap();
+        assert_eq!(bytes[0], BINARY_ENVELOPE_MAGIC);
+        assert_eq!(bytes[1], 7);
+        let (sid, decoded) = decode_binary_envelope(&bytes).unwrap();
+        assert_eq!(sid, "sess-42");
+        assert_eq!(decoded, env);
+
+        assert!(decode_binary_envelope(&[BINARY_ENVELOPE_MAGIC]).is_err());
+        assert!(decode_binary_envelope(&[b'{', 0]).is_err());
+        assert!(decode_binary_envelope(&[BINARY_ENVELOPE_MAGIC, 5, b'a', b'b']).is_err());
+        assert!(encode_binary_envelope(&"x".repeat(256), &env).is_err());
     }
 
     #[test]

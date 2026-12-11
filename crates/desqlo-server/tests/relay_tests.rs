@@ -119,6 +119,13 @@ async fn list_devices(app: &axum::Router, cookie: &str) -> Vec<Value> {
 fn decode_ws_wire(msg: WsMessage) -> RelayWireMsg {
     match msg {
         WsMessage::Text(txt) => serde_json::from_str(&txt).unwrap(),
+        WsMessage::Binary(bin) if bin.first() == Some(&desqlo_proto::BINARY_ENVELOPE_MAGIC) => {
+            let (session_id, envelope) = desqlo_proto::decode_binary_envelope(&bin).unwrap();
+            RelayWireMsg::RelayEnvelope {
+                session_id,
+                envelope,
+            }
+        }
         WsMessage::Binary(bin) => serde_json::from_slice(&bin).unwrap(),
         other => panic!("unexpected ws message: {other:?}"),
     }
