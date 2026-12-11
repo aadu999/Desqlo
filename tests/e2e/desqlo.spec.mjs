@@ -421,6 +421,83 @@ test("Desqlo full stack: login, E2EE connect, shell, files, pinning, takeover", 
     await expect(page2.getByRole("heading", { name: "Devices" })).toBeVisible();
   });
 
+  // ---- (10) fullscreen monitor-switcher HUD -------------------------------------------------
+  // The headless agent has no desktop, so mount the real DesktopPanel with a recording session.
+  await test.step("desktop HUD: fullscreen monitor pills switch displays without leaking input", async () => {
+    const page3 = await context.newPage();
+    observe(page3, "page3");
+    await page3.goto("/");
+    await page3.evaluate(async () => {
+      const { DesktopPanel } = await import("/desktop.js");
+      const { Channel, Kind } = await import("/protocol.js");
+      document.body.replaceChildren();
+      const host = document.createElement("div");
+      host.style.cssText = "display:flex;flex-direction:column;width:900px;height:600px";
+      document.body.append(host);
+      const sent = [];
+      const session = { ready: true, send: (channel, kind, meta) => sent.push({ channel, kind, meta: typeof meta === "string" ? JSON.parse(meta) : meta }) };
+      const panel = new DesktopPanel({ container: host, session, toast: () => {} });
+      panel.show();
+      const displays = [
+        { index: 0, name: "DP-6", width: 1920, height: 1080, is_primary: false },
+        { index: 1, name: "DP-5", width: 1920, height: 1080, is_primary: true },
+      ];
+      panel.handlePacket({ kind: Kind.DISPLAY_LIST, meta: { displays, active: 0 }, payload: new Uint8Array(), metaJson: "" });
+      window.__hud = { panel, sent, Channel, Kind };
+    });
+
+    const hud = page3.locator(".desktop-hud");
+    const pills = hud.locator(".hud-pill");
+    await expect(hud).toBeHidden(); // never shown outside fullscreen
+    await page3.getByRole("button", { name: "⛶ Fullscreen" }).click();
+    await expect.poll(() => page3.evaluate(() => document.fullscreenElement?.className ?? "")).toContain("desktop-stage");
+    await expect(hud).toBeVisible();
+    await expect(pills).toHaveText(["M1", "M2★"]);
+    await expect(pills.nth(0)).toHaveAttribute("aria-pressed", "true");
+    await expect(pills.nth(1)).toHaveAttribute("title", "Monitor 2 ★ primary · 1920×1080");
+
+    // Auto-hide after inactivity; reveal again near the top edge.
+    await page3.mouse.move(450, 500);
+    await expect(page3.locator(".desktop-stage")).not.toHaveClass(/hud-visible/, { timeout: 5000 });
+    await page3.mouse.move(450, 10);
+    await expect(page3.locator(".desktop-stage")).toHaveClass(/hud-visible/);
+
+    // Clicking a pill selects the display and forwards no pointer/key input to the remote.
+    await pills.nth(1).hover();
+    const before = await page3.evaluate(() => window.__hud.sent.length);
+    await pills.nth(1).click();
+    const sentDuringClick = await page3.evaluate((n) => window.__hud.sent.slice(n), before);
+    const { Channel, Kind } = await page3.evaluate(() => ({ Channel: window.__hud.Channel, Kind: window.__hud.Kind }));
+    expect(sentDuringClick.filter((m) => m.channel === Channel.Input), "no input leaked from HUD click").toEqual([]);
+    expect(sentDuringClick).toContainEqual({ channel: Channel.Screen, kind: Kind.SELECT_DISPLAY, meta: { display_idx: 1 } });
+    await expect(pills.nth(1)).toHaveAttribute("aria-pressed", "true");
+    await expect(pills.nth(0)).toHaveAttribute("aria-pressed", "false");
+    expect(await page3.evaluate(() => document.activeElement?.classList.contains("desktop-canvas"))).toBe(true);
+
+    // Prev/next cycle in display-list order; the toolbar select stays in sync.
+    await hud.getByRole("button", { name: "Next monitor" }).click();
+    await expect(pills.nth(0)).toHaveAttribute("aria-pressed", "true");
+    await expect(page3.locator(".toolbar select")).toHaveValue("0");
+
+    // DISPLAY_LIST from the agent resyncs pills; >4 monitors switch to a compact select.
+    await page3.evaluate(() => {
+      const { panel, Kind } = window.__hud;
+      const displays = Array.from({ length: 5 }, (_, i) => ({ index: i, name: `M${i}`, width: 1280, height: 720, is_primary: i === 2 }));
+      panel.handlePacket({ kind: Kind.DISPLAY_LIST, meta: { displays, active: 3 }, payload: new Uint8Array(), metaJson: "" });
+    });
+    await page3.mouse.move(450, 10);
+    await expect(pills).toHaveCount(0);
+    await expect(hud.locator("select.hud-select")).toBeVisible();
+    await expect(hud.locator("select.hud-select")).toHaveValue("3");
+
+    // Exit button leaves fullscreen and the HUD disappears.
+    await hud.getByRole("button", { name: "Exit fullscreen" }).click();
+    await expect.poll(() => page3.evaluate(() => document.fullscreenElement === null)).toBe(true);
+    await expect(hud).toBeHidden();
+    await page3.evaluate(() => window.__hud.panel.destroy());
+    await page3.close();
+  });
+
   // ---- (1) + (9) global invariants ---------------------------------------------------------
   await test.step("zero requests to any other origin", async () => {
     const external = requests.filter((u) => {

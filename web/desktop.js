@@ -7,6 +7,11 @@ const MIME_BY_ENCODING = { WebP: "image/webp", Jpeg: "image/jpeg" };
 const BUTTON_NAMES = ["left", "middle", "right", "back", "forward"];
 const WHEEL_PIXELS_PER_NOTCH = 100;
 const WHEEL_LINES_PER_NOTCH = 3;
+/** Fullscreen HUD: hide after this much pointer inactivity, reveal near the top edge. */
+const HUD_HIDE_MS = 2500;
+const HUD_REVEAL_EDGE_PX = 48;
+/** Above this many monitors the HUD shows a compact select instead of one pill each. */
+const HUD_MAX_PILLS = 4;
 
 export class DesktopPanel {
   constructor({ container, session, toast }) {
@@ -25,6 +30,7 @@ export class DesktopPanel {
     this.wheel = { x: 0, y: 0 };
     this.stats = { frames: 0, bytes: 0 };
     this.gotFrame = false;
+    this.hudTimer = 0;
     this.build(container);
     this.statsTimer = setInterval(() => this.updateStats(), 1000);
   }
@@ -47,16 +53,85 @@ export class DesktopPanel {
     this.canvas = h("canvas", { class: "desktop-canvas", tabindex: "0", width: 1280, height: 720, "aria-label": "Remote desktop" });
     this.ctx = this.canvas.getContext("2d", { alpha: false });
     this.overlay = h("div", { class: "desktop-overlay" }, "Waiting for the first frame…");
-    this.stage = h("div", { class: "desktop-stage" }, this.canvas, this.overlay);
+    this.hud = this.buildHud();
+    this.stage = h("div", { class: "desktop-stage" }, this.canvas, this.overlay, this.hud);
     this.root = h("div", { class: "panel desktop-panel" }, toolbar, this.stage);
     container.append(this.root);
     this.bindInput();
+    this.bindHud();
     this.onFullscreenChange = () => {
       const active = document.fullscreenElement === this.stage;
       this.stage.classList.toggle("fullscreen", active);
-      if (!active) navigator.keyboard?.unlock?.();
+      if (active) this.revealHud();
+      else {
+        clearTimeout(this.hudTimer);
+        this.stage.classList.remove("hud-visible");
+        navigator.keyboard?.unlock?.();
+      }
     };
     document.addEventListener("fullscreenchange", this.onFullscreenChange);
+  }
+
+  /**
+   * Floating bar inside the fullscreen element (the page toolbar is outside it). It is a
+   * sibling of the canvas, so its clicks and keys never reach the remote input handlers.
+   */
+  buildHud() {
+    const hudButton = (label, title, onclick, extraClass = "") =>
+      h("button", { class: `hud-btn ${extraClass}`.trim(), type: "button", title, "aria-label": title, onclick }, label);
+    this.hudPrev = hudButton("◀", "Previous monitor", () => this.cycleDisplay(-1), "hud-nav");
+    this.hudNext = hudButton("▶", "Next monitor", () => this.cycleDisplay(1), "hud-nav");
+    this.hudPills = h("div", { class: "hud-pills", role: "group", "aria-label": "Monitors" });
+    this.hudSelect = h("select", { class: "select select-sm hud-select hidden", title: "Monitor", "aria-label": "Monitor", onchange: () => this.selectDisplay(Number(this.hudSelect.value)) });
+    this.hudMonitors = h("div", { class: "hud-monitors hidden" }, this.hudPrev, this.hudPills, this.hudSelect, this.hudNext, h("span", { class: "hud-sep", "aria-hidden": "true" }));
+    return h(
+      "div",
+      { class: "desktop-hud", role: "toolbar", "aria-label": "Fullscreen controls" },
+      this.hudMonitors,
+      hudButton("⟳", "Request a full refresh", () => this.requestKeyframe()),
+      hudButton("✕", "Exit fullscreen", () => this.toggleFullscreen(), "hud-exit"),
+    );
+  }
+
+  bindHud() {
+    // Reveal when the pointer nears the top edge; any interaction keeps it open.
+    this.stage.addEventListener("pointermove", (e) => {
+      if (!this.isFullscreen()) return;
+      const top = this.stage.getBoundingClientRect().top;
+      if (e.clientY - top <= HUD_REVEAL_EDGE_PX || this.hud.contains(e.target)) this.revealHud();
+    });
+    this.hud.addEventListener("pointerenter", () => this.revealHud({ sticky: true }));
+    this.hud.addEventListener("pointerleave", () => this.revealHud());
+    this.hud.addEventListener("focusin", () => this.revealHud({ sticky: true }));
+    this.hud.addEventListener("focusout", () => this.revealHud());
+    // Keep HUD presses from reaching anything behind it (and from scrolling the page).
+    for (const type of ["pointerdown", "pointerup", "click", "wheel", "contextmenu"]) {
+      this.hud.addEventListener(type, (e) => e.stopPropagation());
+    }
+    this.hud.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Escape") this.canvas.focus({ preventScroll: true });
+    });
+  }
+
+  isFullscreen() {
+    return this.stage.classList.contains("fullscreen");
+  }
+
+  /** Show the HUD; unless `sticky`, hide it again after HUD_HIDE_MS of inactivity. */
+  revealHud({ sticky = false } = {}) {
+    clearTimeout(this.hudTimer);
+    this.hudTimer = 0;
+    if (!this.isFullscreen()) return;
+    this.stage.classList.add("hud-visible");
+    if (!sticky) this.hudTimer = setTimeout(() => this.hideHud(), HUD_HIDE_MS);
+  }
+
+  hideHud() {
+    clearTimeout(this.hudTimer);
+    this.hudTimer = 0;
+    if (this.hud.matches(":hover") || this.hud.contains(document.activeElement)) return;
+    this.stage.classList.remove("hud-visible");
   }
 
   bindInput() {
@@ -97,6 +172,48 @@ export class DesktopPanel {
       ),
     );
     this.monitorSelect.classList.toggle("hidden", this.displays.length < 2);
+    this.renderHudMonitors();
+  }
+
+  renderHudMonitors() {
+    const multi = this.displays.length >= 2;
+    const usePills = this.displays.length <= HUD_MAX_PILLS;
+    this.hudMonitors.classList.toggle("hidden", !multi);
+    this.hudPills.classList.toggle("hidden", !usePills);
+    this.hudSelect.classList.toggle("hidden", usePills);
+    const describe = (d, i) => `Monitor ${i + 1}${d.is_primary ? " ★ primary" : ""} · ${d.width}×${d.height}`;
+    this.hudPills.replaceChildren(
+      ...(usePills
+        ? this.displays.map((d, i) => {
+            const active = d.index === this.activeIdx;
+            return h(
+              "button",
+              {
+                class: `hud-pill${active ? " active" : ""}`,
+                type: "button",
+                title: describe(d, i),
+                "aria-label": describe(d, i),
+                "aria-pressed": active ? "true" : "false",
+                dataset: { displayIdx: String(d.index) },
+                onclick: () => this.selectDisplay(d.index),
+              },
+              `M${i + 1}`,
+              d.is_primary ? h("span", { class: "hud-star", "aria-hidden": "true" }, "★") : null,
+            );
+          })
+        : []),
+    );
+    this.hudSelect.replaceChildren(
+      ...(usePills ? [] : this.displays.map((d, i) => h("option", { value: String(d.index), selected: d.index === this.activeIdx }, describe(d, i)))),
+    );
+  }
+
+  /** Switch to the previous (-1) or next (+1) monitor in display-list order. */
+  cycleDisplay(step) {
+    if (this.displays.length < 2) return;
+    const pos = Math.max(0, this.displays.findIndex((d) => d.index === this.activeIdx));
+    const next = this.displays[(pos + step + this.displays.length) % this.displays.length];
+    this.selectDisplay(next.index);
   }
 
   resizeCanvas(width, height) {
@@ -130,9 +247,13 @@ export class DesktopPanel {
   }
 
   selectDisplay(index) {
+    this.releaseAll();
     this.activeIdx = index;
+    this.lastMove = null;
+    this.renderMonitorOptions();
     this.startStream();
     this.canvas.focus({ preventScroll: true });
+    this.revealHud();
   }
 
   requestKeyframe() {
@@ -343,6 +464,7 @@ export class DesktopPanel {
 
   destroy() {
     clearInterval(this.statsTimer);
+    clearTimeout(this.hudTimer);
     cancelAnimationFrame(this.moveRaf);
     document.removeEventListener("fullscreenchange", this.onFullscreenChange);
     if (document.fullscreenElement === this.stage) document.exitFullscreen().catch(() => {});
