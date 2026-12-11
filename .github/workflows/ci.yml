@@ -20,6 +20,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install native desktop dev dependencies
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
           for attempt in 1 2 3; do
             if sudo apt-get -o Acquire::Retries=5 update && \
                sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends --fix-missing \
