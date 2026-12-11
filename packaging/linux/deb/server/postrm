@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+if [ "$1" = purge ]; then
+    echo "desqlo-server: kept /var/lib/desqlo (database) and the 'desqlo' user; remove them manually if unneeded."
+fi
+
+exit 0

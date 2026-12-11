@@ -3,6 +3,7 @@ name = "desqlo-agent"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Desqlo remote access agent (desktop, shell and files over E2EE)"
 
 [features]
 default = ["desktop"]
@@ -44,6 +45,43 @@ enigo = { workspace = true, optional = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 xcap = { workspace = true, optional = true }
 enigo = { workspace = true, optional = true }
+
+[package.metadata.deb]
+name = "desqlo-agent"
+maintainer = "aadu999 <aadu999@users.noreply.github.com>"
+copyright = "Desqlo contributors"
+extended-description = """\
+Desqlo agent: connects this computer to a self-hosted Desqlo server over an outbound \
+WebSocket so it can be reached from a browser (desktop view and control, shell, files), \
+end-to-end encrypted. Includes a desktop launcher for enrollment and service control."""
+section = "net"
+priority = "optional"
+depends = "$auto"
+recommends = "xdg-desktop-portal, xdg-utils, libnotify-bin"
+suggests = "zenity"
+assets = [
+    ["target/release/desqlo-agent", "usr/bin/", "755"],
+    ["../../packaging/linux/desqlo-agent-launcher", "usr/bin/", "755"],
+    ["../../packaging/linux/one.desqlo.Agent.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/linux/one.desqlo.Console.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/linux/one.desqlo.Agent.metainfo.xml", "usr/share/metainfo/", "644"],
+    ["../../packaging/linux/icons/hicolor/**/desqlo.*", "usr/share/icons/hicolor/", "644"],
+    ["../../README.md", "usr/share/doc/desqlo-agent/README.md", "644"],
+]
+
+# Shell + Files only, no PipeWire/desktop dependencies: `cargo deb --variant headless`.
+# Expects the `--no-default-features` binary at target/release/desqlo-agent-headless.
+[package.metadata.deb.variants.headless]
+name = "desqlo-agent-headless"
+conflicts = "desqlo-agent"
+replaces = "desqlo-agent"
+provides = "desqlo-agent"
+recommends = ""
+suggests = ""
+assets = [
+    ["target/release/desqlo-agent-headless", "usr/bin/desqlo-agent", "755"],
+    ["../../README.md", "usr/share/doc/desqlo-agent-headless/README.md", "644"],
+]
 
 [dev-dependencies]
 axum = { workspace = true }

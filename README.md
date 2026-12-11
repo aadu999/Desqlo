@@ -62,6 +62,44 @@ Workspace layout:
 
 What the server *can* see: device metadata (label, hostname, OS, monitors, capabilities), online status, when sessions start and end, and the sizes of encrypted frames. Because the server also delivers the web UI's JavaScript, a compromised server could serve modified code to the browser. Protect the server host accordingly.
 
+## Install on Ubuntu
+
+Tagged releases on [GitHub Releases](https://github.com/aadu999/Desqlo/releases) include `.deb` packages and tarballs for Ubuntu 24.04 and 22.04 (x86_64), plus `SHA256SUMS`. Pick the files whose names match your Ubuntu version. On 22.04 only the server and the headless agent (Shell + Files) are available, because its PipeWire (0.3.48) is too old for the desktop agent.
+
+**Agent (desktop):**
+
+```bash
+sudo apt install ./desqlo-agent_*~ubuntu24.04_amd64.deb
+```
+
+Then open **Desqlo Agent** from the app grid. On first launch it opens a terminal that asks for the server URL and enrollment token, runs `desqlo-agent enroll`, and offers to install the `systemd --user` service. Later launches show the service status and the fingerprint, with a button to start or restart the service. Right-click the icon for *Enroll*, *Show Agent Log*, and *Open Web Console*. **Desqlo Web Console** opens the enrolled server's URL in your browser. Everything it does is also available from the command line (`desqlo-agent-launcher --help`).
+
+**Agent (headless hosts):** `sudo apt install ./desqlo-agent-headless_*.deb`. It provides the same `desqlo-agent` command without PipeWire/desktop dependencies, and conflicts with `desqlo-agent`.
+
+**Tarball (no root needed):**
+
+```bash
+tar xzf desqlo-<version>-linux-x86_64-ubuntu-24.04.tar.gz
+cd desqlo-<version>-linux-x86_64-ubuntu-24.04
+./install-desktop.sh              # ~/.local/bin + icons, menu entries; --system for /usr/local
+./install-desktop.sh --headless   # use the headless agent build
+./install-desktop.sh --uninstall
+```
+
+**Server:**
+
+```bash
+sudo apt install ./desqlo-server_*.deb      # creates the 'desqlo' system user and /var/lib/desqlo
+sudo systemctl edit desqlo-server           # set DESQLO_RP_ID / DESQLO_RP_ORIGIN (see below)
+sudo -u desqlo desqlo-server --db /var/lib/desqlo/desqlo.db init-admin
+sudo systemctl enable --now desqlo-server
+sudo -u desqlo desqlo-server --db /var/lib/desqlo/desqlo.db add-device laptop
+```
+
+The packaged unit (`/usr/lib/systemd/system/desqlo-server.service`) listens on `127.0.0.1:8090`, runs as the `desqlo` user with systemd sandboxing, and also reads `KEY=value` lines from `/etc/default/desqlo-server`. The tarball has the same unit in `share/desqlo/systemd/`.
+
+Packaging sources are in `packaging/linux/`. `make-dist.sh --build --deb` builds the same artifacts locally (requires `cargo install cargo-deb`), and `render-icons.sh` regenerates the PNG icons from the SVGs.
+
 ## Building
 
 ### Prerequisites

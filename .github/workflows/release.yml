@@ -6,62 +6,162 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
-      tag:
-        description: "Release tag label (e.g. v0.1.0-rc1)"
+      version:
+        description: "Version for artifact names (default: Cargo version + ~git.<sha>)"
         required: false
-        default: "snapshot"
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  NO_PROXY: 127.0.0.1,localhost
 
 jobs:
-  build:
-    name: Build (${{ matrix.target }})
+  linux:
+    name: Linux (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
+        # Each Ubuntu release gets its own build: binaries link against the runner's glibc
+        # and libpipewire, so a 24.04 build does not run on 22.04.
+        # 22.04 ships PipeWire 0.3.48, whose headers the `libspa` 0.10 crate does not
+        # compile against, so 22.04 gets the server + headless agent (Shell + Files) only.
         include:
           - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            install_linux_deps: true
-          - os: macos-15
-            target: aarch64-apple-darwin
-            install_linux_deps: false
-          - os: macos-15
-            target: x86_64-apple-darwin
-            install_linux_deps: false
+            dist_flags: ""
+            test_cmd: cargo test --workspace --release --locked
+          - os: ubuntu-22.04
+            dist_flags: --headless-only
+            test_cmd: >-
+              cargo test --workspace --release --locked --exclude desqlo-agent &&
+              cargo test -p desqlo-agent --no-default-features --release --locked
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install Linux desktop dev dependencies
-        if: matrix.install_linux_deps
+      - name: Install native desktop dev dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config clang libclang-dev \
             libpipewire-0.3-dev libspa-0.2-dev \
-            libxkbcommon-dev libdbus-1-dev
+            libxkbcommon-dev libdbus-1-dev dpkg-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.os }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb
+      - name: Determine version
+        id: version
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            v="${GITHUB_REF_NAME#v}"
+          elif [ -n "$INPUT_VERSION" ]; then
+            v="${INPUT_VERSION#v}"
+          else
+            base=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
+            v="${base}~git.${GITHUB_SHA::7}"
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Version: $v"
+      - name: Test workspace (release profile)
+        run: ${{ matrix.test_cmd }}
+      - name: Build binaries, tarball and .debs
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: packaging/linux/make-dist.sh --build --deb --out dist --label ${{ matrix.os }} ${{ matrix.dist_flags }}
+      - name: Inspect packages
+        run: |
+          for d in dist/*.deb; do
+            echo "== $d"
+            dpkg-deb -f "$d" Package Version Depends
+            dpkg-deb -c "$d" | awk '{print $6}'
+          done
+          tar -tzf dist/*.tar.gz
+          target/release/desqlo-server --help >/dev/null
+          target/release/desqlo-agent --help >/dev/null
+          target/release/desqlo-agent-headless --help >/dev/null
+          if ldd target/release/desqlo-agent-headless | grep -q libpipewire; then
+            echo "headless agent must not link PipeWire"; exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desqlo-linux-${{ matrix.os }}
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+          if-no-files-found: error
+
+  macos:
+    name: macOS (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
       - name: Build release binaries
-        run: cargo build --release --workspace --target ${{ matrix.target }}
-      - name: Package archives
-        shell: bash
+        run: cargo build --release --locked -p desqlo-server -p desqlo-agent --target ${{ matrix.target }}
+      - name: Package tarball
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_TAG: ${{ github.event.inputs.tag }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            TAG="${INPUT_TAG:-snapshot}"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            v="${GITHUB_REF_NAME#v}"
+          elif [ -n "$INPUT_VERSION" ]; then
+            v="${INPUT_VERSION#v}"
           else
-            TAG="$GITHUB_REF_NAME"
+            v="snapshot-${GITHUB_SHA::7}"
           fi
-          STAGE="dist/desqlo-${TAG}-${{ matrix.target }}"
-          mkdir -p "$STAGE"
-          cp "target/${{ matrix.target }}/release/desqlo-server" "$STAGE/"
-          cp "target/${{ matrix.target }}/release/desqlo-agent" "$STAGE/"
-          cp README.md docs/protocol.md "$STAGE/"
-          tar -C dist -czf "dist/desqlo-${TAG}-${{ matrix.target }}.tar.gz" "desqlo-${TAG}-${{ matrix.target }}"
+          arch="${{ matrix.target }}"
+          name="desqlo-${v}-macos-${arch%%-*}"
+          mkdir -p "dist/$name/bin"
+          cp "target/${{ matrix.target }}/release/desqlo-server" \
+             "target/${{ matrix.target }}/release/desqlo-agent" "dist/$name/bin/"
+          cp README.md "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
       - uses: actions/upload-artifact@v4
         with:
-          name: desqlo-${{ matrix.target }}
+          name: desqlo-macos-${{ matrix.target }}
           path: dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: GitHub Release
+    if: github.ref_type == 'tag'
+    needs: [linux, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: desqlo-*
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum -- *.tar.gz *.deb > SHA256SUMS
+          cat SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/SHA256SUMS
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true

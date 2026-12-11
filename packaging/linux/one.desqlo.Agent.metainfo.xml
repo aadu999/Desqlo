@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>one.desqlo.Agent</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <name>Desqlo Agent</name>
+  <summary>Reach this computer from your self-hosted Desqlo server</summary>
+  <developer id="one.desqlo">
+    <name>Desqlo</name>
+  </developer>
+  <description>
+    <p>
+      Desqlo is a self-hosted remote access platform. The agent connects this computer to
+      your own Desqlo server over an outbound WebSocket, so you can view and control the
+      desktop, open a shell and manage files from any modern browser.
+    </p>
+    <ul>
+      <li>End-to-end encrypted sessions: the server and tunnel only relay ciphertext</li>
+      <li>Wayland (XDG portals and PipeWire) and X11 desktop capture and input</li>
+      <li>Interactive shell and file browser, also on headless machines</li>
+      <li>No open ports: the agent only makes outbound connections</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">one.desqlo.Agent.desktop</launchable>
+  <icon type="stock">desqlo</icon>
+  <url type="homepage">https://github.com/aadu999/Desqlo</url>
+  <url type="bugtracker">https://github.com/aadu999/Desqlo/issues</url>
+  <url type="vcs-browser">https://github.com/aadu999/Desqlo</url>
+  <categories>
+    <category>Network</category>
+    <category>RemoteAccess</category>
+  </categories>
+  <keywords>
+    <keyword>remote desktop</keyword>
+    <keyword>remote access</keyword>
+    <keyword>self-hosted</keyword>
+  </keywords>
+  <provides>
+    <binary>desqlo-agent</binary>
+    <binary>desqlo-agent-launcher</binary>
+  </provides>
+  <requires>
+    <internet>always</internet>
+  </requires>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-11"/>
+  </releases>
+</component>

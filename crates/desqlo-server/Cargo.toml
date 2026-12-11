@@ -3,6 +3,7 @@ name = "desqlo-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Desqlo remote access server (web console, auth and E2EE relay)"
 
 [dependencies]
 argon2 = { workspace = true }
@@ -24,6 +25,27 @@ tower-http = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 webauthn-rs = { workspace = true }
+
+[package.metadata.deb]
+name = "desqlo-server"
+maintainer = "aadu999 <aadu999@users.noreply.github.com>"
+copyright = "Desqlo contributors"
+extended-description = """\
+Desqlo gateway: serves the embedded web console, authenticates the owner (Argon2id \
+password, optional WebAuthn security keys) and relays end-to-end encrypted sessions \
+between browsers and agents. Meant to run behind a Cloudflare Tunnel or TLS proxy. \
+Ships a hardened systemd unit (not enabled by default) running as the `desqlo` user."""
+section = "net"
+priority = "optional"
+depends = "$auto"
+maintainer-scripts = "../../packaging/linux/deb/server/"
+assets = [
+    ["target/release/desqlo-server", "usr/bin/", "755"],
+    ["../../packaging/linux/desqlo-server.service", "usr/lib/systemd/system/", "644"],
+    ["../../packaging/linux/deb/server/sysusers.conf", "usr/lib/sysusers.d/desqlo-server.conf", "644"],
+    ["../../packaging/linux/deb/server/tmpfiles.conf", "usr/lib/tmpfiles.d/desqlo-server.conf", "644"],
+    ["../../README.md", "usr/share/doc/desqlo-server/README.md", "644"],
+]
 
 [dev-dependencies]
 ed25519-dalek = { workspace = true }

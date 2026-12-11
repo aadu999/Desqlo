@@ -1,0 +1,29 @@
+[Desktop Entry]
+Type=Application
+Name=Desqlo Agent
+GenericName=Remote Access Agent
+Comment=Let this computer be reached from your Desqlo server
+Exec=desqlo-agent-launcher
+TryExec=desqlo-agent-launcher
+Icon=desqlo
+Terminal=false
+StartupNotify=true
+Categories=Network;RemoteAccess;
+Keywords=desqlo;remote;desktop;access;vnc;shell;agent;
+Actions=enroll;restart;logs;console;
+
+[Desktop Action enroll]
+Name=Enroll This Computer…
+Exec=desqlo-agent-launcher --enroll
+
+[Desktop Action restart]
+Name=Start or Restart Agent Service
+Exec=desqlo-agent-launcher --restart
+
+[Desktop Action logs]
+Name=Show Agent Log
+Exec=desqlo-agent-launcher --logs
+
+[Desktop Action console]
+Name=Open Web Console
+Exec=desqlo-agent-launcher --console
