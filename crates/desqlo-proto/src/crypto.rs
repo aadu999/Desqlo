@@ -44,12 +44,55 @@ pub enum SessionRole {
 
 /// Directional AES-256-GCM session cipher with strict monotonic replay protection.
 pub struct SessionCipher {
-    send_cipher: Aes256Gcm,
-    recv_cipher: Aes256Gcm,
-    send_dir: u8,
-    recv_dir: u8,
-    send_seq: u64,
-    recv_next_seq: u64,
+    send: SendCipher,
+    recv: RecvCipher,
+}
+
+/// Outbound half of a [`SessionCipher`].
+pub struct SendCipher {
+    cipher: Aes256Gcm,
+    dir: u8,
+    seq: u64,
+}
+
+/// Inbound half of a [`SessionCipher`] enforcing strictly increasing `seq`.
+pub struct RecvCipher {
+    cipher: Aes256Gcm,
+    dir: u8,
+    next_seq: u64,
+}
+
+impl SendCipher {
+    /// Encrypt `plaintext` under the outbound directional key and increment `seq`.
+    pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<EncryptedEnvelope, ProtoError> {
+        let seq = self.seq;
+        let next_seq = seq.checked_add(1).ok_or(ProtoError::Crypto)?;
+        let nonce = deterministic_nonce(self.dir, seq);
+        let ciphertext = self
+            .cipher
+            .encrypt(&nonce, plaintext)
+            .map_err(|_| ProtoError::Crypto)?;
+        self.seq = next_seq;
+        Ok(EncryptedEnvelope { seq, ciphertext })
+    }
+}
+
+impl RecvCipher {
+    /// Verify monotonic `seq` and decrypt `env` under the inbound directional key.
+    pub fn decrypt(&mut self, env: &EncryptedEnvelope) -> Result<Vec<u8>, ProtoError> {
+        if env.seq < self.next_seq {
+            return Err(ProtoError::Replay);
+        }
+        let next_seq = env.seq.checked_add(1).ok_or(ProtoError::Crypto)?;
+        let nonce = deterministic_nonce(self.dir, env.seq);
+        let plaintext = self
+            .cipher
+            .decrypt(&nonce, env.ciphertext.as_slice())
+            .map_err(|_| ProtoError::Crypto)?;
+        // Advance sequence counter only after AEAD tag verification succeeds.
+        self.next_seq = next_seq;
+        Ok(plaintext)
+    }
 }
 
 impl SessionCipher {
@@ -137,42 +180,32 @@ impl SessionCipher {
         };
 
         Ok(Self {
-            send_cipher,
-            recv_cipher,
-            send_dir,
-            recv_dir,
-            send_seq: 0,
-            recv_next_seq: 0,
+            send: SendCipher {
+                cipher: send_cipher,
+                dir: send_dir,
+                seq: 0,
+            },
+            recv: RecvCipher {
+                cipher: recv_cipher,
+                dir: recv_dir,
+                next_seq: 0,
+            },
         })
     }
 
-    /// Encrypt `plaintext` under the outbound directional key and increment `send_seq`.
+    /// Encrypt `plaintext` under the outbound directional key and increment the send `seq`.
     pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<EncryptedEnvelope, ProtoError> {
-        let seq = self.send_seq;
-        let next_seq = seq.checked_add(1).ok_or(ProtoError::Crypto)?;
-        let nonce = deterministic_nonce(self.send_dir, seq);
-        let ciphertext = self
-            .send_cipher
-            .encrypt(&nonce, plaintext)
-            .map_err(|_| ProtoError::Crypto)?;
-        self.send_seq = next_seq;
-        Ok(EncryptedEnvelope { seq, ciphertext })
+        self.send.encrypt(plaintext)
     }
 
     /// Verify monotonic `seq` and decrypt `env` under the inbound directional key.
     pub fn decrypt(&mut self, env: &EncryptedEnvelope) -> Result<Vec<u8>, ProtoError> {
-        if env.seq < self.recv_next_seq {
-            return Err(ProtoError::Replay);
-        }
-        let next_seq = env.seq.checked_add(1).ok_or(ProtoError::Crypto)?;
-        let nonce = deterministic_nonce(self.recv_dir, env.seq);
-        let plaintext = self
-            .recv_cipher
-            .decrypt(&nonce, env.ciphertext.as_slice())
-            .map_err(|_| ProtoError::Crypto)?;
-        // Advance sequence counter only after AEAD tag verification succeeds.
-        self.recv_next_seq = next_seq;
-        Ok(plaintext)
+        self.recv.decrypt(env)
+    }
+
+    /// Split into independently owned outbound and inbound halves.
+    pub fn split(self) -> (SendCipher, RecvCipher) {
+        (self.send, self.recv)
     }
 }
 
@@ -391,6 +424,24 @@ mod tests {
         };
         assert_eq!(responder.decrypt(&forged), Err(ProtoError::Crypto));
         assert_eq!(responder.decrypt(&env0).unwrap(), b"legit");
+    }
+
+    #[test]
+    fn test_split_halves_interoperate() {
+        let nonce = [0x10u8; 16];
+        let shared = [0x20u8; 32];
+        let (mut i_send, mut i_recv) =
+            SessionCipher::from_shared_secret(&shared, &nonce, SessionRole::Initiator)
+                .unwrap()
+                .split();
+        let mut responder =
+            SessionCipher::from_shared_secret(&shared, &nonce, SessionRole::Responder).unwrap();
+
+        let env = i_send.encrypt(b"to-agent").unwrap();
+        assert_eq!(responder.decrypt(&env).unwrap(), b"to-agent");
+        let back = responder.encrypt(b"to-viewer").unwrap();
+        assert_eq!(i_recv.decrypt(&back).unwrap(), b"to-viewer");
+        assert_eq!(i_recv.decrypt(&back), Err(ProtoError::Replay));
     }
 
     #[test]
