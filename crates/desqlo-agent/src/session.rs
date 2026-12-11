@@ -35,7 +35,7 @@ const FRAME_INTERVAL: Duration = Duration::from_millis(66);
 const MAX_FRAMES_IN_FLIGHT: usize = 2;
 const ACK_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_TYPED_TEXT: usize = 64 * 1024;
-const DESKTOP_REPROBE_INTERVAL: Duration = Duration::from_secs(60);
+const DESKTOP_REPROBE_INTERVAL: Duration = Duration::from_secs(15);
 const DESKTOP_HEALTH_INTERVAL: Duration = Duration::from_secs(5);
 /// Consecutive capture failures after which the desktop backend is dropped and re-probed.
 const MAX_CAPTURE_ERRORS: u32 = 50;

@@ -137,6 +137,12 @@ pub async fn probe_desktop_backends_with(
             if !force_portal() && crate::desktop::mutter::is_available().await {
                 match crate::desktop::mutter::probe().await {
                     Ok(backends) => return Some(backends),
+                    // GNOME Shell inhibits remote access on the lock screen. The portal would be
+                    // refused by the same compositor, so wait for unlock instead of trying it.
+                    Err(err) if crate::desktop::mutter::is_inhibited(&err) => {
+                        tracing::info!("GNOME remote desktop paused (screen locked); retrying");
+                        return None;
+                    }
                     Err(err) => tracing::warn!("GNOME Mutter desktop unavailable: {err:#}"),
                 }
             }

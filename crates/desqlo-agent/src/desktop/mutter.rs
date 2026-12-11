@@ -59,6 +59,13 @@ impl InputBackend for MutterInput {
     }
 }
 
+/// True when Mutter refused the session because GNOME Shell inhibits remote access
+/// (the lock screen is up). Mutter lifts the inhibit again on unlock.
+pub fn is_inhibited(err: &anyhow::Error) -> bool {
+    err.chain()
+        .any(|cause| cause.to_string().contains("Session creation inhibited"))
+}
+
 /// True when the session bus exposes Mutter's remote-desktop API (GNOME Wayland).
 pub async fn is_available() -> bool {
     let Ok(conn) = Connection::session().await else {
@@ -348,4 +355,19 @@ async fn input_worker(
         }
     }
     let _ = session.call::<_, _, ()>("Stop", &()).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_inhibited_matches_wrapped_dbus_error() {
+        let err = anyhow!(
+            "org.freedesktop.DBus.Error.Failed: Session creation inhibited: org.freedesktop.DBus.Error.Failed: Session creation inhibited"
+        )
+        .context("Mutter RemoteDesktop.CreateSession");
+        assert!(is_inhibited(&err));
+        assert!(!is_inhibited(&anyhow!("Mutter reports no active monitors")));
+    }
 }
