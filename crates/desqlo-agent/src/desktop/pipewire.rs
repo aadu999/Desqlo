@@ -108,6 +108,10 @@ impl CaptureBackend for PipeWireCapture {
         self.displays.clone()
     }
 
+    fn is_alive(&self) -> bool {
+        !self.slots.iter().any(|s| s.closed.load(Ordering::Relaxed))
+    }
+
     fn capture(&mut self, display_idx: u32) -> Result<RawFrame> {
         let slot = self
             .slots
@@ -429,9 +433,11 @@ mod tests {
             quit,
         };
         assert!(capture.capture(0).is_ok());
+        assert!(capture.is_alive());
         let err = capture.capture(1).unwrap_err();
         assert!(err.downcast_ref::<DesktopLost>().is_none());
         slot.mark_closed();
+        assert!(!capture.is_alive());
         let err = capture.capture(0).unwrap_err();
         assert!(err.downcast_ref::<DesktopLost>().is_some(), "{err:#}");
     }

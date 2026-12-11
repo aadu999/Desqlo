@@ -36,6 +36,7 @@ const MAX_FRAMES_IN_FLIGHT: usize = 2;
 const ACK_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_TYPED_TEXT: usize = 64 * 1024;
 const DESKTOP_REPROBE_INTERVAL: Duration = Duration::from_secs(60);
+const DESKTOP_HEALTH_INTERVAL: Duration = Duration::from_secs(5);
 /// Consecutive capture failures after which the desktop backend is dropped and re-probed.
 const MAX_CAPTURE_ERRORS: u32 = 50;
 const CAPTURE_RETRY_DELAY: Duration = Duration::from_millis(100);
@@ -242,6 +243,8 @@ impl AgentRuntime {
         keepalive.tick().await;
         let mut reprobe = tokio::time::interval(DESKTOP_REPROBE_INTERVAL);
         reprobe.tick().await;
+        let mut health = tokio::time::interval(DESKTOP_HEALTH_INTERVAL);
+        health.tick().await;
 
         let result: Result<()> = loop {
             tokio::select! {
@@ -337,6 +340,14 @@ impl AgentRuntime {
                     }
                 }
                 _ = reprobe.tick() => self.maybe_spawn_reprobe(),
+                _ = health.tick() => {
+                    if let Some(desktop) = current_desktop(&self.desktop)
+                        && !desktop.capture.lock().map(|c| c.is_alive()).unwrap_or(false)
+                    {
+                        tracing::warn!("desktop capture session ended; advertising shell + files");
+                        report_desktop_lost(&desktop, &self.desktop, &self.status_tx);
+                    }
+                }
                 token = join_reprobe(&mut self.reprobe) => {
                     if let Some(token) = token {
                         self.config.wayland_restore_token = token;

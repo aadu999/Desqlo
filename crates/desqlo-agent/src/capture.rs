@@ -25,6 +25,12 @@ pub struct DesktopLost(pub String);
 pub trait CaptureBackend: Send {
     fn displays(&self) -> Vec<DisplayInfo>;
     fn capture(&mut self, display_idx: u32) -> Result<RawFrame>;
+
+    /// `false` once the compositor has permanently ended the capture session (e.g. the user
+    /// stopped screen sharing), so the agent can advertise the loss without a viewer.
+    fn is_alive(&self) -> bool {
+        true
+    }
 }
 
 /// Capture + input pair for an unlocked GUI session.
