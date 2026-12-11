@@ -120,9 +120,10 @@ impl ShellManager {
         self.shells.get(shell_id).and_then(|s| s.pid)
     }
 
+    /// Closes one shell without blocking the caller; the kill/reap runs on a helper thread.
     pub fn close(&mut self, shell_id: &str) {
         if let Some(shell) = self.shells.remove(shell_id) {
-            terminate(shell);
+            thread::spawn(move || terminate(shell));
         }
     }
 
@@ -178,11 +179,18 @@ fn spawn_reader(
                 }
             }
         }
-        let code = child
-            .lock()
-            .ok()
-            .and_then(|mut c| c.wait().ok())
-            .map(|status| status.exit_code() as i32);
+        // Poll instead of a blocking wait so `terminate` can always take the lock to kill.
+        let code = loop {
+            let status = match child.lock() {
+                Ok(mut c) => c.try_wait(),
+                Err(_) => break None,
+            };
+            match status {
+                Ok(Some(status)) => break Some(status.exit_code() as i32),
+                Ok(None) => thread::sleep(Duration::from_millis(50)),
+                Err(_) => break None,
+            }
+        };
         let _ = events.send(ShellEvent::Exit { shell_id, code });
     });
 }

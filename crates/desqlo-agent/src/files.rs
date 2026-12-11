@@ -255,6 +255,12 @@ impl FilesHandler {
         if data.len() > MAX_FILE_CHUNK_BYTES {
             return Err(chunk_too_large(data.len()));
         }
+        if req.truncate && req.offset != 0 {
+            return Err(FileError::new(
+                "invalid_request",
+                "truncate is only allowed with offset 0",
+            ));
+        }
         let path = self.resolve_path(&req.path)?;
         if path.is_dir() {
             return Err(FileError::new(
