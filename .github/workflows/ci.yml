@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  rust-linux:
+    name: Rust & Playwright (Linux)
+    runs-on: ubuntu-24.04
+    env:
+      NO_PROXY: 127.0.0.1,localhost
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native desktop dev dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config clang libclang-dev \
+            libpipewire-0.3-dev libspa-0.2-dev \
+            libxkbcommon-dev libdbus-1-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Clippy (all targets)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Check headless agent build (--no-default-features)
+        run: cargo check -p desqlo-agent --no-default-features --all-targets
+      - name: Test workspace
+        run: cargo test --workspace
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Web unit & crypto interop tests
+        run: node --test tests/web/*.test.mjs
+      - name: Install Playwright & run browser E2E
+        run: |
+          cd tests/e2e
+          npm ci --no-audit --no-fund
+          npx playwright install chromium
+          cd ../..
+          DESQLO_E2E_CHANNEL="" tests/e2e/run.sh
+
+  rust-macos:
+    name: Agent Build Check (macOS)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Check desqlo-proto and desqlo-agent on macOS
+        run: |
+          cargo check -p desqlo-proto --all-targets
+          cargo check -p desqlo-agent --all-targets
+          cargo test -p desqlo-agent --lib
