@@ -1,0 +1,664 @@
+use std::net::SocketAddr;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use base64::{Engine as _, engine::general_purpose::STANDARD as B64_STD};
+use desqlo_proto::ed25519_fingerprint;
+use desqlo_server::{
+    AppState, Database, ServerConfig, build_auth_router, cli, verify_stepup_grant,
+};
+use ed25519_dalek::SigningKey;
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tower::ServiceExt;
+
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock before unix epoch")
+        .as_secs() as i64
+}
+
+fn test_config(db_path: std::path::PathBuf, rp_origin: &str, require_stepup: bool) -> ServerConfig {
+    let rp_id = url::Url::parse(rp_origin)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .unwrap_or_else(|| "localhost".to_string());
+    ServerConfig {
+        listen_addr: "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
+        db_path,
+        rp_id,
+        rp_origin: rp_origin.to_string(),
+        require_stepup,
+    }
+}
+
+fn extract_cookie_pair(set_cookie_header: &str) -> String {
+    set_cookie_header
+        .split(';')
+        .next()
+        .expect("cookie header must contain name=value")
+        .trim()
+        .to_string()
+}
+
+fn extract_session_id(cookie_pair: &str) -> String {
+    cookie_pair
+        .split_once('=')
+        .expect("cookie pair must contain '='")
+        .1
+        .to_string()
+}
+
+#[tokio::test]
+async fn test_auth_gating_and_optional_yubikey() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("desqlo.db");
+    let db = Database::open(&db_path).await.unwrap();
+    cli::init_admin(&db, "admin", "correct-horse-battery-staple")
+        .await
+        .unwrap();
+
+    let state = AppState::new(
+        db.clone(),
+        test_config(db_path.clone(), "http://localhost:8090", true),
+    )
+    .unwrap();
+    let app = build_auth_router(state.clone());
+
+    // 1. Unauthenticated GET /api/devices -> 401
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/devices")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+    // 2. Wrong password -> 401
+    let bad_login = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/login/password")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "username": "admin", "password": "wrong-password" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_login.status(), StatusCode::UNAUTHORIZED);
+
+    // 3. Valid password with zero YubiKeys enrolled -> 200 + HttpOnly; SameSite=Strict cookie
+    let login_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/login/password")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "username": "admin",
+                        "password": "correct-horse-battery-staple"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(login_res.status(), StatusCode::OK);
+
+    let set_cookie = login_res
+        .headers()
+        .get(header::SET_COOKIE)
+        .expect("missing Set-Cookie header")
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(set_cookie.contains("HttpOnly"), "cookie={set_cookie}");
+    assert!(
+        set_cookie.contains("SameSite=Strict"),
+        "cookie={set_cookie}"
+    );
+    assert!(
+        !set_cookie.contains("Secure"),
+        "http origin should not set Secure flag: {set_cookie}"
+    );
+
+    let cookie_pair = extract_cookie_pair(&set_cookie);
+    let session_id = extract_session_id(&cookie_pair);
+
+    // 4. Authenticated GET /api/devices -> 200
+    let devices_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/devices")
+                .header(header::COOKIE, &cookie_pair)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(devices_res.status(), StatusCode::OK);
+
+    // 5. With require_stepup=true and 0 passkeys enrolled, verify_stepup_grant returns true
+    assert!(verify_stepup_grant(&state, &session_id).await);
+
+    // 6. Insert a passkey row into SQLite: now require_stepup=true & passkey exists -> false until step-up timestamp set
+    db.insert_test_passkey("pk-1", "YubiKey 5C", "cred-id-1", "{}")
+        .await
+        .unwrap();
+    assert!(!verify_stepup_grant(&state, &session_id).await);
+
+    // 7. Set step-up timestamp to now -> valid for 300s -> returns true
+    let now = now_secs();
+    db.set_session_stepup_at(&session_id, Some(now))
+        .await
+        .unwrap();
+    assert!(verify_stepup_grant(&state, &session_id).await);
+
+    // 8. Expired step-up timestamp (> 300s old) -> returns false
+    db.set_session_stepup_at(&session_id, Some(now - 301))
+        .await
+        .unwrap();
+    assert!(!verify_stepup_grant(&state, &session_id).await);
+
+    // 9. When require_stepup=false even with passkey enrolled -> returns true
+    let state_no_stepup = AppState::new(
+        db.clone(),
+        test_config(db_path.clone(), "https://dv.adarsh.one", false),
+    )
+    .unwrap();
+    assert!(verify_stepup_grant(&state_no_stepup, &session_id).await);
+
+    // 10. HTTPS rp_origin sets Secure cookie flag
+    let https_app = build_auth_router(state_no_stepup);
+    let https_login = https_app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/login/password")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "username": "admin",
+                        "password": "correct-horse-battery-staple"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(https_login.status(), StatusCode::OK);
+    let https_cookie = https_login
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(https_cookie.contains("Secure"), "cookie={https_cookie}");
+    assert!(https_cookie.contains("HttpOnly"), "cookie={https_cookie}");
+    assert!(
+        https_cookie.contains("SameSite=Strict"),
+        "cookie={https_cookie}"
+    );
+}
+
+#[tokio::test]
+async fn test_device_enrollment_token_single_use() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("desqlo.db");
+    let db = Database::open(&db_path).await.unwrap();
+    cli::init_admin(&db, "admin", "secret-pass").await.unwrap();
+
+    let state = AppState::new(
+        db.clone(),
+        test_config(db_path, "http://localhost:8090", false),
+    )
+    .unwrap();
+    let app = build_auth_router(state);
+
+    let token = db.create_enroll_token("laptop").await.unwrap();
+    assert!(token.starts_with("DESQLO_ENROLL_"));
+
+    let mut sk_bytes = [0u8; 32];
+    getrandom::fill(&mut sk_bytes).unwrap();
+    let signing_key = SigningKey::from_bytes(&sk_bytes);
+    let pk_bytes = signing_key.verifying_key().to_bytes();
+    let expected_fp = ed25519_fingerprint(&pk_bytes);
+    let pk_b64 = B64_STD.encode(pk_bytes);
+
+    // First enrollment succeeds and returns device_id + fingerprint
+    let enroll_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent/enroll")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "token": token,
+                        "ed25519_pk_b64": pk_b64,
+                        "hostname": "thinkpad",
+                        "os": "linux"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(enroll_res.status(), StatusCode::OK);
+    let body_bytes = enroll_res.into_body().collect().await.unwrap().to_bytes();
+    let enroll_json: Value = serde_json::from_slice(&body_bytes).unwrap();
+    let device_id = enroll_json["device_id"].as_str().unwrap().to_string();
+    assert!(!device_id.is_empty());
+    assert_eq!(enroll_json["fingerprint"].as_str().unwrap(), expected_fp);
+    assert_eq!(enroll_json["label"].as_str().unwrap(), "laptop");
+
+    // Reusing the same token must fail with 401 or 400
+    let reuse_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent/enroll")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "token": token,
+                        "ed25519_pk_b64": pk_b64
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        reuse_res.status() == StatusCode::UNAUTHORIZED
+            || reuse_res.status() == StatusCode::BAD_REQUEST,
+        "unexpected status on token reuse: {}",
+        reuse_res.status()
+    );
+
+    // Log in and verify GET /api/devices lists the enrolled device
+    let login_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/login/password")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "username": "admin", "password": "secret-pass" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let cookie_pair = extract_cookie_pair(
+        login_res
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap(),
+    );
+
+    let devices_res = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/devices")
+                .header(header::COOKIE, &cookie_pair)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(devices_res.status(), StatusCode::OK);
+    let devices_bytes = devices_res.into_body().collect().await.unwrap().to_bytes();
+    let devices_json: Value = serde_json::from_slice(&devices_bytes).unwrap();
+    let devices = devices_json.as_array().unwrap();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0]["id"].as_str().unwrap(), device_id);
+    assert_eq!(devices[0]["label"].as_str().unwrap(), "laptop");
+    assert_eq!(devices[0]["fingerprint"].as_str().unwrap(), expected_fp);
+    assert!(!devices[0]["online"].as_bool().unwrap());
+}
+
+#[tokio::test]
+async fn test_auth_me_logout_passkeys_and_webauthn_challenges() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("desqlo.db");
+    let db = Database::open(&db_path).await.unwrap();
+    cli::init_admin(&db, "admin", "secret-pass").await.unwrap();
+
+    let state = AppState::new(
+        db.clone(),
+        test_config(db_path, "http://localhost:8090", true),
+    )
+    .unwrap();
+    let app = build_auth_router(state.clone());
+
+    // Log in via password
+    let login_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/login/password")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "username": "admin", "password": "secret-pass" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(login_res.status(), StatusCode::OK);
+    let cookie_pair = extract_cookie_pair(
+        login_res
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap(),
+    );
+
+    // GET /api/auth/me reports 0 passkeys and stepup_ok=true
+    let me_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/auth/me")
+                .header(header::COOKIE, &cookie_pair)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(me_res.status(), StatusCode::OK);
+    let me_json: Value =
+        serde_json::from_slice(&me_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(me_json["username"].as_str().unwrap(), "admin");
+    assert_eq!(me_json["passkey_count"].as_i64().unwrap(), 0);
+    assert!(me_json["stepup_ok"].as_bool().unwrap());
+
+    // WebAuthn login/start with 0 enrolled passkeys -> 400
+    let no_keys_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/webauthn/login/start")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(no_keys_res.status(), StatusCode::BAD_REQUEST);
+
+    // WebAuthn register/start succeeds and returns Preferred UV policy challenge
+    let reg_start = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/webauthn/register/start")
+                .header(header::COOKIE, &cookie_pair)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "label": "My YubiKey" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reg_start.status(), StatusCode::OK);
+    let reg_json: Value =
+        serde_json::from_slice(&reg_start.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(!reg_json["ceremony_id"].as_str().unwrap().is_empty());
+    assert_eq!(
+        reg_json["options"]["publicKey"]["authenticatorSelection"]["userVerification"]
+            .as_str()
+            .unwrap(),
+        "preferred"
+    );
+
+    // Insert a passkey and list via /api/passkeys
+    db.insert_test_passkey("pk-del", "Backup Key", "cred-del", "{}")
+        .await
+        .unwrap();
+    let list_pk = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/passkeys")
+                .header(header::COOKIE, &cookie_pair)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list_pk.status(), StatusCode::OK);
+    let pk_arr: Value =
+        serde_json::from_slice(&list_pk.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(pk_arr.as_array().unwrap().len(), 1);
+    assert!(pk_arr[0].get("cred_json").is_none());
+
+    // Once >=1 passkey exists and require_stepup=true, passkey management endpoints require step-up
+    let blocked_reg_start = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/webauthn/register/start")
+                .header(header::COOKIE, &cookie_pair)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "label": "Second Key" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(blocked_reg_start.status(), StatusCode::FORBIDDEN);
+
+    let blocked_del = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/api/passkeys/pk-del")
+                .header(header::COOKIE, &cookie_pair)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(blocked_del.status(), StatusCode::FORBIDDEN);
+    assert_eq!(db.count_passkeys().await.unwrap(), 1);
+
+    // Grant step-up and retry passkey delete (then register/start with 0 passkeys)
+    let sid = extract_session_id(&cookie_pair);
+    db.set_session_stepup_at(&sid, Some(now_secs()))
+        .await
+        .unwrap();
+
+    let del_pk = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/api/passkeys/pk-del")
+                .header(header::COOKIE, &cookie_pair)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_pk.status(), StatusCode::OK);
+    assert_eq!(db.count_passkeys().await.unwrap(), 0);
+
+    let allowed_reg_start = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/webauthn/register/start")
+                .header(header::COOKIE, &cookie_pair)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "label": "Second Key" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(allowed_reg_start.status(), StatusCode::OK);
+
+    // Malformed agent enrollment key -> 400
+    let tok = cli::add_device(&db, "bad-key-device").await.unwrap();
+    let bad_enroll = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent/enroll")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "token": tok, "ed25519_pk_b64": B64_STD.encode([1u8; 16]) })
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_enroll.status(), StatusCode::BAD_REQUEST);
+
+    // Logout invalidates session cookie
+    let logout_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/logout")
+                .header(header::COOKIE, &cookie_pair)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(logout_res.status(), StatusCode::OK);
+    let logout_cookie = logout_res
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(
+        logout_cookie.contains("Max-Age=0"),
+        "cookie={logout_cookie}"
+    );
+
+    let post_logout_devices = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/devices")
+                .header(header::COOKIE, &cookie_pair)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(post_logout_devices.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn test_https_cookie_case_insensitive_and_ceremony_cap() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("desqlo.db");
+    let db = Database::open(&db_path).await.unwrap();
+    cli::init_admin(&db, "admin", "secret-pass").await.unwrap();
+
+    let state = AppState::new(
+        db.clone(),
+        test_config(db_path, "HTTPS://dv.adarsh.one", false),
+    )
+    .unwrap();
+    let max_ceremonies = state.limits.max_pending_ceremonies;
+    let app = build_auth_router(state);
+
+    let login_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/login/password")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "username": "admin", "password": "secret-pass" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(login_res.status(), StatusCode::OK);
+    let set_cookie = login_res
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(set_cookie.contains("; Secure"), "cookie={set_cookie}");
+    let cookie_pair = extract_cookie_pair(set_cookie);
+
+    for i in 0..max_ceremonies {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/auth/webauthn/register/start")
+                    .header(header::COOKIE, &cookie_pair)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({ "label": format!("Key {i}") }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "failed at ceremony #{i}");
+    }
+
+    let overflow = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/webauthn/register/start")
+                .header(header::COOKIE, &cookie_pair)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "label": "Overflow" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(overflow.status(), StatusCode::SERVICE_UNAVAILABLE);
+}

@@ -1,1 +1,359 @@
 # Desqlo
+
+Desqlo is a self-hosted remote access platform written in Rust. One small server (`desqlo-server`) runs behind a Cloudflare Tunnel or any TLS reverse proxy. It serves a browser UI and relays traffic. Agents (`desqlo-agent`) on your Linux and macOS machines connect to it over outbound WebSockets. From any modern browser you can view and control the desktop, open a shell, and manage files. Everything between the browser and the agent is end-to-end encrypted.
+
+It is built for a single owner managing their own machines. It is not a multi-tenant service.
+
+## Features
+
+- **Multiple machines** on one dashboard, showing online/offline status, OS, hostname, capabilities, and each device's key fingerprint.
+- **Desktop**: dirty-tile streaming (64×64 tiles, WebP/JPEG), switching between monitors, full keyboard (named keys, function keys, modifiers, shortcuts) and mouse/wheel input, fullscreen with keyboard lock where the browser supports it, and "paste text" (types text into the remote window).
+- **Shell**: an interactive PTY running your login shell (`$SHELL`), with resize, colours, copy/paste, and Ctrl shortcuts. The terminal emulator is built in, so no external scripts are loaded.
+- **Files**: a breadcrumb file browser with chunked upload and download (≤ 256 KiB chunks, drag and drop supported), new folder, rename, and delete. Everything runs with the agent user's OS permissions.
+- **Headless fallback**: if no desktop is available (headless host, locked or logged-out session, consent declined, or a headless build), the agent stays online with **Shell + Files** only.
+- **Auth**: an Argon2id owner password, plus optional YubiKey / FIDO2 security keys (WebAuthn) that can be required as a step-up before opening sessions.
+- **Single port, outbound only**: the server only needs to be reachable over HTTPS/WSS (port 443 through a tunnel). Agents need no open ports.
+- **No external dependencies at runtime**: the web UI is plain HTML/CSS/ES modules embedded in the server binary. It uses no CDNs, analytics, or third-party calls.
+
+## Architecture
+
+```text
+  Browser (web UI, WebCrypto)                            Linux / macOS machine
+ ┌──────────────────────────┐                           ┌──────────────────────────┐
+ │ Login · Devices          │                           │ desqlo-agent             │
+ │ Desktop · Shell · Files  │                           │  screen capture + input  │
+ └────────────┬─────────────┘                           │  PTY shell · file access │
+              │ HTTPS + WSS /ws/viewer/{device_id}      └────────────┬─────────────┘
+              ▼                                                      │ WSS /ws/agent
+      ┌───────────────────┐                                          │ (outbound only)
+      │ Cloudflare Tunnel │◀─────────────────────────────────────────┘
+      │ (or TLS proxy)    │
+      └─────────┬─────────┘
+                │ HTTP / WS → 127.0.0.1:8090
+                ▼
+      ┌─────────────────────────────────────────┐
+      │ desqlo-server                           │
+      │  auth: Argon2id + WebAuthn (SQLite)     │
+      │  relay: routes opaque encrypted frames  │
+      │  serves the embedded web/ assets        │
+      └─────────────────────────────────────────┘
+
+  Browser ◀════ E2EE session: the tunnel and server only see ciphertext ════▶ Agent
+```
+
+Workspace layout:
+
+| Path | Contents |
+|------|----------|
+| `crates/desqlo-proto` | Wire protocol, key types, E2EE crypto helpers |
+| `crates/desqlo-server` | Axum gateway: auth, SQLite, WebSocket relay, embedded web assets |
+| `crates/desqlo-agent` | Linux/macOS agent: desktop capture/input, PTY shell, files, service installer |
+| `web/` | Browser UI (no build step, no external dependencies) |
+| `docs/protocol.md` | Wire protocol specification |
+
+## Security model
+
+- **Owner login**: a single admin account with an **Argon2id** password hash stored in SQLite. Sessions use an `HttpOnly`, `SameSite=Strict` cookie, which is also `Secure` when `DESQLO_RP_ORIGIN` is `https://`. Sessions last 7 days.
+- **Security keys (optional)**: YubiKey/FIDO2 keys enrolled through WebAuthn. They can be used to sign in. With `DESQLO_REQUIRE_STEPUP=true` and at least one key enrolled, opening a viewer connection requires a key touch. A security-key login or step-up grants a **5-minute window**, so reconnects within that window (for example, brief tunnel drops) don't prompt again. Password login alone does not grant this window.
+- **Agent authentication**: each agent creates its own **Ed25519** identity key when it enrolls, using a single-use token that is valid for 24 h. On every connection, the agent signs a random 32-byte challenge from the server before it is marked online.
+- **End-to-end encryption**: for each session, the browser and agent run an ephemeral **X25519** key exchange. The agent signs the exchange with its Ed25519 identity key. Two directional **AES-256-GCM** keys are derived with **HKDF-SHA256**. Every message carries a strictly increasing sequence number, and replays are rejected. Screen pixels, keystrokes, shell I/O, and file contents are never visible in plaintext to the server or the tunnel. See [`docs/protocol.md`](docs/protocol.md).
+- **Fingerprint pinning**: the first time a browser connects to a device, it shows the device's key fingerprint. Compare it with the output of `desqlo-agent enroll` / `desqlo-agent fingerprint` on that machine. Once accepted, the key is pinned in the browser's `localStorage`. If the server later reports a different key for that device, the connection is **blocked** until you explicitly reset the pin.
+- **No external calls**: the server, agent, and web UI only talk to each other.
+
+What the server *can* see: device metadata (label, hostname, OS, monitors, capabilities), online status, when sessions start and end, and the sizes of encrypted frames. Because the server also delivers the web UI's JavaScript, a compromised server could serve modified code to the browser. Protect the server host accordingly.
+
+## Install on Ubuntu
+
+Tagged releases on [GitHub Releases](https://github.com/aadu999/Desqlo/releases) include `.deb` packages and tarballs for Ubuntu 24.04 and 22.04 (x86_64), plus `SHA256SUMS`. Pick the files whose names match your Ubuntu version. On 22.04 only the server and the headless agent (Shell + Files) are available, because its PipeWire (0.3.48) is too old for the desktop agent.
+
+**Agent (desktop):**
+
+```bash
+sudo apt install ./desqlo-agent_*~ubuntu24.04_amd64.deb
+```
+
+Then open **Desqlo Agent** from the app grid. On first launch it opens a terminal that asks for the server URL and enrollment token, runs `desqlo-agent enroll`, and offers to install the `systemd --user` service. Later launches show the service status and the fingerprint, with a button to start or restart the service. Right-click the icon for *Enroll*, *Show Agent Log*, and *Open Web Console*. **Desqlo Web Console** opens the enrolled server's URL in your browser. Everything it does is also available from the command line (`desqlo-agent-launcher --help`).
+
+**Agent (headless hosts):** `sudo apt install ./desqlo-agent-headless_*.deb`. It provides the same `desqlo-agent` command without PipeWire/desktop dependencies, and conflicts with `desqlo-agent`.
+
+**Tarball (no root needed):**
+
+```bash
+tar xzf desqlo-<version>-linux-x86_64-ubuntu-24.04.tar.gz
+cd desqlo-<version>-linux-x86_64-ubuntu-24.04
+./install-desktop.sh              # ~/.local/bin + icons, menu entries; --system for /usr/local
+./install-desktop.sh --headless   # use the headless agent build
+./install-desktop.sh --uninstall
+```
+
+**Server:**
+
+```bash
+sudo apt install ./desqlo-server_*.deb      # creates the 'desqlo' system user and /var/lib/desqlo
+sudo systemctl edit desqlo-server           # set DESQLO_RP_ID / DESQLO_RP_ORIGIN (see below)
+sudo -u desqlo desqlo-server --db /var/lib/desqlo/desqlo.db init-admin
+sudo systemctl enable --now desqlo-server
+sudo -u desqlo desqlo-server --db /var/lib/desqlo/desqlo.db add-device laptop
+```
+
+The packaged unit (`/usr/lib/systemd/system/desqlo-server.service`) listens on `127.0.0.1:8090`, runs as the `desqlo` user with systemd sandboxing, and also reads `KEY=value` lines from `/etc/default/desqlo-server`. The tarball has the same unit in `share/desqlo/systemd/`.
+
+Packaging sources are in `packaging/linux/`. `make-dist.sh --build --deb` builds the same artifacts locally (requires `cargo install cargo-deb`), and `render-icons.sh` regenerates the PNG icons from the SVGs.
+
+## Building
+
+### Prerequisites
+
+- Rust **1.98+** (edition 2024).
+- **Ubuntu / Debian** (server and agent):
+
+  ```bash
+  sudo apt install build-essential pkg-config clang libclang-dev \
+    libpipewire-0.3-dev libspa-0.2-dev libxkbcommon-dev libdbus-1-dev
+  ```
+
+  The PipeWire/X11 libraries are only needed for an agent built with desktop support.
+- **macOS**: Xcode Command Line Tools (`xcode-select --install`).
+- Optional: Node.js (recent, with WebCrypto Ed25519/X25519) to run the web tests.
+
+### Build commands
+
+```bash
+# Server (web UI is embedded into the binary)
+cargo build --release -p desqlo-server
+
+# Agent with desktop support (default feature `desktop`)
+cargo build --release -p desqlo-agent
+
+# Agent for headless hosts: Shell + Files only, no GUI/PipeWire dependencies
+cargo build --release -p desqlo-agent --no-default-features
+```
+
+The binaries are written to `target/release/`. Before installing the agent as a service, copy it to a stable location (for example `~/.local/bin/`). The service unit records the absolute path of the binary it was installed from.
+
+## Server quickstart
+
+```bash
+export DESQLO_DB_PATH=/var/lib/desqlo/desqlo.db   # default: ./desqlo.db
+
+# 1. Create (or later reset) the owner account. Prompts for the password if --password is omitted
+#    (the input is not hidden).
+desqlo-server init-admin --username admin
+
+# 2. Start the gateway (defaults shown)
+DESQLO_LISTEN_ADDR=127.0.0.1:8090 \
+DESQLO_RP_ID=localhost \
+DESQLO_RP_ORIGIN=http://localhost:8090 \
+desqlo-server serve
+
+# 3. Create a single-use enrollment token for each machine (prints DESQLO_ENROLL_...)
+desqlo-server add-device workstation
+```
+
+Configuration:
+
+| Env var | Flag | Default | Purpose |
+|---------|------|---------|---------|
+| `DESQLO_DB_PATH` | `--db` (before the subcommand) | `desqlo.db` | SQLite database (created if missing) |
+| `DESQLO_LISTEN_ADDR` | `serve --listen` | `127.0.0.1:8090` | Listen address (plain HTTP; put TLS in front) |
+| `DESQLO_RP_ID` | `serve --rp-id` | `localhost` | WebAuthn relying-party ID: the bare hostname users browse to |
+| `DESQLO_RP_ORIGIN` | `serve --rp-origin` | `http://localhost:8090` | Exact browser origin; `https://` enables `Secure` cookies |
+| `DESQLO_REQUIRE_STEPUP` | `serve --require-stepup` | `false` | Require a security-key touch (5-min grace) before opening sessions |
+
+`init-admin`, `add-device`, and `serve` must all point at the same database. For local testing, open `http://localhost:8090` (not `127.0.0.1`). Browsers only allow WebAuthn and WebCrypto on HTTPS or `localhost`, and the RP ID has to match the hostname.
+
+The server has no built-in service installer. Here is an example `systemd --user` unit:
+
+```ini
+# ~/.config/systemd/user/desqlo-server.service
+[Unit]
+Description=Desqlo server
+After=network-online.target
+
+[Service]
+Environment=DESQLO_DB_PATH=%h/.local/share/desqlo/desqlo.db
+Environment=DESQLO_RP_ID=dv.adarsh.one
+Environment=DESQLO_RP_ORIGIN=https://dv.adarsh.one
+Environment=DESQLO_REQUIRE_STEPUP=true
+ExecStart=%h/.local/bin/desqlo-server serve
+Restart=always
+
+[Install]
+WantedBy=default.target
+```
+
+## Agent quickstart
+
+```bash
+# 1. Enroll: generates the Ed25519 identity, registers with the server, prints the fingerprint
+desqlo-agent enroll --server https://dv.adarsh.one --token DESQLO_ENROLL_xxxxxxxx
+#   --name <hostname>  report a different hostname
+#   --force            overwrite an existing enrollment (registers as a new device)
+
+# 2. Note the fingerprint; you will compare it in the browser on first connect
+desqlo-agent fingerprint
+
+# 3. First run in the foreground, from inside the logged-in desktop session
+desqlo-agent run            # or `run --headless` for Shell + Files only
+
+# 4. Once it works, install it as a per-user service (systemd --user / launchd)
+desqlo-agent install-service
+```
+
+`--server` accepts `https://`, `http://`, `wss://`, or `ws://`. The agent connects to `<server>/ws/agent` and reconnects with exponential backoff (up to 30 s). Agents only accept TLS certificates signed by a public CA, so self-signed certificates won't work. A Cloudflare Tunnel works out of the box.
+
+The agent config is a JSON file with `0600` permissions. It holds the private key and the Wayland restore token:
+
+- Linux: `~/.config/desqlo-agent/config.json`
+- macOS: `~/Library/Application Support/desqlo-agent/config.json`
+- Override with `--config <path>` or `DESQLO_AGENT_CONFIG`.
+
+### Platform notes
+
+| Platform | Capture | Input | Notes |
+|----------|---------|-------|-------|
+| Linux, Wayland | XDG `ScreenCast` + `RemoteDesktop` portal, PipeWire | Portal | Needs a portal backend that implements both interfaces (e.g. GNOME). Consent is required once; the restore token is saved to the config. Does not fall back to Xwayland. |
+| Linux, X11 | `x11rb` `GetImage` per RandR monitor | `enigo` | Works without any prompts. |
+| macOS | `xcap` (CoreGraphics) | `enigo` | Needs **Screen Recording** and **Accessibility** permissions. |
+
+**GNOME Wayland, first run:** run `desqlo-agent run` in a terminal inside your desktop session. GNOME shows a screen-sharing / remote-control dialog. Select the monitors, allow remote interaction, and enable the option to remember or restore the permission if one is offered. You have 120 s to answer. The agent saves the restore token, so later runs (including the service) start without prompting. Stop it with Ctrl+C, then run `install-service`.
+
+**macOS:** grant Screen Recording and Accessibility in *System Settings → Privacy & Security*. Grant them to your terminal app for foreground runs, and to the `desqlo-agent` binary for the LaunchAgent. Restart the agent after granting them.
+
+**Headless Linux hosts:** use the `--no-default-features` build or `run --headless`. `systemd --user` services only run while you are logged in unless lingering is enabled (`loginctl enable-linger $USER`).
+
+## Cloudflare Tunnel
+
+The server listens on plain HTTP at `127.0.0.1:8090`, and `cloudflared` provides TLS on 443. WebSockets work through tunnels, and both the browser and the agent send keepalives every 25 s so idle connections stay open.
+
+### Named tunnel (e.g. `dv.adarsh.one`)
+
+```bash
+cloudflared tunnel login
+cloudflared tunnel create desqlo
+cloudflared tunnel route dns desqlo dv.adarsh.one
+```
+
+`~/.cloudflared/config.yml`:
+
+```yaml
+tunnel: <TUNNEL-UUID>
+credentials-file: /home/<user>/.cloudflared/<TUNNEL-UUID>.json
+ingress:
+  - hostname: dv.adarsh.one
+    service: http://127.0.0.1:8090
+  - service: http_status:404
+```
+
+```bash
+cloudflared tunnel run desqlo        # or install it as a service: sudo cloudflared service install
+
+DESQLO_RP_ID=dv.adarsh.one \
+DESQLO_RP_ORIGIN=https://dv.adarsh.one \
+desqlo-server serve
+
+# On each machine
+desqlo-agent enroll --server https://dv.adarsh.one --token DESQLO_ENROLL_...
+```
+
+### Quick tunnel (`trycloudflare.com`, for testing)
+
+```bash
+cloudflared tunnel --url http://127.0.0.1:8090
+# prints e.g. https://random-words.trycloudflare.com
+
+DESQLO_RP_ID=random-words.trycloudflare.com \
+DESQLO_RP_ORIGIN=https://random-words.trycloudflare.com \
+desqlo-server serve
+
+desqlo-agent enroll --server https://random-words.trycloudflare.com --token DESQLO_ENROLL_...
+```
+
+Quick-tunnel hostnames change on every run. When the hostname changes:
+
+- Restart the server with the new RP ID and origin.
+- Update `server_url` in each agent's config (or re-enroll).
+- Re-enroll your security keys. WebAuthn credentials are bound to the RP ID, so keys from the old hostname won't work.
+
+Use a named tunnel for anything long-lived.
+
+## YubiKey enrollment and step-up
+
+1. Sign in with your password and open **Settings**.
+2. Under **Security keys**, enter a label, click **Enroll security key**, and touch the key. You can enroll more than one, and remove them here too.
+3. You can now use **Sign in with security key** on the login page.
+4. To require a key touch before every remote session, start the server with `DESQLO_REQUIRE_STEPUP=true` (or `--require-stepup`). Step-up only takes effect once at least one key is enrolled. Each touch, or a security-key login, authorizes new viewer connections for 5 minutes. The Settings page shows the current step-up status.
+
+WebAuthn requires HTTPS (or `localhost`). `DESQLO_RP_ID` must be the hostname in the browser's address bar, and `DESQLO_RP_ORIGIN` must exactly match the origin you browse to.
+
+## Using the web UI
+
+- **Devices**: each card shows status, OS, hostname, monitors, capabilities, and the key fingerprint. Click **Connect** on an online device. On the first connection from a browser you will be asked to verify the fingerprint.
+- **Desktop** tab:
+  - The monitor selector appears when there are 2+ monitors.
+  - **Keyframe** forces a full redraw.
+  - **Paste text** types the text (up to 64 KiB) into the focused remote window.
+  - **Fullscreen** also requests a keyboard lock where the browser supports it, so more system shortcuts reach the remote machine.
+  - Click the canvas to give it keyboard focus.
+- **Shell** tab: interactive terminal, with Copy/Paste buttons, Ctrl+Shift+V to paste, and a button to open a new shell.
+- **Files** tab: browse (starts in the home directory), upload with the button or by drag and drop, download, create folders, rename, and delete.
+
+Each device allows one viewer at a time. Opening the same device in another tab or browser takes over the session and disconnects the previous one.
+
+## Service management
+
+Linux (`systemd --user`, unit `desqlo-agent.service`):
+
+```bash
+systemctl --user status desqlo-agent
+journalctl --user -u desqlo-agent -f
+systemctl --user restart desqlo-agent
+systemctl --user disable --now desqlo-agent
+```
+
+macOS (LaunchAgent `one.desqlo.agent`, log at `~/Library/Logs/desqlo-agent.log`):
+
+```bash
+launchctl list | grep one.desqlo.agent
+tail -f ~/Library/Logs/desqlo-agent.log
+launchctl kickstart -k gui/$(id -u)/one.desqlo.agent
+launchctl unload -w ~/Library/LaunchAgents/one.desqlo.agent.plist
+```
+
+Set `RUST_LOG` (for example `RUST_LOG=debug`) to change the agent's log level. The systemd unit uses `info`.
+
+## Development
+
+```bash
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+node --test tests/web/
+```
+
+The wire protocol is specified in [`docs/protocol.md`](docs/protocol.md). The design notes are in [`docs/superpowers/specs/`](docs/superpowers/specs/).
+
+## Troubleshooting
+
+- **Device shows only Shell + Files.** The agent found no usable desktop. Possible causes:
+  - It is headless, or was run with `--headless` / built with `--no-default-features`.
+  - It started before you logged in.
+  - Portal consent was declined or timed out.
+  - macOS permissions are missing.
+
+  Check the agent log for `Wayland portal desktop unavailable`, `X11 desktop unavailable`, or `macOS desktop unavailable`. While no viewer is connected, the Linux agent re-checks every 60 s: on X11 always, and on Wayland only if a restore token is saved. Otherwise, restart the agent.
+- **Portal consent timed out (120 s)** or the restore token was revoked: stop the service, run `desqlo-agent run` in the foreground inside the desktop session, accept the dialog, then start the service again.
+- **"Identity key changed … connection blocked".** The browser's pinned key no longer matches what the server reports. Re-enrolling with `--force` creates a *new* device entry, so a mismatch on an existing device is unexpected. Treat it as a possible server compromise or man-in-the-middle. Only click **Reset pinned key** if you know why the key changed. Then verify the new fingerprint against `desqlo-agent fingerprint` on the machine. Clearing site data in the browser also removes all pins.
+- **403 when connecting.** Step-up is required. Touch your security key when prompted. If the tab wasn't focused, click the prompt to verify. Repeated failures usually mean `DESQLO_RP_ID` / `DESQLO_RP_ORIGIN` don't match the URL in the address bar.
+- **503 when connecting.** The agent is offline. Check the agent service and its log.
+- **Locked screen.** Desktop control is for unlocked, logged-in sessions. While the screen is locked you will see the lock screen or no frames, and you can't type into it. Unlock it locally, or use the Shell and Files tabs.
+- **Enrollment fails with "invalid, expired, or already used token".** Tokens are single-use and expire after 24 h. Create a new one with `desqlo-server add-device`.
+- **Forgot the password.** Run `desqlo-server init-admin` again against the same database. It updates the existing owner's password.
+
+## Limitations
+
+- There is no Windows agent.
+- Desktop control does not work on login or lock screens (GDM, macOS loginwindow).
+- Clipboard support is one-way only: paste-text types text into the remote machine. The remote clipboard is not synced back.
+- The desktop stream is designed for office/IDE/terminal work (up to about 15 fps with adaptive backpressure), not 60 fps video or gaming.
+- There is only a single owner account, with no per-user access control.

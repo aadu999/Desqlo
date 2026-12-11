@@ -1,0 +1,53 @@
+// JSON HTTP client for the desqlo-server API (same-origin, cookie auth).
+
+export class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+async function request(method, path, body) {
+  const init = { method, credentials: "same-origin", headers: {} };
+  if (body !== undefined) {
+    init.headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify(body);
+  }
+  let res;
+  try {
+    res = await fetch(path, init);
+  } catch (err) {
+    throw new ApiError(0, `network error: ${err.message}`);
+  }
+  const text = await res.text();
+  let data = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = text;
+    }
+  }
+  if (!res.ok) {
+    const message = (data && typeof data === "object" && data.error) || (typeof data === "string" && data) || res.statusText;
+    throw new ApiError(res.status, message);
+  }
+  return data;
+}
+
+export const api = {
+  me: () => request("GET", "/api/auth/me"),
+  loginPassword: (username, password) => request("POST", "/api/auth/login/password", { username, password }),
+  logout: () => request("POST", "/api/auth/logout"),
+  webauthnLoginStart: (username) => request("POST", "/api/auth/webauthn/login/start", username ? { username } : {}),
+  webauthnLoginFinish: (ceremony_id, credential) => request("POST", "/api/auth/webauthn/login/finish", { ceremony_id, credential }),
+  registerStart: (label) => request("POST", "/api/auth/webauthn/register/start", label ? { label } : {}),
+  registerFinish: (ceremony_id, label, credential) =>
+    request("POST", "/api/auth/webauthn/register/finish", { ceremony_id, label: label || undefined, credential }),
+  stepupStart: () => request("POST", "/api/auth/stepup/start"),
+  stepupFinish: (ceremony_id, credential) => request("POST", "/api/auth/stepup/finish", { ceremony_id, credential }),
+  passkeys: () => request("GET", "/api/passkeys"),
+  deletePasskey: (id) => request("DELETE", `/api/passkeys/${encodeURIComponent(id)}`),
+  devices: () => request("GET", "/api/devices"),
+};

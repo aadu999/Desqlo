@@ -1,0 +1,28 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ]; then
+    if command -v systemd-sysusers >/dev/null 2>&1; then
+        systemd-sysusers desqlo-server.conf
+    elif ! getent passwd desqlo >/dev/null; then
+        useradd --system --user-group --home-dir /var/lib/desqlo --no-create-home \
+            --shell /usr/sbin/nologin --comment "Desqlo server" desqlo
+    fi
+    if command -v systemd-tmpfiles >/dev/null 2>&1; then
+        systemd-tmpfiles --create desqlo-server.conf
+    else
+        install -d -m 0750 -o desqlo -g desqlo /var/lib/desqlo
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+        # Upgrades restart a running server; fresh installs stay disabled until configured.
+        systemctl try-restart desqlo-server.service || true
+    fi
+    if [ -z "$2" ]; then
+        echo "desqlo-server: configure with 'sudo systemctl edit desqlo-server', create the owner with"
+        echo "  sudo -u desqlo desqlo-server --db /var/lib/desqlo/desqlo.db init-admin"
+        echo "then: sudo systemctl enable --now desqlo-server"
+    fi
+fi
+
+exit 0

@@ -1,0 +1,59 @@
+# System unit for desqlo-server. Installed by the desqlo-server .deb as
+# /usr/lib/systemd/system/desqlo-server.service (not enabled automatically).
+#
+# Configure with `sudo systemctl edit desqlo-server`, e.g.:
+#   [Service]
+#   Environment=DESQLO_RP_ID=desqlo.example.com
+#   Environment=DESQLO_RP_ORIGIN=https://desqlo.example.com
+#   Environment=DESQLO_REQUIRE_STEPUP=true
+# or put the same KEY=value lines in /etc/default/desqlo-server.
+#
+# Then:
+#   sudo -u desqlo desqlo-server --db /var/lib/desqlo/desqlo.db init-admin
+#   sudo systemctl enable --now desqlo-server
+[Unit]
+Description=Desqlo remote access server
+Documentation=https://github.com/aadu999/Desqlo
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=desqlo
+Group=desqlo
+Environment=DESQLO_DB_PATH=/var/lib/desqlo/desqlo.db
+Environment=DESQLO_LISTEN_ADDR=127.0.0.1:8090
+Environment=RUST_LOG=info
+EnvironmentFile=-/etc/default/desqlo-server
+ExecStart=/usr/bin/desqlo-server serve
+Restart=on-failure
+RestartSec=5
+
+StateDirectory=desqlo
+StateDirectoryMode=0750
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

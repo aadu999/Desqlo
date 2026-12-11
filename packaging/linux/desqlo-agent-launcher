@@ -1,0 +1,218 @@
+#!/bin/sh
+# Desktop launcher for the Desqlo agent (used by one.desqlo.Agent.desktop and
+# one.desqlo.Console.desktop).
+#
+#   desqlo-agent-launcher             not enrolled: open a terminal with the enroll prompt
+#                                     enrolled: show status, offer to start/restart the service
+#   desqlo-agent-launcher --enroll    run the interactive enroll prompt (opens a terminal if needed)
+#   desqlo-agent-launcher --restart   (re)start the per-user service
+#   desqlo-agent-launcher --logs      follow the service log in a terminal
+#   desqlo-agent-launcher --console   open the web console in the default browser
+#
+# Environment: DESQLO_AGENT_CONFIG (config path), DESQLO_AGENT_BIN (agent binary),
+# DESQLO_CONSOLE_URL (console URL override).
+set -u
+
+APP="Desqlo"
+UNIT="desqlo-agent.service"
+CONFIG="${DESQLO_AGENT_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/desqlo-agent/config.json}"
+DEFAULT_CONSOLE_URL="http://localhost:8090"
+
+self=$0
+case $self in
+    */*) self=$(cd "$(dirname "$self")" && pwd)/$(basename "$self") ;;
+    *) self=$(command -v "$self" 2>/dev/null || echo "$self") ;;
+esac
+
+find_agent() {
+    if [ -n "${DESQLO_AGENT_BIN:-}" ]; then echo "$DESQLO_AGENT_BIN"; return; fi
+    dir=$(dirname "$self")
+    if [ -x "$dir/desqlo-agent" ]; then echo "$dir/desqlo-agent"; return; fi
+    command -v desqlo-agent 2>/dev/null || echo desqlo-agent
+}
+AGENT=$(find_agent)
+
+notify() { # notify <summary> <body>
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send --app-name="$APP" --icon=desqlo "$1" "$2" 2>/dev/null && return
+    fi
+    printf '%s\n%s\n' "$1" "$2" >&2
+}
+
+is_enrolled() { [ -s "$CONFIG" ]; }
+
+config_value() { # config_value <key>
+    sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$CONFIG" 2>/dev/null | head -n 1
+}
+
+# Runs "$@" in a new terminal window.
+in_terminal() {
+    if command -v xdg-terminal-exec >/dev/null 2>&1; then xdg-terminal-exec "$@" && return; fi
+    if command -v x-terminal-emulator >/dev/null 2>&1; then x-terminal-emulator -e "$@" && return; fi
+    for t in ptyxis kgx gnome-terminal; do
+        if command -v "$t" >/dev/null 2>&1; then "$t" -- "$@" && return; fi
+    done
+    if command -v konsole >/dev/null 2>&1; then konsole -e "$@" && return; fi
+    if command -v xfce4-terminal >/dev/null 2>&1; then xfce4-terminal -x "$@" && return; fi
+    if command -v xterm >/dev/null 2>&1; then xterm -e "$@" && return; fi
+    notify "No terminal found" "Run '$*' in a terminal."
+    return 1
+}
+
+service_installed() {
+    systemctl --user cat "$UNIT" >/dev/null 2>&1
+}
+
+service_state() {
+    if ! command -v systemctl >/dev/null 2>&1; then echo "unknown"; return; fi
+    if ! service_installed; then echo "not installed"; return; fi
+    systemctl --user is-active "$UNIT" 2>/dev/null || true
+}
+
+ask() { # ask <prompt> <default y|n>
+    if [ "$2" = y ]; then hint="[Y/n]"; else hint="[y/N]"; fi
+    printf '%s %s ' "$1" "$hint"
+    read -r answer || answer=""
+    [ -z "$answer" ] && answer=$2
+    case $answer in [Yy]*) return 0 ;; *) return 1 ;; esac
+}
+
+pause_exit() {
+    printf '\nPress Enter to close this window.'
+    read -r _ || true
+    exit "$1"
+}
+
+enroll_tty() {
+    echo "Desqlo agent setup"
+    echo "=================="
+    echo
+    if is_enrolled; then
+        echo "This machine is already enrolled ($CONFIG)."
+        echo "Server: $(config_value server_url)"
+        echo "Re-enrolling registers it as a NEW device."
+        ask "Re-enroll anyway?" n || pause_exit 0
+        force="--force"
+    else
+        force=""
+    fi
+    echo "Create a token on the server with: desqlo-server add-device <name>"
+    echo
+    while :; do
+        printf 'Server URL (e.g. https://desqlo.example.com): '
+        read -r server || pause_exit 1
+        printf 'Enrollment token (DESQLO_ENROLL_...): '
+        read -r token || pause_exit 1
+        if [ -n "$server" ] && [ -n "$token" ] &&
+            "$AGENT" --config "$CONFIG" enroll --server "$server" --token "$token" $force; then
+            break
+        fi
+        echo
+        ask "Enrollment failed. Try again?" y || pause_exit 1
+    done
+    echo
+    echo "Compare the fingerprint above with the one your browser shows on first connect."
+    echo
+    if [ "${XDG_SESSION_TYPE:-}" = wayland ]; then
+        echo "On Wayland the desktop asks once for screen-sharing / remote-control consent."
+        echo "Allow remote interaction and tick 'remember' if offered."
+        echo
+    fi
+    if ask "Install and start the agent as a background service (starts at login)?" y; then
+        if "$AGENT" --config "$CONFIG" install-service; then
+            echo
+            echo "Manage it later from the Desqlo icon, or: systemctl --user status $UNIT"
+            pause_exit 0
+        fi
+        pause_exit 1
+    fi
+    if ask "Run the agent in this window now (Ctrl+C to stop)?" n; then
+        "$AGENT" --config "$CONFIG" run
+        pause_exit $?
+    fi
+    pause_exit 0
+}
+
+restart_service() {
+    if service_installed; then
+        if systemctl --user restart "$UNIT"; then
+            notify "Desqlo agent restarted" "Service $UNIT is $(service_state)."
+        else
+            notify "Desqlo agent failed to start" "See: journalctl --user -u $UNIT"
+        fi
+    elif is_enrolled; then
+        if out=$("$AGENT" --config "$CONFIG" install-service 2>&1); then
+            notify "Desqlo agent installed" "$out"
+        else
+            notify "Desqlo agent: install-service failed" "$out"
+        fi
+    else
+        in_terminal "$self" --enroll
+    fi
+}
+
+open_console() {
+    url=${DESQLO_CONSOLE_URL:-}
+    [ -z "$url" ] && is_enrolled && url=$(config_value server_url)
+    [ -z "$url" ] && url=$DEFAULT_CONSOLE_URL
+    xdg-open "$url" >/dev/null 2>&1 &
+}
+
+show_status() {
+    state=$(service_state)
+    fp=$("$AGENT" --config "$CONFIG" fingerprint 2>/dev/null || echo "unavailable")
+    server=$(config_value server_url)
+    body="Service: $state
+Server: ${server:-?}
+Fingerprint: $fp"
+    case $state in
+        active) action="Restart" ;;
+        "not installed") action="Install service" ;;
+        *) action="Start" ;;
+    esac
+
+    choice=""
+    if command -v notify-send >/dev/null 2>&1 && notify-send --help 2>/dev/null | grep -q -- '--action'; then
+        # Wait (bounded) for the user to pick an action on the notification.
+        tmo=""
+        command -v timeout >/dev/null 2>&1 && tmo="timeout 300"
+        choice=$($tmo notify-send --app-name="$APP" --icon=desqlo \
+            --action=service="$action" --action=console="Open web console" \
+            "Desqlo agent" "$body" 2>/dev/null) || true
+    elif command -v zenity >/dev/null 2>&1; then
+        if out=$(zenity --question --title="$APP" --text="$body" \
+            --ok-label="$action" --cancel-label="Close" --extra-button="Open web console" 2>/dev/null); then
+            choice=service
+        elif [ "$out" = "Open web console" ]; then
+            choice=console
+        fi
+    else
+        notify "Desqlo agent" "$body"
+    fi
+    case $choice in
+        service) restart_service ;;
+        console) open_console ;;
+    esac
+}
+
+case ${1:-} in
+    --enroll)
+        if [ -t 0 ] && [ -t 1 ]; then enroll_tty; else in_terminal "$self" --enroll-tty; fi
+        ;;
+    --enroll-tty) enroll_tty ;;
+    --restart) restart_service ;;
+    --logs) in_terminal journalctl --user -u "$UNIT" -f -n 200 ;;
+    --console) open_console ;;
+    "")
+        if ! is_enrolled; then
+            if [ -t 0 ] && [ -t 1 ]; then enroll_tty; else in_terminal "$self" --enroll-tty; fi
+        else
+            show_status
+        fi
+        ;;
+    -h | --help) sed -n '2,13p' "$self" | sed 's/^# \{0,1\}//' ;;
+    *)
+        echo "usage: $(basename "$self") [--enroll|--restart|--logs|--console|--help]" >&2
+        exit 2
+        ;;
+esac

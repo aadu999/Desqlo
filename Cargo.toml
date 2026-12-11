@@ -1,0 +1,57 @@
+[workspace]
+members = [
+    "crates/desqlo-proto",
+    "crates/desqlo-server",
+    "crates/desqlo-agent",
+]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+version = "0.1.0"
+
+[workspace.dependencies]
+aes-gcm = "0.11"
+anyhow = "1"
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "remote_desktop", "screencast"] }
+argon2 = "0.6"
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.23"
+clap = { version = "4", features = ["derive", "env"] }
+dashmap = "6"
+dirs = "6"
+enigo = "0.6"
+ed25519-dalek = { version = "3.0", features = ["rand_core"] }
+futures-util = "0.3"
+getrandom = "0.4"
+hkdf = "0.13"
+hostname = "0.4"
+http-body-util = "0.1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "webp"] }
+libc = "0.2"
+mime_guess = "2"
+pipewire = "0.10"
+portable-pty = "0.9"
+rand = "0.10"
+rust-embed = "8"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.11"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+tempfile = "3"
+thiserror = "2.0"
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.29"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ureq = { version = "3", features = ["json"] }
+url = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+webauthn-rs = "0.6"
+x11rb = { version = "0.13", features = ["randr"] }
+xcap = "0.10"
+x25519-dalek = { version = "3.0", features = ["getrandom"] }
+zbus = { version = "6", default-features = false, features = ["tokio"] }

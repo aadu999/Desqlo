@@ -1,0 +1,153 @@
+// Small DOM helpers: element builder, toasts, and promise-based modals.
+
+export function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (value == null || value === false) continue;
+    if (key === "class") el.className = value;
+    else if (key === "dataset") Object.assign(el.dataset, value);
+    else if (key.startsWith("on") && typeof value === "function") el.addEventListener(key.slice(2), value);
+    else if (key in el && typeof value !== "string") el[key] = value;
+    else el.setAttribute(key, value === true ? "" : value);
+  }
+  appendChildren(el, children);
+  return el;
+}
+
+function appendChildren(el, children) {
+  for (const child of children.flat(Infinity)) {
+    if (child == null || child === false) continue;
+    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+}
+
+export function clear(el) {
+  while (el.firstChild) el.firstChild.remove();
+  return el;
+}
+
+let toastHost = null;
+
+export function toast(message, kind = "error", timeoutMs = 5000) {
+  if (!toastHost) {
+    toastHost = h("div", { class: "toast-host", role: "status", "aria-live": "polite" });
+    document.body.append(toastHost);
+  }
+  const item = h("div", { class: `toast toast-${kind}` }, message);
+  const dismiss = () => {
+    item.classList.add("toast-out");
+    setTimeout(() => item.remove(), 200);
+  };
+  item.addEventListener("click", dismiss);
+  toastHost.append(item);
+  setTimeout(dismiss, timeoutMs);
+}
+
+/**
+ * Show a modal dialog. `actions` = [{label, value, kind}] — resolves with the clicked
+ * action's value (or null on Escape / backdrop click when `dismissable`).
+ */
+export function modal({ title, body, actions = [{ label: "OK", value: true, kind: "primary" }], dismissable = true, className = "" }) {
+  return new Promise((resolve) => {
+    const previousFocus = document.activeElement;
+    const close = (value) => {
+      backdrop.remove();
+      document.removeEventListener("keydown", onKey, true);
+      previousFocus?.focus?.();
+      resolve(value);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape" && dismissable) {
+        e.stopPropagation();
+        close(null);
+      }
+    };
+    const buttons = actions.map((a) =>
+      h("button", { class: `btn ${a.kind ? `btn-${a.kind}` : ""}`, type: "button", onclick: () => close(typeof a.value === "function" ? a.value() : a.value) }, a.label),
+    );
+    const dialog = h(
+      "div",
+      { class: `modal ${className}`, role: "dialog", "aria-modal": "true" },
+      title ? h("h2", { class: "modal-title" }, title) : null,
+      h("div", { class: "modal-body" }, body),
+      h("div", { class: "modal-actions" }, buttons),
+    );
+    const backdrop = h("div", { class: "modal-backdrop" }, dialog);
+    backdrop.addEventListener("mousedown", (e) => {
+      if (e.target === backdrop && dismissable) close(null);
+    });
+    document.addEventListener("keydown", onKey, true);
+    document.body.append(backdrop);
+    const autofocus = dialog.querySelector("[autofocus]") || buttons[buttons.length - 1];
+    autofocus?.focus();
+  });
+}
+
+export async function confirmModal(title, message, { confirmLabel = "Confirm", danger = false } = {}) {
+  const result = await modal({
+    title,
+    body: h("p", {}, message),
+    actions: [
+      { label: "Cancel", value: false },
+      { label: confirmLabel, value: true, kind: danger ? "danger" : "primary" },
+    ],
+  });
+  return result === true;
+}
+
+export async function promptModal(title, { label = "", value = "", placeholder = "", multiline = false, confirmLabel = "OK" } = {}) {
+  const input = multiline
+    ? h("textarea", { class: "input textarea", placeholder, autofocus: true, rows: 8 })
+    : h("input", { class: "input", type: "text", placeholder, autofocus: true });
+  input.value = value;
+  const body = h("label", { class: "field" }, label ? h("span", { class: "field-label" }, label) : null, input);
+  let submit = null;
+  if (!multiline) {
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submit?.click();
+      }
+    });
+  }
+  const pending = modal({
+    title,
+    body,
+    actions: [
+      { label: "Cancel", value: null },
+      { label: confirmLabel, value: () => input.value, kind: "primary" },
+    ],
+  });
+  submit = input.closest(".modal")?.querySelector(".btn-primary") ?? null;
+  input.select?.();
+  return pending;
+}
+
+export function formatBytes(n) {
+  if (n == null || Number.isNaN(n)) return "";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let v = Number(n);
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${i === 0 ? v : v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
+}
+
+export function formatTime(unix) {
+  if (unix == null) return "";
+  const ms = unix > 1e12 ? unix : unix * 1000;
+  return new Date(ms).toLocaleString();
+}
+
+export function formatRelative(unix) {
+  if (unix == null) return "never";
+  const ms = unix > 1e12 ? unix : unix * 1000;
+  const diff = Math.round((Date.now() - ms) / 1000);
+  if (diff < 10) return "just now";
+  if (diff < 60) return `${diff}s ago`;
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  return `${Math.floor(diff / 86400)}d ago`;
+}

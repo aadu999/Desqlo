@@ -1,0 +1,90 @@
+[package]
+name = "desqlo-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Desqlo remote access agent (desktop, shell and files over E2EE)"
+
+[features]
+default = ["desktop"]
+# GUI capture + input backends. Disable (`--no-default-features`) for headless hosts,
+# in which case the agent only advertises `["shell", "files"]`.
+desktop = ["dep:xcap", "dep:enigo", "dep:ashpd", "dep:pipewire", "dep:x11rb", "dep:zbus"]
+
+[dependencies]
+anyhow = { workspace = true }
+base64 = { workspace = true }
+clap = { workspace = true }
+desqlo-proto = { path = "../desqlo-proto" }
+dirs = { workspace = true }
+futures-util = { workspace = true }
+getrandom = { workspace = true }
+hostname = { workspace = true }
+image = { workspace = true }
+portable-pty = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+ureq = { workspace = true }
+uuid = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { workspace = true, optional = true }
+pipewire = { workspace = true, optional = true }
+x11rb = { workspace = true, optional = true }
+zbus = { workspace = true, optional = true }
+enigo = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+xcap = { workspace = true, optional = true }
+enigo = { workspace = true, optional = true }
+
+[package.metadata.deb]
+name = "desqlo-agent"
+maintainer = "aadu999 <aadu999@users.noreply.github.com>"
+copyright = "Desqlo contributors"
+extended-description = """\
+Desqlo agent: connects this computer to a self-hosted Desqlo server over an outbound \
+WebSocket so it can be reached from a browser (desktop view and control, shell, files), \
+end-to-end encrypted. Includes a desktop launcher for enrollment and service control."""
+section = "net"
+priority = "optional"
+depends = "$auto"
+recommends = "xdg-desktop-portal, xdg-utils, libnotify-bin"
+suggests = "zenity"
+assets = [
+    ["target/release/desqlo-agent", "usr/bin/", "755"],
+    ["../../packaging/linux/desqlo-agent-launcher", "usr/bin/", "755"],
+    ["../../packaging/linux/one.desqlo.Agent.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/linux/one.desqlo.Console.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/linux/one.desqlo.Agent.metainfo.xml", "usr/share/metainfo/", "644"],
+    ["../../packaging/linux/icons/hicolor/**/desqlo.*", "usr/share/icons/hicolor/", "644"],
+    ["../../README.md", "usr/share/doc/desqlo-agent/README.md", "644"],
+]
+
+# Shell + Files only, no PipeWire/desktop dependencies: `cargo deb --variant headless`.
+# Expects the `--no-default-features` binary at target/release/desqlo-agent-headless.
+[package.metadata.deb.variants.headless]
+name = "desqlo-agent-headless"
+conflicts = "desqlo-agent"
+replaces = "desqlo-agent"
+provides = "desqlo-agent"
+recommends = ""
+suggests = ""
+assets = [
+    ["target/release/desqlo-agent-headless", "usr/bin/desqlo-agent", "755"],
+    ["../../README.md", "usr/share/doc/desqlo-agent-headless/README.md", "644"],
+]
+
+[dev-dependencies]
+axum = { workspace = true }
+desqlo-server = { path = "../desqlo-server" }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
