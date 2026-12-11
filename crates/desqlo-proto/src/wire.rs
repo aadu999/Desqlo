@@ -255,6 +255,11 @@ pub enum RelayWireMsg {
         viewer_eph_pk: [u8; 32],
         session_nonce: [u8; 16],
     },
+    HandshakeAck {
+        session_id: String,
+        agent_eph_pk: [u8; 32],
+        signature: Vec<u8>,
+    },
     RelayEnvelope {
         session_id: String,
         envelope: EncryptedEnvelope,
@@ -373,6 +378,11 @@ mod tests {
                 session_id: "sess-123".into(),
                 viewer_eph_pk: [0x11; 32],
                 session_nonce: [0x22; 16],
+            },
+            RelayWireMsg::HandshakeAck {
+                session_id: "sess-123".into(),
+                agent_eph_pk: [0x33; 32],
+                signature: vec![0x44; 64],
             },
             RelayWireMsg::RelayEnvelope {
                 session_id: "sess-123".into(),
