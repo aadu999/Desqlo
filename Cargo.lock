@@ -54,6 +54,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "aether-bench"
+version = "0.1.0"
+dependencies = [
+ "aether-visual",
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "aether-mcp"
 version = "0.1.0"
 dependencies = [
@@ -83,6 +94,15 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "aether-visual"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
 ]
 
