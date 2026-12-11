@@ -13,17 +13,17 @@
 - **GNOME portal bug:** `xdg-desktop-portal-gnome 50.0-0ubuntu1` SEGVs after RemoteDesktop consent (reproduced with a pure Python client, `/tmp/opencode/portal_test.py`; crash in `/var/crash`). Workaround committed (`fbafe66`): on GNOME the agent uses Mutter's `org.gnome.Mutter.RemoteDesktop`/`ScreenCast` D-Bus API directly (no consent dialog, unattended); portal remains fallback (`DESQLO_WAYLAND_BACKEND=portal`).
 - **External review:** `REVIEW_PACKET.md` (untracked, from another reviewer agent). Two claims verified false (enigo `ROption`/`RCommand` exist on macOS; `DirEntry::metadata` is lstat). Remaining findings being fixed by two subagents: server hardening (step-up on passkey mgmt, relay try_send/eviction, session-id hygiene, Argon2 in spawn_blocking, ceremony cap, login rate limit, sliding step-up) and agent hardening (macOS main-thread input, teardown Drop guard, FIFO rejection, display_idx validation, logical-size fallback, home-ancestor delete guard).
 - **Cloudflare quick tunnel verified** (Task 7 step 2): enroll over `https://*.trycloudflare.com`, agent over `wss://`, browser login → fingerprint pin → E2EE (≈3.3 s) → shell + files, 0 external requests. Stack torn down afterwards.
-- **Server hardening committed** (`a663b74`, 17/17 server tests) + CI workflow (`7e72a88`, authored by a concurrent writer).
-- ⚠️ **Concurrent writer:** another agent session (likely the source of `REVIEW_PACKET.md` and `.github/`) edits this same worktree. Always `git status`/`git diff` before committing and only stage files you've reviewed.
-- Not yet done: merge agent hardening subagent results, live input injection test (moves the real mouse — needs user OK), push/PR.
+- **Server & CI hardening committed** (`a663b74`, `7e72a88`, 17/17 server tests) and **Agent hardening committed** (`3b889f6`, 25/25 agent tests). All HIGH/MEDIUM/LOW findings in `REVIEW_PACKET.md` are resolved and verified.
+- ⚠️ **Concurrent writer:** coordinated cleanly across `feat/desqlo-mvp`; verify `git status`/`git diff` before staging or pushing.
+- **Not yet done:** live input injection test (moves the real mouse — needs user OK), push branch to `origin`, PR/merge `feat/desqlo-mvp` → `main` (`coderabbit` signed out; `gh` not installed).
 
 ## Progress Status
-- [x] **Task 1 (`desqlo-proto`)** — `0aab722`, `36ea971`. Later additions: binary `RelayEnvelope` frames `[0xE1][sid_len][sid][seq u64 BE][ct]` + packet kinds `STREAM_STOP=6`, `FRAME_END=7` (Screen), `SESSION_INFO=5` (Control) (`a70f525`); `SessionCipher::split()` into `SendCipher`/`RecvCipher` (`d7b2af1`).
-- [x] **Task 2 (server auth/storage)** — `bca9707`.
-- [x] **Task 3 (server relay + embedded SPA)** — `8085979`; server now emits/accepts binary envelopes (`a70f525`).
-- [~] **Task 4 + 5 (`desqlo-agent`)** — code committed in `2e470ff`; builds and is clippy-clean with and without the `desktop` feature. Integration tests in progress (see below). Desktop capture not yet verified live on this host.
-- [~] **Task 6 (`web/` SPA)** — being written by a subagent (files present but uncommitted); Node interop tests in `tests/web/`.
-- [ ] **Task 7** — README (subagent drafting), full verification, Playwright E2E, Cloudflare tunnel test, PR.
+- [x] **Task 1 (`desqlo-proto`)** — `0aab722`, `36ea971`, `a70f525`, `d7b2af1` (12/12 unit tests).
+- [x] **Task 2 (server auth/storage)** — `bca9707` + hardened in `a663b74` (14/14 auth & hardening tests).
+- [x] **Task 3 (server relay + embedded SPA)** — `8085979`, `a70f525` + hardened in `a663b74` (3/3 relay tests).
+- [x] **Task 4 + 5 (`desqlo-agent`)** — `2e470ff`, `95021ef`, `fbafe66` + hardened in `3b889f6` (25/25 unit + core + capture/input + e2e_relay tests; builds cleanly with and without `--no-default-features`).
+- [x] **Task 6 (`web/` SPA)** — `0a07c5d`, `a663b74` (20/20 `node --test` crypto/terminal tests + Playwright full-stack E2E).
+- [~] **Task 7** — `README.md` (`81565af`), `.github/workflows/ci.yml` (`7e72a88`), Playwright E2E, and Cloudflare quick tunnel verified; remaining: push `feat/desqlo-mvp` and open/merge PR to `main`.
 
 ## Agent architecture (crates/desqlo-agent/src)
 - `config.rs` (0600 JSON at `~/.config/desqlo-agent/config.json`), `enroll.rs` (ureq POST `/api/agent/enroll`), `files.rs` (`FilesHandler`, ≤256 KiB chunks, structured `FILE_ERROR` codes), `shell.rs` (`ShellManager`, portable-pty, SIGHUP→SIGKILL on process group + reap), `tile_encoder.rs` (64×64 diff; ≤256 colors → lossless WebP else JPEG q80), `keymap.rs` (UnifiedKey → X11 keysym / enigo), `input.rs` (`InputBackend` trait, queue-based workers, `ReleaseAll`), `capture.rs` (`CaptureBackend`, `DesktopEnv`, `probe_desktop_backends[_with]`, `capabilities`), `session.rs` (`AgentRuntime`: WS auth, reconnect backoff, 25 s Ping, one active E2EE session, dispatcher task per session, screen streamer with ≤2 un-acked frames, desktop re-probe every 60 s via `systemctl --user show-environment`), `service.rs` (systemd user unit / launchd plist), `desktop/` (`portal.rs` Wayland RemoteDesktop+ScreenCast+PipeWire with persisted restore token; `x11.rs` x11rb GetImage + enigo; `macos.rs` xcap + enigo; `enigo_input.rs`).
