@@ -37,6 +37,8 @@ Use the full lowercase SHA of the code actually tested. Omit the revision for in
 
 4. Expand **Test history**. The agent checks the file every ten seconds and sends changes. Check the host, counts, time and revision before interpreting a result. A successful run supersedes older failures for that suite.
 
+On a failed or empty run choose **Investigate**. Desqlo opens an editable, unassigned draft with the device ID, suite, revision when available, counts and timestamp. Confirm the source and remove sensitive fields before sharing. The draft carries no logs or machine access. Select a delegate or [schedule an AI analysis](model-workflows.md) after review.
+
 ![Expanded history showing test counts for six synthetic hosts](images/test-history.png)
 
 The local snapshot and SQLite record each retain up to 20 recent runs **per device**, shared across suites. A busy suite can displace another. Reporting hosts counts devices with retained data, including offline devices. To clear a device's record, atomically replace its snapshot with `[]`, wait for the dashboard to confirm, then disable reporting. Deleting just the local file does not erase server history or backups.

@@ -52,5 +52,33 @@ class DelegationTest(unittest.TestCase):
                                             stdin=subprocess.DEVNULL)
 
 
+    def test_local_target_overrides_bundle_and_exports_exclusively(self):
+        task = {"id": str(uuid4()), "status": "running", "title": "Plan",
+                "instructions": "Summarize", "executable": "/ignored", "extra": "private"}
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = Path(folder) / "task.json"
+            bundle.write_text(json.dumps(task))
+            out = Path(folder) / "handoff.json"
+            argv = ["worker", str(bundle), "--codex", "/opt/codex"]
+            with (patch.object(sys, "argv", argv), redirect_stderr(StringIO()),
+                  patch("subprocess.run") as run, patch.object(sys, "stdin") as tty):
+                tty.isatty.return_value = True
+                tty.readline.return_value = task["id"]
+                freehand_task.main()
+                text = freehand_task.prompt(task)
+                run.assert_called_once_with(["/opt/codex", "exec", "--sandbox", "read-only", "-"],
+                                            input=text.encode())
+                argv[2:] = ["--opencode", "/opt/opencode"]
+                freehand_task.main()
+                run.assert_called_with(["/opt/opencode", "run", "--agent", "plan", text],
+                                       stdin=subprocess.DEVNULL)
+                argv[2:] = ["--antigravity-export", str(out)]
+                self.assertEqual(freehand_task.main(), 0)
+                self.assertEqual(json.loads(out.read_text()), {"id": task["id"], "untrusted_request": text})
+                with self.assertRaises(FileExistsError):
+                    freehand_task.main()
+                self.assertEqual(run.call_count, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

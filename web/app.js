@@ -170,7 +170,7 @@ function showDashboard() {
   const grid = h("div", { class: "device-grid" }, h("div", { class: "empty" }, "Loading devices…"));
   const filters = deviceFilters(grid);
   const tasks = taskBoard(ensureStepUp);
-  const center = commandCenter(filters.reset);
+  const center = commandCenter(filters.reset, tasks.investigate);
   center.root.querySelector(".section-head").append(tasks.create);
   clear(appRoot).append(
     appHeader(),

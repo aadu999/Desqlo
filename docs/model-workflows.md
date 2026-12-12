@@ -56,7 +56,7 @@ Repeat for the second analyst with its own token. Use `--role review` and the au
 - The worker sends the title, instructions and **selected input titles and results**, including future results of pending tasks. These may contain sensitive or malicious text. Only select material approved for sharing with the recipient and model provider. Automatic selection permits any eligible worker for that role to receive the request. Pin a name to narrow that choice.
 - The worker retains the model key locally. The configured provider receives it as an authorization header. The gateway can read tasks and results and can influence prompts. It cannot configure the worker's model endpoint via a task. No model-generated commands or tool calls are executed.
 - An active role registration makes the option appear in the UI. It does not guarantee a worker is online. Automatic selection uses the first eligible poller. Claims are transactional, respect role and target, and require every selected input to be complete. Model tokens cannot read manual inboxes or advertise Docker images. Each new task can reference up to eight distinct older tasks. Dependencies are immutable and closed inputs are retained while needed for active work.
-- Cancellation rejects later updates. An in-flight provider request may finish. A worker crash or lost network response can leave a running claim. Inspect the controller, cancel the task and create a replacement after checking the provider. There is no automatic replay of an uncertain claim.
+- Cancellation rejects later updates. An in-flight provider request may finish. A worker crash or lost network response can leave a running claim. Inspect the controller and provider before deciding whether to requeue or cancel. There is no automatic replay of an uncertain claim.
 
 ## Progress for existing delegates
 
@@ -71,3 +71,11 @@ Each accepted update advances the revision. Use the returned revision on the nex
 ## Verification
 
 Run `python3 -B tests/model_worker_test.py` and the [browser suite](../tests/e2e/run.sh). The workflow scenario runs two real Python workers concurrently against a synthetic loopback model service and a temporary Desqlo database. It requires no provider account or enrolled computer.
+
+## Scheduled work and recovery
+
+Choose AI analysis or AI review and optionally set **Earliest start** in browser local time, up to 30 days ahead. The gateway checks its own clock on every claim. This is a one-time lower bound. Eligible workers pull work when free, one active job per identity. A busy or absent worker cannot reserve automatic work before claiming it. Named assignments stay pinned. There is no fairness guarantee, recurrence or automatic credential renewal. Renew the same role before its 24-hour token expires and restart the worker with the new token when planning longer delays.
+
+The board shows the last authenticated poll, **Recently polled** for 45 seconds, **Busy** for an active claim and **Stalled** after five minutes without a task update. Polls do not prove the process is still online. A one-shot worker may already have exited. Expired credentials disappear from the worker list.
+
+Inspect provider activity before selecting **Requeue** on a stalled AI task. This owner action preserves targeting, inputs and timing, clears the progress message and increments the revision so late submissions fail. The original provider request may still finish and both attempts may be billed. The service does not automatically retry, restart failed reviews or requeue shell work.

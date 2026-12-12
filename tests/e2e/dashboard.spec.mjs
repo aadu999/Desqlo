@@ -75,4 +75,11 @@ test("command center search, keyboard controls and responsive layout", async ({ 
       }
     }
   }
+  await page.locator(".fleet-history summary").click();
+  await page.getByRole("button",{name:"Investigate",exact:true}).click();
+  const draft = page.getByRole("dialog");
+  await expect(draft.getByLabel("Delegate")).toHaveValue("");
+  await expect(draft.getByLabel("Execution")).toHaveValue("");
+  const report = JSON.parse((await draft.getByLabel("Instructions").inputValue()).split("\n")[1]);
+  expect(report).toEqual({device:devices[0].id,...devices[0].test_runs[0]});
 });

@@ -19,7 +19,7 @@ export function fleetSnapshot(devices) {
   return { alerts, runs };
 }
 
-export function commandCenter(resetFilters) {
+export function commandCenter(resetFilters, investigate) {
   const stats = h("div", { class: "fleet-stats" });
   const issues = h("div", { class: "fleet-alerts" });
   const summary = h("summary");
@@ -68,6 +68,7 @@ export function commandCenter(resetFilters) {
         r.revision && h("code", { title: r.revision }, r.revision.slice(0, 10)),
         h("span", { class: r.failed || !r.passed ? "attention" : "success" },
           `${r.passed} passed · ${r.failed} failed · ${r.skipped} skipped`),
+        (r.failed > 0 || !r.passed) && h("button", { class:"btn btn-sm", onclick:()=>investigate(r) }, "Investigate"),
         h("time", { class: "muted" }, new Date(r.finished_at * 1000).toLocaleString()))),
       ...(!runs.length ? [h("p", { class: "muted" }, "No test reports yet. Configure DESQLO_TEST_REPORT on a host and import JUnit results.")] : []));
   }

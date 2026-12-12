@@ -87,3 +87,15 @@ Owner sessions use `GET /api/tasks`, `POST /api/tasks` and `POST /api/tasks/{id}
 ## Follow-up engineering
 
 Add signed task bundles, independently enforced per-job VM isolation, supervisor-enforced cancellation and provenance for returned results before allowing unattended model dispatch. Test a live FreeHand provider in a dedicated staging environment with synthetic data and a spending cap.
+
+## Other supervised handoffs
+
+Follow the same disposable VM and bundle review procedure as FreeHand. Choose one command locally. The adapter requires an interactive task ID confirmation. Keep the delegate token outside this VM.
+
+```sh
+python3 scripts/freehand_task.py /inbox/task.json --codex /opt/bin/codex
+python3 scripts/freehand_task.py /inbox/task.json --opencode /opt/bin/opencode
+python3 scripts/freehand_task.py /inbox/task.json --antigravity-export /private/review.json
+```
+
+Codex receives the request on stdin in read-only mode. OpenCode uses the plan agent and passes the request as an argument visible to local process inspection. Review local configuration, plugins and agent permissions first. Neither mode replaces isolation. Antigravity gets a new owner-only JSON file for manual review and import into your IDE workflow. The adapter does not launch the IDE. Review results before returning a summary through the delegate helper. These commands have fixture coverage only. Check compatibility with your installed client before using real data.

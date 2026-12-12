@@ -4,6 +4,10 @@ Desqlo is a self-hosted remote access & agentic computing platform written in Ru
 
 ## Fleet command center
 
+Open **Test history → Investigate** on a failed or empty run to prepare an unassigned task. Review the summary before sharing. [Schedule AI work, review results and recover stalled claims](docs/model-workflows.md#scheduled-work-and-recovery).
+
+[Product comparison and pilot plan](docs/product-strategy.md)
+
 See which machines need attention, inspect recent test results and jump from an alert to the affected host. [Set up JUnit reporting, unattended alerts and MCP rollout checks](docs/command-center.md). The optional reports are visible to the relay. Rollout checks are advisory.
 
 ![Desqlo command center in Chromium with synthetic devices and a failing integration suite](docs/images/command-center.png)

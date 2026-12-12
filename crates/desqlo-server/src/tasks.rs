@@ -76,6 +76,11 @@ pub async fn issue_role(
     sqlx::query("INSERT INTO delegates VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET secret_hash=excluded.secret_hash,expires=excluded.expires")
         .bind(name).bind(Sha256::digest(token.as_bytes()).to_vec()).bind(unix_now_secs()+86400)
         .execute(&mut *tx).await.map_err(DbError::from)?;
+    sqlx::query("DELETE FROM model_polls WHERE name=?")
+        .bind(name)
+        .execute(&mut *tx)
+        .await
+        .map_err(DbError::from)?;
     if let Some(role) = role {
         sqlx::query("INSERT OR IGNORE INTO model_roles VALUES(?,?)")
             .bind(name)
@@ -114,6 +119,9 @@ fn task(row: SqliteRow) -> Value {
         "role":row.try_get::<String,_>("role").ok(),
         "target":row.try_get::<String,_>("target").ok(),
         "depends_on":row.try_get::<String,_>("deps").ok().map(|v|v.split(',').map(String::from).collect::<Vec<_>>()).unwrap_or_default(),
+        "not_before":row.try_get::<i64,_>("due").ok(),
+        "scheduled":row.try_get::<bool,_>("scheduled").unwrap_or(false),
+        "stalled":row.try_get::<bool,_>("stalled").unwrap_or(false),
         "blocked":row.try_get::<bool,_>("blocked").unwrap_or(false),
         "image": row.try_get::<Option<String>,_>("image").ok().flatten(),
         "id": row.get::<String,_>("id"),
@@ -138,12 +146,25 @@ async fn board(
             .fetch_all(s.db.pool())
             .await
             .map_err(DbError::from)?;
+    let now = unix_now_secs();
     let models = sqlx::query(
-        "SELECT name,role FROM model_roles JOIN delegates USING(name) WHERE expires>? ORDER BY name",
+        "SELECT name,role,seen,
+         (SELECT updated FROM work_items WHERE assignee=name AND status='running') AS claimed
+         FROM model_roles JOIN delegates USING(name) LEFT JOIN model_polls USING(name)
+         WHERE expires>? ORDER BY name",
     )
         .bind(unix_now_secs()).fetch_all(s.db.pool()).await.map_err(DbError::from)?
         .into_iter()
-        .map(|r| json!({"name": r.get::<String,_>("name"), "role": r.get::<String,_>("role")}))
+        .map(|r| {
+            let seen = r.get::<Option<i64>,_>("seen");
+            let state = match r.get::<Option<i64>,_>("claimed") {
+                Some(t) if t <= now - 300 => "Stalled",
+                Some(_) => "Busy",
+                None if seen.is_some_and(|t| t > now - 45) => "Recently polled",
+                None => "No recent poll",
+            };
+            json!({"name": r.get::<String,_>("name"), "role": r.get::<String,_>("role"),"state":state,"last_poll":seen})
+        })
         .collect::<Vec<_>>();
     let runners=sqlx::query(
         "SELECT name,image,seen,EXISTS(SELECT 1 FROM work_items WHERE assignee=name AND status IN ('queued','running')) AS busy
@@ -157,10 +178,11 @@ async fn board(
             SELECT i.task_id FROM job_inputs i JOIN blocked b ON i.source=b.id
             JOIN work_items child ON child.id=i.task_id WHERE child.status='waiting'
          )
-         SELECT w.*,m.role,m.target,(SELECT image FROM isolated_jobs WHERE task_id=w.id) AS image,
+         SELECT w.*,m.role,m.target,s.due,COALESCE(w.status='waiting' AND s.due>?,0) AS scheduled,
+         (m.role IS NOT NULL AND w.status='running' AND w.updated<=?) AS stalled,(SELECT image FROM isolated_jobs WHERE task_id=w.id) AS image,
          (SELECT group_concat(source) FROM job_inputs WHERE task_id=w.id) AS deps,
          (w.status='waiting' AND w.id IN (SELECT id FROM blocked)) AS blocked
-         FROM work_items w LEFT JOIN model_jobs m ON m.task_id=w.id ORDER BY status IN ('draft','queued','running','waiting') DESC,updated DESC,w.rowid DESC LIMIT 200")
+         FROM work_items w LEFT JOIN model_jobs m ON m.task_id=w.id LEFT JOIN model_schedule s ON s.task_id=w.id ORDER BY status IN ('draft','queued','running','waiting') DESC,updated DESC,w.rowid DESC LIMIT 200").bind(now).bind(now-300)
         .fetch_all(s.db.pool()).await.map_err(DbError::from)?;
     Ok(Json(
         json!({"models":models,"runners":runners,"delegates":workers,"tasks":rows.into_iter().map(task).collect::<Vec<_>>()}),
@@ -177,6 +199,7 @@ struct NewTask {
     role: Option<String>,
     #[serde(default)]
     depends_on: Vec<String>,
+    not_before: Option<i64>,
 }
 
 fn valid(text: &str, max: usize) -> bool {
@@ -224,6 +247,14 @@ async fn create(
         return Err(AuthError::BadRequest(
             "Select a valid model role and up to eight distinct inputs. Review requires an input."
                 .into(),
+        ));
+    }
+    if input
+        .not_before
+        .is_some_and(|due| role.is_none() || due <= now || due > now + 30 * 86400)
+    {
+        return Err(AuthError::BadRequest(
+            "Choose a future AI task start within 30 days.".into(),
         ));
     }
     let mut target = None;
@@ -278,6 +309,14 @@ async fn create(
             .execute(&mut *tx)
             .await
             .map_err(DbError::from)?;
+        if let Some(due) = input.not_before {
+            sqlx::query("INSERT INTO model_schedule VALUES(?,?)")
+                .bind(id)
+                .bind(due)
+                .execute(&mut *tx)
+                .await
+                .map_err(DbError::from)?;
+        }
         for parent in &input.depends_on {
             let inserted=sqlx::query("INSERT INTO job_inputs SELECT ?,id FROM work_items WHERE id=? AND id<>?
                 AND status NOT IN ('failed','cancelled') AND (?<>'review' OR ? IS NULL OR assignee IS NOT ?)")
@@ -287,6 +326,8 @@ async fn create(
                 return Err(changed());
             }
         }
+        created["not_before"] = json!(input.not_before);
+        created["scheduled"] = json!(input.not_before.is_some());
         created["role"] = json!(role);
         created["target"] = json!(target);
         created["depends_on"] = json!(input.depends_on);
@@ -318,6 +359,7 @@ async fn create(
 enum Edit {
     Assign { revision: i64, assignee: String },
     Cancel { revision: i64 },
+    Requeue { revision: i64 },
 }
 
 async fn edit(
@@ -332,6 +374,11 @@ async fn edit(
             "UPDATE work_items SET assignee=?,status='queued',revision=revision+1,updated=?
             WHERE id=? AND revision=? AND status IN ('draft','queued') AND NOT EXISTS (SELECT 1 FROM isolated_jobs WHERE task_id=id) AND EXISTS(SELECT 1 FROM delegates WHERE name=? AND expires>? AND name NOT IN (SELECT name FROM model_roles))")
             .bind(&assignee).bind(now).bind(id).bind(revision).bind(&assignee).bind(now).execute(s.db.pool()).await,
+        Edit::Requeue { revision } => sqlx::query(
+            "UPDATE work_items SET status='waiting',assignee=NULL,result='',updated=?,revision=revision+1
+             WHERE id=? AND revision=? AND status='running' AND updated<=?
+             AND EXISTS(SELECT 1 FROM model_jobs WHERE task_id=id)")
+            .bind(now).bind(id).bind(revision).bind(now-300).execute(s.db.pool()).await,
         Edit::Cancel { revision } => sqlx::query(
             "UPDATE work_items SET status='cancelled',revision=revision+1,updated=? WHERE id=? AND revision=? AND status IN ('draft','queued','running','waiting')")
             .bind(now).bind(id).bind(revision).execute(s.db.pool()).await,
@@ -475,11 +522,19 @@ async fn next_model_job(
     .await
     .map_err(DbError::from)?
     .ok_or_else(|| AuthError::Unauthorized("Active worker role required".into()))?;
+    sqlx::query(
+        "INSERT INTO model_polls VALUES(?,?) ON CONFLICT(name) DO UPDATE SET seen=excluded.seen",
+    )
+    .bind(&name)
+    .bind(now)
+    .execute(&mut *tx)
+    .await
+    .map_err(DbError::from)?;
     let row = sqlx::query(
         "UPDATE work_items SET status='running',assignee=?,updated=?,revision=revision+1
          WHERE id=(
            SELECT w.id FROM work_items w JOIN model_jobs j ON j.task_id=w.id
-           WHERE w.status='waiting' AND j.role=? AND (j.target IS NULL OR j.target=?)
+           WHERE w.status='waiting' AND NOT EXISTS(SELECT 1 FROM model_schedule WHERE task_id=w.id AND due>?) AND j.role=? AND (j.target IS NULL OR j.target=?)
              AND NOT EXISTS (SELECT 1 FROM work_items WHERE assignee=? AND status='running')
              AND NOT EXISTS (
                SELECT 1 FROM job_inputs i LEFT JOIN work_items p ON i.source=p.id
@@ -489,6 +544,7 @@ async fn next_model_job(
          ) RETURNING *",
     )
     .bind(&name)
+    .bind(now)
     .bind(now)
     .bind(&request.role)
     .bind(&name)

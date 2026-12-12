@@ -902,6 +902,64 @@ async fn delegation_without_devices_is_scoped_and_replay_safe() {
             .iter()
             .any(|t| t["title"] == "Later" && t["blocked"] == true)
     );
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let mut scheduled = json!({"title":"Scheduled","instructions":"Check","role":"analysis","assignee":"alpha","not_before":now+3600});
+    let (code, run) = call("/api/tasks", "owner", scheduled.clone()).await;
+    assert_eq!(code, 200);
+    assert_eq!(run["scheduled"], true);
+    scheduled["not_before"] = json!(now + 31 * 86400);
+    assert_eq!(call("/api/tasks", "owner", scheduled).await.0, 400);
+    let next = "/api/delegate/next";
+    assert!(call(next, &a, json!({"role":"analysis"})).await.1["task"].is_null());
+    let board = call("/api/tasks", "owner", Value::Null).await.1;
+    assert_eq!(board["models"][0]["state"], "Recently polled");
+    assert_eq!(board["tasks"][0]["scheduled"], true);
+    sqlx::query("UPDATE model_schedule SET due=0")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert!(call(next, &b, json!({"role":"analysis"})).await.1["task"].is_null());
+    let (_, claim) = call(next, &a, json!({"role":"analysis"})).await;
+    assert_eq!(claim["task"]["id"], run["id"]);
+    let id = run["id"].as_str().unwrap();
+    let edit = format!("/api/tasks/{id}");
+    let retry = json!({"action":"requeue","revision":1});
+    assert_eq!(call(&edit, "owner", retry.clone()).await.0, 409);
+    sqlx::query("UPDATE work_items SET updated=0 WHERE id=?")
+        .bind(id)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    let board = call("/api/tasks", "owner", Value::Null).await.1;
+    assert_eq!(board["models"][0]["state"], "Stalled");
+    assert!(
+        board["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["id"] == id && t["stalled"] == true)
+    );
+    assert_eq!(call(&edit, &a, retry.clone()).await.0, 401);
+    assert_eq!(call(&edit, "owner", retry.clone()).await.0, 204);
+    assert_eq!(call(&edit, "owner", retry).await.0, 409);
+    assert!(call(next, &b, json!({"role":"analysis"})).await.1["task"].is_null());
+    assert_eq!(
+        call(next, &a, json!({"role":"analysis"})).await.1["task"]["revision"],
+        3
+    );
+    assert_eq!(
+        call(
+            &format!("/api/delegate/{id}"),
+            &a,
+            json!({"status":"completed","revision":1,"result":"late"})
+        )
+        .await
+        .0,
+        409
+    );
     db.insert_test_passkey("key", "synthetic", "mock", "{}")
         .await
         .unwrap();

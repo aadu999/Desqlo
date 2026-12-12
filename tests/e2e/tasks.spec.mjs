@@ -108,6 +108,15 @@ test("create and delegate a task without any devices", async ({page}) => {
     };
     await page.reload();
     await expect(page.locator(".tasks summary")).toContainText("active");
+    await expect(page.locator(".worker-presence")).toContainText("first · analysis · No recent poll");
+    await page.getByRole("button",{name:"New task"}).click();
+    await dialog.getByLabel("Title").fill("Scheduled analysis");
+    await dialog.getByLabel("Instructions").fill("Wait for tomorrow.");
+    await dialog.getByLabel("Execution").selectOption({label:"AI analysis · Automatic"});
+    const later = new Date(Date.now()+86400000);
+    await dialog.getByLabel("Earliest start").fill(new Date(later.getTime()-later.getTimezoneOffset()*60000).toISOString().slice(0,16));
+    await dialog.getByRole("button",{name:"Create task"}).click();
+    await expect(row.locator(".task-state")).toHaveText("scheduled");
     for (const title of ["Risk assessment","Coverage plan","Independent review"]) {
       await page.getByRole("button",{name:"New task"}).click();
       await dialog.getByLabel("Title").fill(title);
@@ -118,6 +127,7 @@ test("create and delegate a task without any devices", async ({page}) => {
         await dialog.getByRole("checkbox",{name:/Risk assessment/}).check();
         await dialog.getByRole("checkbox",{name:/Coverage plan/}).check();
         if (process.env.DESQLO_DOCS_CAPTURE === "1") {
+          await page.setViewportSize({width:1280,height:1050});
           await dialog.screenshot({path:path.join(root,"docs/images/review-task.png")});
         }
       }
@@ -129,6 +139,7 @@ test("create and delegate a task without any devices", async ({page}) => {
     const parallel = Promise.all([run("first"),run("second")]);
     try {
       await expect.poll(()=>received.length).toBe(2);
+      await expect(page.locator(".worker-presence")).toContainText("first · analysis · Busy");
       await expect(page.getByText("Preparing analysis",{exact:false})).toHaveCount(2);
     } finally {
       release();

@@ -662,3 +662,5 @@ body.mobile-fullscreen .desktop-stage.fullscreen {
 .task-output:not(:empty) { border-inline-start: 3px solid #69e3c2; padding-inline-start: 12px; }
 .task-output:empty { display: none; }
 .task-state.approved { color: var(--ok); }
+.task-state.stalled { color: var(--warn); }
+.task-state.scheduled { color: #8cbaff; }

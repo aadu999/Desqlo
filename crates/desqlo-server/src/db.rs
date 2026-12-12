@@ -223,6 +223,14 @@ impl Database {
                 task_id TEXT PRIMARY KEY REFERENCES work_items(id) ON DELETE CASCADE,
                 role TEXT NOT NULL, target TEXT
             );
+            CREATE TABLE IF NOT EXISTS model_polls (
+                name TEXT PRIMARY KEY REFERENCES model_roles(name) ON DELETE CASCADE,
+                seen INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS model_schedule (
+                task_id TEXT PRIMARY KEY REFERENCES model_jobs(task_id) ON DELETE CASCADE,
+                due INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS job_inputs (
                 task_id TEXT NOT NULL REFERENCES model_jobs(task_id) ON DELETE CASCADE,
                 source TEXT NOT NULL,
