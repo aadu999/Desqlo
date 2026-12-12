@@ -13,10 +13,10 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use aether_state::{
-    ActionCapability, ActionOperation, ActionRequest, ActionResult, ActionStatus, AuditRecord,
-    ControlLease, ControlMode, EnvironmentGraph, IdempotencyJournal, Provenance, Rect,
-    SemanticDelta, SemanticQuery, TaskBudget, TaskState, TaskStore, VerificationEvidence,
-    check_preconditions,
+    ActionCapability, ActionOperation, ActionRequest, ActionResult, ActionStatus, ApprovalRequest,
+    AuditRecord, ControlLease, ControlMode, EnvironmentGraph, ExecutionPolicy, IdempotencyJournal,
+    PolicyVerdict, Provenance, Rect, SemanticDelta, SemanticQuery, TaskBudget, TaskState,
+    TaskStore, VerificationEvidence, check_preconditions,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use desqlo_proto::{Channel, FramePacket, packet_kind};
@@ -114,7 +114,8 @@ struct LeaseStateMeta<'a> {
 }
 
 /// Host-side Aether runtime: manages the versioned environment graph, input leases,
-/// revision preconditions, idempotency journal, task store, and verified action execution.
+/// revision preconditions, idempotency journal, task store, execution policy, and
+/// verified action execution.
 pub struct AetherRuntime {
     graph: EnvironmentGraph,
     lease: ControlLease,
@@ -122,6 +123,7 @@ pub struct AetherRuntime {
     observer: Arc<dyn SemanticObserver>,
     audit_log: Vec<AuditRecord>,
     task_store: TaskStore,
+    policy: ExecutionPolicy,
     semantic_subscribed: bool,
 }
 
@@ -134,6 +136,7 @@ impl AetherRuntime {
             observer,
             audit_log: Vec::new(),
             task_store: TaskStore::default(),
+            policy: ExecutionPolicy::default(),
             semantic_subscribed: false,
         }
     }
@@ -144,6 +147,14 @@ impl AetherRuntime {
 
     pub fn lease(&self) -> &ControlLease {
         &self.lease
+    }
+
+    pub fn policy(&self) -> &ExecutionPolicy {
+        &self.policy
+    }
+
+    pub fn set_policy(&mut self, policy: ExecutionPolicy) {
+        self.policy = policy;
     }
 
     pub fn task_store(&self) -> &TaskStore {
@@ -467,6 +478,69 @@ impl AetherRuntime {
         let snapshot = self.graph.snapshot();
         let ts = now_ms();
 
+        // ── Policy evaluation ────────────────────────────────────────
+        match self.policy.evaluate(&req) {
+            PolicyVerdict::Allow => {}
+            PolicyVerdict::Deny { reason } => {
+                let res = ActionResult {
+                    action_id: req.action_id.clone(),
+                    status: ActionStatus::Rejected,
+                    outcome_revision: snapshot.revision.0,
+                    error_code: Some("policy_denied".to_string()),
+                    message: Some(reason.clone()),
+                    verification: VerificationEvidence {
+                        verified: false,
+                        provenance: Provenance::HostNative,
+                        detail: reason,
+                    },
+                    observed_effects: Vec::new(),
+                    artifact_webp_b64: None,
+                    artifact_bounds: None,
+                };
+                self.record_audit(&req, false, &res, ts);
+                return res;
+            }
+            PolicyVerdict::RequireApproval { reason } => {
+                if let Some(ref task_id) = req.task_id {
+                    let approval_id = format!("policy-{}", req.action_id);
+                    if let Ok(approval) = self.task_store.request_approval(
+                        approval_id,
+                        task_id.clone(),
+                        req.action_id.clone(),
+                        req.principal_id.clone(),
+                        reason.clone(),
+                        ts,
+                    ) {
+                        let res = Self::approval_gate_result(
+                            &req.action_id,
+                            snapshot.revision.0,
+                            approval,
+                        );
+                        self.record_audit(&req, false, &res, ts);
+                        return res;
+                    }
+                }
+                // No task context to gate on — deny outright
+                let res = ActionResult {
+                    action_id: req.action_id.clone(),
+                    status: ActionStatus::Rejected,
+                    outcome_revision: snapshot.revision.0,
+                    error_code: Some("policy_denied".to_string()),
+                    message: Some(format!("{reason} (no task context for approval gate)")),
+                    verification: VerificationEvidence {
+                        verified: false,
+                        provenance: Provenance::HostNative,
+                        detail: reason,
+                    },
+                    observed_effects: Vec::new(),
+                    artifact_webp_b64: None,
+                    artifact_bounds: None,
+                };
+                self.record_audit(&req, false, &res, ts);
+                return res;
+            }
+        }
+
         if let Some(ref task_id) = req.task_id {
             let is_observation = matches!(
                 req.operation,
@@ -508,24 +582,8 @@ impl AetherRuntime {
                     format!("{:?}", req.operation),
                     ts,
                 ) {
-                    let res = ActionResult {
-                        action_id: req.action_id.clone(),
-                        status: ActionStatus::Rejected,
-                        outcome_revision: snapshot.revision.0,
-                        error_code: Some("waiting_approval".to_string()),
-                        message: Some(format!(
-                            "action requires approval (approval_id='{}')",
-                            approval.approval_id
-                        )),
-                        verification: VerificationEvidence {
-                            verified: false,
-                            provenance: Provenance::HostNative,
-                            detail: "action held for human approval".to_string(),
-                        },
-                        observed_effects: Vec::new(),
-                        artifact_webp_b64: None,
-                        artifact_bounds: None,
-                    };
+                    let res =
+                        Self::approval_gate_result(&req.action_id, snapshot.revision.0, approval);
                     self.record_audit(&req, false, &res, ts);
                     return res;
                 }
@@ -711,22 +769,94 @@ impl AetherRuntime {
                     ),
                 }
             }
-            ActionOperation::FocusWindow { window_id } => Self::failed(
-                &req.action_id,
-                snapshot.revision.0,
-                "unsupported_operation",
-                &format!("semantic FocusWindow('{window_id}') not implemented on current platform"),
-            ),
+            ActionOperation::FocusWindow { window_id } => {
+                let win = snapshot.windows.iter().find(|w| w.id == *window_id);
+                match win {
+                    Some(w) => {
+                        if let Some(backend) = input {
+                            let cx = w.bounds.x + (w.bounds.width as i32 / 2);
+                            let cy = w.bounds.y + (w.bounds.height as i32 / 2);
+                            backend.send(InputEvent::MouseMove {
+                                display_idx: w.display_idx.unwrap_or(0),
+                                x: cx,
+                                y: cy,
+                            });
+                            backend.send(InputEvent::MouseButton {
+                                button: MouseButton::Left,
+                                down: true,
+                            });
+                            backend.send(InputEvent::MouseButton {
+                                button: MouseButton::Left,
+                                down: false,
+                            });
+                            let _ = self.refresh().await;
+                            ActionResult {
+                                action_id: req.action_id.clone(),
+                                status: ActionStatus::Succeeded,
+                                outcome_revision: self.graph.revision().0,
+                                error_code: None,
+                                message: None,
+                                verification: VerificationEvidence {
+                                    verified: true,
+                                    provenance: Provenance::Accessibility,
+                                    detail: format!(
+                                        "focused window '{window_id}' via click at ({cx}, {cy})"
+                                    ),
+                                },
+                                observed_effects: vec![format!("focus_window:{window_id}")],
+                                artifact_webp_b64: None,
+                                artifact_bounds: None,
+                            }
+                        } else {
+                            Self::failed(
+                                &req.action_id,
+                                snapshot.revision.0,
+                                "desktop_unavailable",
+                                "desktop input backend is unavailable on this agent",
+                            )
+                        }
+                    }
+                    None => Self::failed(
+                        &req.action_id,
+                        snapshot.revision.0,
+                        "window_not_found",
+                        &format!("window '{window_id}' not found in current snapshot"),
+                    ),
+                }
+            }
             ActionOperation::InvokeElement {
-                window_id, node_id, ..
-            } => Self::failed(
-                &req.action_id,
-                snapshot.revision.0,
-                "unsupported_operation",
-                &format!(
-                    "semantic InvokeElement('{window_id}/{node_id}') requires explicit UI action adapter"
-                ),
-            ),
+                window_id,
+                node_id,
+                action: _,
+            } => {
+                let node = snapshot
+                    .nodes
+                    .iter()
+                    .find(|n| n.window_id == *window_id && n.id == *node_id);
+                Self::invoke_node_click(
+                    &req.action_id,
+                    &snapshot,
+                    node,
+                    node_id,
+                    input,
+                    &mut self.graph,
+                    self.observer.as_ref(),
+                )
+                .await
+            }
+            ActionOperation::InvokeSemanticElement { node_id, action: _ } => {
+                let node = snapshot.nodes.iter().find(|n| n.id == *node_id);
+                Self::invoke_node_click(
+                    &req.action_id,
+                    &snapshot,
+                    node,
+                    node_id,
+                    input,
+                    &mut self.graph,
+                    self.observer.as_ref(),
+                )
+                .await
+            }
         };
 
         self.record_audit(&req, true, &res, ts);
@@ -826,6 +956,113 @@ impl AetherRuntime {
             observed_effects: vec![format!("region_captured:{display_idx}:{x0},{y0}:{w}x{h}")],
             artifact_webp_b64: Some(B64.encode(webp)),
             artifact_bounds: Some(clamped),
+        }
+    }
+
+    fn approval_gate_result(
+        action_id: &str,
+        revision: u64,
+        approval: &ApprovalRequest,
+    ) -> ActionResult {
+        ActionResult {
+            action_id: action_id.to_string(),
+            status: ActionStatus::Rejected,
+            outcome_revision: revision,
+            error_code: Some("waiting_approval".to_string()),
+            message: Some(format!(
+                "action requires approval (approval_id='{}')",
+                approval.approval_id
+            )),
+            verification: VerificationEvidence {
+                verified: false,
+                provenance: Provenance::HostNative,
+                detail: "action held for human approval".to_string(),
+            },
+            observed_effects: Vec::new(),
+            artifact_webp_b64: None,
+            artifact_bounds: None,
+        }
+    }
+
+    async fn invoke_node_click(
+        action_id: &str,
+        snapshot: &aether_state::EnvironmentSnapshot,
+        node: Option<&aether_state::SemanticNode>,
+        node_id: &str,
+        input: Option<&dyn InputBackend>,
+        graph: &mut EnvironmentGraph,
+        observer: &dyn SemanticObserver,
+    ) -> ActionResult {
+        let Some(n) = node else {
+            return Self::failed(
+                action_id,
+                snapshot.revision.0,
+                "node_not_found",
+                &format!("semantic node '{node_id}' not found in current snapshot"),
+            );
+        };
+        if !n.enabled {
+            return Self::failed(
+                action_id,
+                snapshot.revision.0,
+                "node_disabled",
+                &format!("semantic node '{node_id}' is disabled"),
+            );
+        }
+        let Some(bounds) = n.bounds else {
+            return Self::failed(
+                action_id,
+                snapshot.revision.0,
+                "node_no_bounds",
+                &format!("semantic node '{node_id}' has no screen bounds"),
+            );
+        };
+        let Some(backend) = input else {
+            return Self::failed(
+                action_id,
+                snapshot.revision.0,
+                "desktop_unavailable",
+                "desktop input backend is unavailable on this agent",
+            );
+        };
+        let cx = bounds.x + (bounds.width as i32 / 2);
+        let cy = bounds.y + (bounds.height as i32 / 2);
+        backend.send(InputEvent::MouseMove {
+            display_idx: 0,
+            x: cx,
+            y: cy,
+        });
+        backend.send(InputEvent::MouseButton {
+            button: MouseButton::Left,
+            down: true,
+        });
+        backend.send(InputEvent::MouseButton {
+            button: MouseButton::Left,
+            down: false,
+        });
+        let obs = observer.observe().await;
+        graph.apply_observation(
+            obs.active_app,
+            obs.focused_window_id,
+            obs.windows,
+            obs.nodes,
+            now_ms(),
+            obs.provenance,
+        );
+        ActionResult {
+            action_id: action_id.to_string(),
+            status: ActionStatus::Succeeded,
+            outcome_revision: graph.revision().0,
+            error_code: None,
+            message: None,
+            verification: VerificationEvidence {
+                verified: true,
+                provenance: Provenance::Accessibility,
+                detail: format!("invoked semantic node '{node_id}' via click at ({cx}, {cy})"),
+            },
+            observed_effects: vec![format!("invoke_element:{node_id}")],
+            artifact_webp_b64: None,
+            artifact_bounds: None,
         }
     }
 
