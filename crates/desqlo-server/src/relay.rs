@@ -116,16 +116,18 @@ fn wire_session_id(msg: &RelayWireMsg) -> Option<&str> {
 /// All methods are non-blocking: relay loops never wait on another peer's queue.
 pub struct AgentConnection {
     pub conn_id: Uuid,
+    fingerprint: String,
     pub to_agent: mpsc::Sender<RelayWireMsg>,
     active_viewer: Mutex<Option<ActiveViewer>>,
     shutdown_tx: watch::Sender<bool>,
 }
 
 impl AgentConnection {
-    fn new(conn_id: Uuid, to_agent: mpsc::Sender<RelayWireMsg>) -> Self {
+    fn new(conn_id: Uuid, fingerprint: String, to_agent: mpsc::Sender<RelayWireMsg>) -> Self {
         let (shutdown_tx, _) = watch::channel(false);
         Self {
             conn_id,
+            fingerprint,
             to_agent,
             active_viewer: Mutex::new(None),
             shutdown_tx,
@@ -151,7 +153,11 @@ impl AgentConnection {
         tx: mpsc::Sender<RelayWireMsg>,
         evict_tx: oneshot::Sender<ViewerEviction>,
     ) -> Option<ActiveViewer> {
-        self.lock_viewer().replace(ActiveViewer {
+        let mut current = self.lock_viewer();
+        if *self.shutdown_tx.borrow() {
+            return None; // dropping evict_tx also terminates a racing upgrade
+        }
+        current.replace(ActiveViewer {
             viewer_id,
             tx,
             evict_tx,
@@ -324,6 +330,10 @@ pub fn build_relay_router(state: AppState) -> Router {
     Router::new()
         .route("/ws/agent", get(ws_agent_handler))
         .route("/ws/viewer/{device_id}", get(ws_viewer_handler))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::auth::check_origin,
+        ))
         .with_state(state)
 }
 
@@ -350,8 +360,12 @@ async fn ws_viewer_handler(
         return Err(stepup_required());
     }
 
-    if state.db.get_device(&device_id).await?.is_none() {
-        return Err(AuthError::NotFound("device not found".to_string()));
+    match state.db.get_device(&device_id).await? {
+        None => return Err(AuthError::NotFound("device not found".into())),
+        Some(device) if device.quarantined => {
+            return Err(AuthError::Forbidden("device quarantined".into()));
+        }
+        _ => {}
     }
 
     let agent_conn = state
@@ -362,18 +376,61 @@ async fn ws_viewer_handler(
 
     // Sliding step-up: a viewer admitted under a valid grant extends it on connect and again
     // when the connection ends, so brief reconnects during long sessions don't re-prompt.
-    let sliding_session = (stepup == StepupStatus::Granted).then_some(session.session_id);
-    if let Some(sid) = &sliding_session {
-        refresh_stepup_grant(&state, sid).await;
+    let sid = session.session_id;
+    let logouts = state.logouts.subscribe();
+    // Close the gap between cookie extraction and subscribing to logout.
+    if state
+        .db
+        .get_valid_session(&sid, unix_now_secs())
+        .await?
+        .is_none()
+    {
+        return Err(AuthError::Unauthorized("session expired".into()));
+    }
+    if stepup == StepupStatus::Granted {
+        refresh_stepup_grant(&state, &sid).await;
     }
 
-    let queue_capacity = state.limits.viewer_queue_capacity;
-    Ok(ws.on_upgrade(move |socket| async move {
-        handle_viewer_socket(agent_conn, socket, queue_capacity).await;
-        if let Some(sid) = sliding_session {
-            refresh_stepup_grant(&state, &sid).await;
+    Ok(ws
+        .max_frame_size(1024 * 1024)
+        .max_message_size(1024 * 1024)
+        .on_upgrade(move |socket| async move {
+            let revoked = wait_for_revocation(&state, &sid, logouts);
+            handle_viewer_socket(
+                agent_conn,
+                socket,
+                state.limits.viewer_queue_capacity,
+                revoked,
+            )
+            .await;
+            if stepup == StepupStatus::Granted {
+                refresh_stepup_grant(&state, &sid).await;
+            }
+        }))
+}
+
+/// Check absolute expiry and out-of-process revocations even on idle sockets.
+/// A missed logout event or unavailable database must fail closed.
+async fn wait_for_revocation(
+    state: &AppState,
+    sid: &str,
+    mut logouts: tokio::sync::broadcast::Receiver<String>,
+) {
+    let mut checks = tokio::time::interval(Duration::from_secs(1));
+    loop {
+        tokio::select! {
+            result = logouts.recv() => match result {
+                Ok(id) if id != sid => continue,
+                _ => return,
+            },
+            _ = checks.tick() => {
+                let valid = state.db.get_valid_session(sid, unix_now_secs());
+                if !matches!(tokio::time::timeout(Duration::from_secs(1), valid).await, Ok(Ok(Some(_)))) {
+                    return;
+                }
+            }
         }
-    }))
+    }
 }
 
 /// Serializes a relay message into a WebSocket frame, or `None` if it cannot be represented
@@ -527,6 +584,22 @@ async fn authenticate_agent(
     ))
 }
 
+pub(crate) fn quarantine_key(state: &AppState, fingerprint: &str) {
+    let ids: Vec<_> = state
+        .live_agents
+        .iter()
+        .filter(|entry| entry.fingerprint == fingerprint)
+        .map(|entry| entry.key().clone())
+        .collect();
+    for id in ids {
+        if let Some((_, conn)) = state.live_agents.remove(&id) {
+            conn.signal_shutdown();
+            conn.close_active_viewer("device quarantined");
+            state.online_devices.remove(&id);
+        }
+    }
+}
+
 async fn handle_agent_socket(state: AppState, socket: WebSocket) {
     let (mut ws_tx, mut ws_rx) = socket.split();
 
@@ -539,7 +612,20 @@ async fn handle_agent_socket(state: AppState, socket: WebSocket) {
     let conn_id = Uuid::new_v4();
     let (to_agent_tx, mut to_agent_rx) =
         mpsc::channel::<RelayWireMsg>(state.limits.agent_queue_capacity);
-    let conn = Arc::new(AgentConnection::new(conn_id, to_agent_tx));
+    let admission = state.device_admission.lock().await;
+    let Ok(Some(device)) = state.db.get_device(&device_id).await else {
+        return;
+    };
+    if device.quarantined {
+        drop(admission);
+        close_with_reason(&mut ws_tx, CLOSE_POLICY, "device quarantined").await;
+        return;
+    }
+    let conn = Arc::new(AgentConnection::new(
+        conn_id,
+        device.fingerprint,
+        to_agent_tx,
+    ));
     let mut shutdown_rx = conn.subscribe_shutdown();
 
     if let Some(old_conn) = state.live_agents.insert(device_id.clone(), conn.clone()) {
@@ -549,13 +635,14 @@ async fn handle_agent_socket(state: AppState, socket: WebSocket) {
     state
         .online_devices
         .insert(device_id.clone(), initial_status);
+    drop(admission);
 
     loop {
         tokio::select! {
             biased;
             changed = shutdown_rx.changed() => {
                 if changed.is_err() || *shutdown_rx.borrow() {
-                    close_with_reason(&mut ws_tx, 4000, "superseded by newer agent connection").await;
+                    close_with_reason(&mut ws_tx, 4000, "device access ended").await;
                     break;
                 }
             }
@@ -563,8 +650,10 @@ async fn handle_agent_socket(state: AppState, socket: WebSocket) {
                 let Some(msg) = outbound else {
                     break;
                 };
-                if send_wire_msg(&mut ws_tx, &msg).await.is_err() {
-                    break;
+                tokio::select! {
+                    biased;
+                    _ = shutdown_rx.changed() => break,
+                    result = send_wire_msg(&mut ws_tx, &msg) => if result.is_err() {break;}
                 }
             }
             inbound = ws_rx.next() => {
@@ -628,6 +717,7 @@ async fn handle_agent_socket(state: AppState, socket: WebSocket) {
         }
     }
 
+    let _admission = state.device_admission.lock().await;
     let removed = state
         .live_agents
         .remove_if(&device_id, |_, current| current.conn_id == conn_id);
@@ -711,6 +801,7 @@ async fn handle_viewer_socket(
     agent_conn: Arc<AgentConnection>,
     socket: WebSocket,
     queue_capacity: usize,
+    revoked: impl Future<Output = ()>,
 ) {
     let (mut ws_tx, mut ws_rx) = socket.split();
     let viewer_id = Uuid::new_v4();
@@ -727,92 +818,107 @@ async fn handle_viewer_socket(
         }
     }
 
-    loop {
-        // `evict_rx` is polled at most until it first completes; every path that observes it
-        // breaks out of the loop.
-        let step = tokio::select! {
-            biased;
-            eviction = &mut evict_rx => ViewerStep::Evicted(eviction.ok()),
-            outbound = to_viewer_rx.recv() => ViewerStep::Outbound(outbound),
-            inbound = ws_rx.next() => ViewerStep::Inbound(inbound),
-        };
+    // Race the entire pump so a stalled send cannot delay session teardown.
+    let pump = async {
+        loop {
+            // `evict_rx` is polled at most until it first completes; every path that observes it
+            // breaks out of the loop.
+            let step = tokio::select! {
+                biased;
+                eviction = &mut evict_rx => ViewerStep::Evicted(eviction.ok()),
+                outbound = to_viewer_rx.recv() => ViewerStep::Outbound(outbound),
+                inbound = ws_rx.next() => ViewerStep::Inbound(inbound),
+            };
 
-        match step {
-            ViewerStep::Evicted(eviction) => {
-                if let Some(eviction) = eviction {
-                    deliver_eviction(&mut ws_tx, eviction).await;
-                }
-                break;
-            }
-            ViewerStep::Outbound(None) => break,
-            ViewerStep::Outbound(Some(msg)) => {
-                // A stalled viewer socket must still observe eviction promptly.
-                let interrupted = tokio::select! {
-                    biased;
-                    eviction = &mut evict_rx => Some(eviction.ok()),
-                    sent = send_wire_msg(&mut ws_tx, &msg) => {
-                        if sent.is_err() {
-                            break;
-                        }
-                        None
-                    }
-                };
-                if let Some(eviction) = interrupted {
+            match step {
+                ViewerStep::Evicted(eviction) => {
                     if let Some(eviction) = eviction {
                         deliver_eviction(&mut ws_tx, eviction).await;
                     }
                     break;
                 }
-            }
-            ViewerStep::Inbound(inbound) => match inbound {
-                Some(Ok(Message::Ping(payload))) => {
-                    if ws_tx.send(Message::Pong(payload)).await.is_err() {
+                ViewerStep::Outbound(None) => break,
+                ViewerStep::Outbound(Some(msg)) => {
+                    // A stalled viewer socket must still observe eviction promptly.
+                    let interrupted = tokio::select! {
+                        biased;
+                        eviction = &mut evict_rx => Some(eviction.ok()),
+                        sent = send_wire_msg(&mut ws_tx, &msg) => {
+                            if sent.is_err() {
+                                break;
+                            }
+                            None
+                        }
+                    };
+                    if let Some(eviction) = interrupted {
+                        if let Some(eviction) = eviction {
+                            deliver_eviction(&mut ws_tx, eviction).await;
+                        }
                         break;
                     }
                 }
-                Some(Ok(Message::Pong(_))) => {}
-                Some(Ok(msg)) => {
-                    let wire = match decode_wire_msg(msg) {
-                        Ok(Some(w)) => w,
-                        Ok(None) => continue,
-                        Err(()) => break,
-                    };
-                    match handle_viewer_wire(&agent_conn, viewer_id, wire) {
-                        Ok(None) => {}
-                        Ok(Some(reply)) => {
-                            if send_wire_msg(&mut ws_tx, &reply).await.is_err() {
-                                break;
-                            }
-                        }
-                        Err(ViewerFault::Inactive) => {
-                            if let Ok(eviction) = evict_rx.try_recv() {
-                                deliver_eviction(&mut ws_tx, eviction).await;
-                            }
-                            break;
-                        }
-                        Err(ViewerFault::Policy(reason)) => {
-                            close_with_reason(&mut ws_tx, CLOSE_POLICY, reason).await;
-                            break;
-                        }
-                        Err(ViewerFault::AgentBusy) => {
-                            close_with_reason(&mut ws_tx, CLOSE_TRY_AGAIN_LATER, "agent busy")
-                                .await;
-                            break;
-                        }
-                        Err(ViewerFault::AgentGone) => {
-                            close_with_reason(&mut ws_tx, CLOSE_GOING_AWAY, "agent disconnected")
-                                .await;
+                ViewerStep::Inbound(inbound) => match inbound {
+                    Some(Ok(Message::Ping(payload))) => {
+                        if ws_tx.send(Message::Pong(payload)).await.is_err() {
                             break;
                         }
                     }
-                }
-                Some(Err(_)) | None => break,
-            },
+                    Some(Ok(Message::Pong(_))) => {}
+                    Some(Ok(msg)) => {
+                        let wire = match decode_wire_msg(msg) {
+                            Ok(Some(w)) => w,
+                            Ok(None) => continue,
+                            Err(()) => break,
+                        };
+                        match handle_viewer_wire(&agent_conn, viewer_id, wire) {
+                            Ok(None) => {}
+                            Ok(Some(reply)) => {
+                                if send_wire_msg(&mut ws_tx, &reply).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Err(ViewerFault::Inactive) => {
+                                if let Ok(eviction) = evict_rx.try_recv() {
+                                    deliver_eviction(&mut ws_tx, eviction).await;
+                                }
+                                break;
+                            }
+                            Err(ViewerFault::Policy(reason)) => {
+                                close_with_reason(&mut ws_tx, CLOSE_POLICY, reason).await;
+                                break;
+                            }
+                            Err(ViewerFault::AgentBusy) => {
+                                close_with_reason(&mut ws_tx, CLOSE_TRY_AGAIN_LATER, "agent busy")
+                                    .await;
+                                break;
+                            }
+                            Err(ViewerFault::AgentGone) => {
+                                close_with_reason(
+                                    &mut ws_tx,
+                                    CLOSE_GOING_AWAY,
+                                    "agent disconnected",
+                                )
+                                .await;
+                                break;
+                            }
+                        }
+                    }
+                    Some(Err(_)) | None => break,
+                },
+            }
         }
-    }
+    };
+    let invalid = tokio::select! {
+        biased;
+        _ = revoked => true,
+        _ = pump => false,
+    };
 
     if let Some(open_sid) = agent_conn.remove_viewer_if_active(viewer_id) {
         agent_conn.notify_agent_session_closed(open_sid, "viewer disconnected");
+    }
+    if invalid {
+        close_with_reason(&mut ws_tx, CLOSE_POLICY, "session ended").await;
     }
 }
 
@@ -854,6 +960,19 @@ fn asset_response(path: &str, bytes: Vec<u8>) -> Response {
     response
         .headers_mut()
         .insert(header::CONTENT_TYPE, content_type);
+    let headers = response.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
+    ));
     if path == "index.html" {
         response
             .headers_mut()

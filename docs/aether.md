@@ -24,11 +24,13 @@ Desqlo Aether extends the self-hosted Desqlo gateway and agent so both humans an
 
 ## Safety & Collaboration Model
 
+Read [Aether Guard](aether-guard.md) before upgrading. Observer is the default. The following controls operate within one session. Raw operator channels bypass task budgets and leases.
+
 1. **Human precedence (`HUMAN_TAKEOVER`)**: any direct human keyboard/mouse activity on `Channel::Input` or an explicit takeover frame immediately revokes an `AgentOnly` lease, sends `ReleaseAll`, and rejects subsequent agent desktop actions with `LeaseDenied`.
-2. **Execution Governance (`ExecutionPolicy`)**: evaluates every `ActionRequest` before budget/execution—enforcing `allowed_capabilities`, filesystem `allowed_roots`, `blocked_command_prefixes`, and automatic `RequireApproval` gates for destructive operations.
-3. **Precondition gating**: actions can assert `expected_revision`, `FocusedWindowId`, or `ElementEnabled` against a fresh host observation so stale screenshots/coordinates cannot click a newly opened dialog.
-4. **Bounded idempotency**: `ACTION_REQUEST` carries an `idempotency_key`; retries within the bounded 512-entry FIFO `IdempotencyJournal` replay the prior `ActionResult` without re-executing side effects.
-5. **Degraded mode**: on headless Linux (`--no-default-features`), Raspberry Pi CLI nodes, or macOS (where AT-SPI is absent), `SemanticObserver` returns `Provenance::Degraded` within 350 ms and `terminal_execute`, `list_files`, `read_file`, and `write_file` keep working normally.
+2. **Execution Governance (`ExecutionPolicy`)**: evaluates every `ActionRequest` before budget/execution—enforcing operation-specific capabilities, `blocked_command_prefixes`, and automatic `RequireApproval` gates for destructive operations.
+3. **Precondition gating**: interactive actions require `expected_revision`. Optional focus and element checks reduce stale input risk. Observation and OS input are separate operations.
+4. **Bounded idempotency**: `ACTION_REQUEST` carries an `idempotency_key`; retries within the bounded 512-entry FIFO `IdempotencyJournal` require an identical request apart from its action ID. See [retry behavior and memory limits](protocol.md#retrying-an-action).
+5. **Degraded mode**: on headless Linux (`--no-default-features`), Raspberry Pi CLI nodes, or macOS (where AT-SPI is absent), `SemanticObserver` returns `Provenance::Degraded` within 350 ms and in trusted-operator mode `terminal_execute`, `list_files`, `read_file`, and `write_file` keep working normally.
 
 ## Using `aether-mcp` with AI Agents
 
@@ -45,27 +47,30 @@ Set credentials via flags or environment variables:
 export DESQLO_SERVER_URL="https://dv.adarsh.one"   # or http://127.0.0.1:8090
 export DESQLO_USERNAME="admin"
 export DESQLO_PASSWORD="your-owner-password"
-# Optional strict device key pinning:
-# export DESQLO_EXPECTED_FINGERPRINT="41:4c:12:..."
+# Set this from an independently verified device fingerprint.
+export DESQLO_EXPECTED_FINGERPRINT="<complete colon-separated SHA-256 fingerprint>"
 aether-mcp
 ```
 
-Example MCP client configuration (`mcp_config.json` / `.mcp.json`):
+### Local fleet policy
+
+Connections require an operator-configured fingerprint or a fleet file. Without either, only discovery is available before a connection. The tool argument `expected_fingerprint` can add a check but cannot establish trust or override configuration. Use HTTPS outside loopback. The MCP HTTP client refuses redirects.
+
+For multiple hosts, omit `DESQLO_EXPECTED_FINGERPRINT` and set `DESQLO_FLEET_POLICY` or pass `--fleet-policy` with an absolute path to a local JSON file. Keep the file outside the agent's editable workspace and restrict writes to the operator. Replace both illustrative values below using enrollment records verified independently of the relay.
 
 ```json
-{
-  "mcpServers": {
-    "desqlo-aether": {
-      "command": "/usr/bin/aether-mcp",
-      "env": {
-        "DESQLO_SERVER_URL": "https://dv.adarsh.one",
-        "DESQLO_USERNAME": "admin",
-        "DESQLO_PASSWORD": "<owner-password>"
-      }
-    }
+[
+  {
+    "device_id": "11111111-1111-4111-8111-111111111111",
+    "fingerprint": "00:01:02:03:04:05:06:07:08:09:0a:0b:0c:0d:0e:0f:10:11:12:13:14:15:16:17:18:19:1a:1b:1c:1d:1e:1f",
+    "access": "observer"
   }
-}
+]
 ```
+
+Each device needs a unique UUID and key. The default access is `observer`. Explicit `trusted-operator` permits operator tools only when the destination also allows them. Single-pin mode follows the destination profile. MCP filters the device list using fingerprints recomputed from public keys and verifies the signed handshake. A denied policy check preserves the current connection. Stop the MCP process and restart with an updated file to revoke or rotate a pin.
+
+These restrictions apply to this MCP process. Anyone with owner credentials or control of the process environment could use a different client. Keep destination-side restrictions enabled. Inject the password through your local secret manager and avoid committing MCP credentials.
 
 ### Available MCP Tools
 
@@ -79,8 +84,8 @@ Example MCP client configuration (`mcp_config.json` / `.mcp.json`):
 | `acquire_lease` / `release_lease` | Manage agent desktop input lease (`agent_only`, `human_observing_agent`, `collaborative`). |
 | `execute_action` | Run leased, precondition-checked `observe_snapshot`, `click_rect_center`, `type_text`, or `terminal_command`. |
 | `focus_window` / `click_element` | Focus a window or activate an accessibility node directly by `node_id` (`InvokeSemanticElement`) using host-resolved bounds. |
-| `create_task` / `get_task_status` | Create a durable bounded task (`TaskBudget` limits on actions, observations, timeout, and optional approval gate) and query its lifecycle state (`Queued`, `Running`, `WaitingApproval`, `Completed`, `Failed`, etc.). |
-| `list_approvals` / `decide_approval` | Inspect pending approval requests gated by `ExecutionPolicy` or `require_approval`, and record grant/deny decisions. |
+| `create_task` / `update_task` / `get_task_status` | Create, start, complete or cancel a session-local bounded task (`TaskBudget` limits on actions, observations, timeout, and optional approval gate) and query its lifecycle state (`Queued`, `Running`, `WaitingApproval`, `Completed`, `Failed`, etc.). |
+| `list_approvals` | Inspect pending requests. MCP cannot issue approval decisions through its tool interface. |
 | `subscribe_events` / `poll_events` | Subscribe to live `SEMANTIC_DELTA` / `SEMANTIC_EVENT` changes and drain buffered events non-blockingly. |
 | `terminal_execute` | Execute a command inside an interactive remote PTY shell and return captured output. |
 | `list_files` / `read_file` / `write_file` | Browse directories and read/write file chunks with the agent OS user's permissions. |

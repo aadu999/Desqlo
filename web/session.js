@@ -164,6 +164,16 @@ export class RemoteSession extends EventTarget {
       this.cleanupSocket();
       if (wasLive) this.emit("lost");
       if (this.stopped || this.state === "takeover" || this.state === "fatal") return;
+      if (event.reason === "device quarantined") {
+        this.stopped = true;
+        this.emit("quarantined");
+        return;
+      }
+      if (event.code === 1008 && event.reason === "session ended") {
+        this.stopped = true;
+        this.emit("revoked");
+        return;
+      }
       if (wasLive) this.attempt = 0;
       this.scheduleReconnect(event.reason || (wasLive ? "Connection lost" : "Unable to connect"));
     });
@@ -256,6 +266,7 @@ export class RemoteSession extends EventTarget {
         const t = Number(packet.meta?.t);
         if (Number.isFinite(t)) this.emit("latency", { ms: Math.max(0, Date.now() - t) });
       } else if (packet.kind === Kind.SESSION_INFO) {
+        this.observer = packet.meta?.capabilities?.includes("observer") === true;
         this.emit("info", packet.meta);
       }
       return;
@@ -266,6 +277,7 @@ export class RemoteSession extends EventTarget {
   /** Encrypt and send an application packet. Returns false if no session is ready. */
   send(channel, kind, meta = {}, payload = null) {
     if (!this.ready) return false;
+    if (this.observer && [Channel.Input, Channel.Files, Channel.Shell].includes(channel)) return false;
     const ws = this.ws;
     const cipher = this.cipher;
     const sessionId = this.sessionId;

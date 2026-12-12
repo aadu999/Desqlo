@@ -40,6 +40,20 @@ async fn call_tool(
 
 #[tokio::test]
 async fn test_mcp_e2ee_roundtrip_tools_and_error_recovery() {
+    exercise_profile(desqlo_agent::session::HostProfile::TrustedOperator, false).await;
+}
+
+#[tokio::test]
+async fn observer_permits_observation_and_denies_control() {
+    exercise_profile(desqlo_agent::session::HostProfile::Observer, false).await;
+}
+
+#[tokio::test]
+async fn local_observer_restricts_a_trusted_operator_host() {
+    exercise_profile(desqlo_agent::session::HostProfile::TrustedOperator, true).await;
+}
+
+async fn exercise_profile(profile: desqlo_agent::session::HostProfile, fleet: bool) {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("desqlo.db");
     let db = Database::open(&db_path).await.unwrap();
@@ -81,17 +95,28 @@ async fn test_mcp_e2ee_roundtrip_tools_and_error_recovery() {
     .unwrap();
 
     let cfg = AgentConfig::load(&cfg_path).unwrap();
-    let agent = AgentRuntime::new(cfg, cfg_path, false).unwrap();
+    let agent = AgentRuntime::with_profile(cfg, cfg_path, false, profile).unwrap();
     let agent_handle = tokio::spawn(async move {
         let _ = agent.run_forever().await;
     });
 
-    let mut mcp = AetherMcpServer::new(ClientConfig {
+    let mut config = ClientConfig {
         server_url: srv_url,
         username: "admin".into(),
         password: "mcp-test-pass".into(),
-        expected_fingerprint: Some(enroll_out.fingerprint.clone()),
-    });
+        expected_fingerprint: None,
+    };
+    let mut mcp = if fleet {
+        let data = json!([{"device_id": enroll_out.config.device_id, "fingerprint": enroll_out.fingerprint}]);
+        AetherMcpServer::with_fleet(
+            config,
+            aether_mcp::FleetPolicy::parse(&data.to_string()).unwrap(),
+        )
+        .unwrap()
+    } else {
+        config.expected_fingerprint = Some(enroll_out.fingerprint.clone());
+        AetherMcpServer::new(config)
+    };
 
     // 1. initialize & tools/list
     let init = rpc(&mut mcp, 1, "initialize", json!({})).await;
@@ -140,6 +165,30 @@ async fn test_mcp_e2ee_roundtrip_tools_and_error_recovery() {
             .any(|v| v == "aether.semantic.v1")
     );
 
+    // A denied switch must leave the authenticated session intact.
+    let (denied, _) = call_tool(
+        &mut mcp,
+        40,
+        "connect_device",
+        json!({
+            "device_id": enroll_out.config.device_id, "expected_fingerprint":"untrusted"
+        }),
+    )
+    .await;
+    assert!(denied);
+    if fleet {
+        let (denied, _) = call_tool(
+            &mut mcp,
+            41,
+            "connect_device",
+            json!({
+                "device_id":"unlisted", "expected_fingerprint":enroll_out.fingerprint
+            }),
+        )
+        .await;
+        assert!(denied);
+    }
+
     // 5. get_environment & query_accessibility work over E2EE
     let (err_env, env_res) = call_tool(&mut mcp, 6, "get_environment", json!({})).await;
     assert!(!err_env, "get_environment failed: {env_res}");
@@ -174,6 +223,49 @@ async fn test_mcp_e2ee_roundtrip_tools_and_error_recovery() {
     .await;
     assert!(!err_act_ok);
     assert_eq!(ok_res["status"], json!("succeeded"));
+
+    if fleet {
+        assert_eq!(conn_res["observer"], true);
+        for (name, args) in [
+            ("list_files", json!({})),
+            (
+                "focus_window",
+                json!({"window_id":"example", "expected_revision":rev}),
+            ),
+            (
+                "execute_action",
+                json!({"principal_id":"test","operation":"type_text","text":"example","expected_revision":rev}),
+            ),
+        ] {
+            let (err, result) = call_tool(&mut mcp, 42, name, args).await;
+            assert!(
+                err && result.as_str().unwrap().contains("observer"),
+                "{name} {result}"
+            );
+        }
+        agent_handle.abort();
+        server_handle.abort();
+        return;
+    }
+    if profile == desqlo_agent::session::HostProfile::Observer {
+        let (err, result) = call_tool(
+            &mut mcp,
+            9,
+            "focus_window",
+            json!({
+                "window_id": "example", "expected_revision": rev
+            }),
+        )
+        .await;
+        assert!(!err, "{result}");
+        assert_eq!(result["error_code"], "policy_denied");
+        assert_eq!(conn_res["observer"], true);
+        let (err, result) = call_tool(&mut mcp, 10, "list_files", json!({})).await;
+        assert!(err && result.as_str().unwrap().contains("observer mode"));
+        agent_handle.abort();
+        server_handle.abort();
+        return;
+    }
 
     // 7. write_file / read_file / terminal_execute over E2EE
     let target_file = dir.path().join("mcp-test-note.txt");
@@ -242,6 +334,32 @@ async fn test_mcp_e2ee_roundtrip_tools_and_error_recovery() {
     assert_eq!(status_res["task_id"], json!("mcp-task-1"));
     assert_eq!(status_res["state"], json!("queued"));
 
+    for (state, expected) in [("running", "succeeded"), ("cancelled", "failed")] {
+        let (err, task) = call_tool(
+            &mut mcp,
+            30,
+            "update_task",
+            json!({"task_id":"mcp-task-1","state":state}),
+        )
+        .await;
+        assert!(!err, "{task}");
+        assert_eq!(task["state"], state);
+        let (err, result) = call_tool(
+            &mut mcp,
+            31,
+            "execute_action",
+            json!({
+                "task_id":"mcp-task-1", "principal_id":"mcp-test", "operation":"observe_snapshot"
+            }),
+        )
+        .await;
+        assert!(!err, "{result}");
+        assert_eq!(result["status"], expected);
+        if state == "cancelled" {
+            assert_eq!(result["error_code"], "task_inactive");
+        }
+    }
+
     // 10. subscribe_events + poll_events: subscribe then poll with short timeout
     let (err_sub, sub_res) = call_tool(&mut mcp, 14, "subscribe_events", json!({})).await;
     assert!(!err_sub, "subscribe_events error: {sub_res}");
@@ -252,7 +370,7 @@ async fn test_mcp_e2ee_roundtrip_tools_and_error_recovery() {
     assert!(!err_poll, "poll_events error: {poll_res}");
     assert!(poll_res["count"].as_u64().is_some());
 
-    // 11. focus_window: attempt to focus a non-existent window returns failed cleanly
+    // 11. focus_window: requires a lease before target lookup
     let (err_fw, fw_res) = call_tool(
         &mut mcp,
         17,
@@ -261,10 +379,10 @@ async fn test_mcp_e2ee_roundtrip_tools_and_error_recovery() {
     )
     .await;
     assert!(!err_fw);
-    assert_eq!(fw_res["status"], json!("failed"));
-    assert_eq!(fw_res["error_code"], json!("window_not_found"));
+    assert_eq!(fw_res["status"], json!("lease_denied"));
+    assert_eq!(fw_res["error_code"], json!("lease_denied"));
 
-    // 12. click_element: attempt to click a non-existent node returns failed cleanly
+    // 12. click_element: also requires a lease
     let (err_ce, ce_res) = call_tool(
         &mut mcp,
         18,
@@ -273,13 +391,13 @@ async fn test_mcp_e2ee_roundtrip_tools_and_error_recovery() {
     )
     .await;
     assert!(!err_ce);
-    assert_eq!(ce_res["status"], json!("failed"));
-    assert_eq!(ce_res["error_code"], json!("node_not_found"));
+    assert_eq!(ce_res["status"], json!("lease_denied"));
+    assert_eq!(ce_res["error_code"], json!("lease_denied"));
 
     // 13. list_approvals: returns without error
     let (err_la, la_res) = call_tool(&mut mcp, 19, "list_approvals", json!({})).await;
     assert!(!err_la, "list_approvals error: {la_res}");
-    assert!(la_res["revision"].as_u64().is_some());
+    assert_eq!(la_res["approvals"], json!([]));
 
     // 14. decide_approval: attempting to decide a nonexistent approval returns error
     let (err_da, da_res) = call_tool(
@@ -291,10 +409,7 @@ async fn test_mcp_e2ee_roundtrip_tools_and_error_recovery() {
     .await;
     assert!(err_da, "decide_approval should fail for nonexistent id");
     assert!(
-        da_res
-            .as_str()
-            .unwrap_or("")
-            .contains("decide_approval failed"),
+        da_res.as_str().unwrap_or("").contains("unknown tool"),
         "unexpected: {da_res}"
     );
 

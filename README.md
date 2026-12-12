@@ -1,21 +1,28 @@
 # Desqlo
 
-Desqlo is a self-hosted remote access & agentic computing platform written in Rust. One small server (`desqlo-server`) runs behind a Cloudflare Tunnel or any TLS reverse proxy, serving an embedded browser UI and relaying opaque end-to-end encrypted (`X25519 + Ed25519 + HKDF-SHA256 + AES-256-GCM`) frames. Agents (`desqlo-agent`) on Ubuntu/Linux, macOS, and Raspberry Pi (`arm64` & `armhf`) connect over outbound WebSockets—so both humans in a browser and AI agents via `aether-mcp` can observe and control machines safely.
+Desqlo is a self-hosted remote access & agentic computing platform written in Rust. One small server (`desqlo-server`) runs behind a Cloudflare Tunnel or any TLS reverse proxy, serving an embedded browser UI and relaying opaque end-to-end encrypted (`X25519 + Ed25519 + HKDF-SHA256 + AES-256-GCM`) frames. Agents (`desqlo-agent`) on Ubuntu/Linux, macOS, and Raspberry Pi (`arm64` & `armhf`) connect over outbound WebSockets—so both humans in a browser and AI agents via `aether-mcp` can connect to enrolled machines.
 
 > **Full Documentation Portal:** See **[`docs/README.md`](docs/README.md)** for the visual UI tour, architecture deep dive, **[Desqlo Aether Guide](docs/aether.md)**, **[Raspberry Pi Guide](docs/raspberry-pi.md)**, and **[Wire Protocol](docs/protocol.md)**.
 
 It is built for a single owner managing their own machines. It is not a multi-tenant service.
 
+> **Upgrade notice** — [Aether Guard](docs/aether-guard.md) defaults to view-only access, including on existing hosts. Shell, files and input require the local setting `DESQLO_HOST_PROFILE=trusted-operator`. This gives every connected client owner-level channels. Keep autonomous agents away from trusted-operator hosts.
+
+**Engineering team** — [Parallel development in Codex, Copilot, Antigravity and OpenCode](docs/parallel-engineering.md). See the [local fleet policy](docs/aether.md#local-fleet-policy) for the MCP device pinning requirement.
+
 ## Features
+
+- **Device quarantine** disconnects live viewers and blocks the device key across enrollments on the same relay. Restore access from the dashboard after verification.
+- **Temporary operator access** ends at a locally configured UTC deadline and falls back to view-only. See the [operator guide](docs/aether-guard.md#temporary-operator-access).
 
 - **Multiple machines** on one dashboard, showing online/offline status, OS, hostname, capabilities, and each device's key fingerprint.
 - **Desktop**: Aether-Fovea GPU-composited dirty-tile streaming (`64×64` tiles, multi-region verified `CopyRect` motion reuse, lossless WebP for UI/text tiles + fast JPEG during rich motion with automatic lossless settlement, foveated cursor prioritization, and 60 fps input-woken bursts), zero-readback `ImageBitmap` rendering, monitor switching (including inside fullscreen HUD), full keyboard & mouse/wheel input, and **mobile/iPhone support** (iOS Safari CSS fullscreen fallback, Trackpad vs Direct touch toggle, pinch zoom `1×–3×`, long-press right-click, on-screen keyboard trigger, sticky modifiers, and floating shortcut dock).
 - **Shell**: an interactive PTY running your login shell (`$SHELL`), with resize, colours, copy/paste, Ctrl shortcuts, and a touch quick-key strip on mobile. The terminal emulator is built in, so no external scripts are loaded.
 - **Files**: a breadcrumb file browser with chunked upload and download (≤ 256 KiB chunks, drag and drop supported), new folder, rename, and delete. Everything runs with the agent user's OS permissions.
-- **Headless fallback**: if no desktop is available (headless host, locked or logged-out session, consent declined, or a headless build), the agent stays online with **Shell + Files** only.
+- **Headless fallback**: if no desktop is available (headless host, locked or logged-out session, consent declined, or a headless build), the agent stays online with Aether and, in trusted-operator mode, **Shell + Files**.
 - **Auth**: an Argon2id owner password, plus optional YubiKey / FIDO2 security keys (WebAuthn) that can be required as a step-up before opening sessions.
 - **Single port, outbound only**: the server only needs to be reachable over HTTPS/WSS (port 443 through a tunnel). Agents need no open ports.
-- **Aether Semantic, Task & Action Plane (`aether-mcp` + Browser Aether Tab)**: expose active windows, Linux AT-SPI accessibility trees, real-time `SEMANTIC_SUBSCRIBE` / `SEMANTIC_DELTA` streams, targeted lossless WebP crops (`observe_region`), durable `TaskStore` budgets (`TaskBudget`), human approval gates (`APPROVAL_REQUEST` / `APPROVAL_DECISION`), and leased execution tools to AI agents over E2EE—with instant **Take Over Control** (`HUMAN_TAKEOVER`) and **Approve / Deny** buttons in the browser UI.
+- **Aether Semantic, Task & Action Plane (`aether-mcp` + Browser Aether Tab)**: expose active windows, Linux AT-SPI accessibility trees, real-time `SEMANTIC_SUBSCRIBE` / `SEMANTIC_DELTA` streams, targeted lossless WebP crops (`observe_region`), session-local `TaskStore` budgets (`TaskBudget`), human approval gates (`APPROVAL_REQUEST` / `APPROVAL_DECISION`), and leased execution tools to AI agents over E2EE—with instant **Take Over Control** (`HUMAN_TAKEOVER`) and **Approve / Deny** buttons in the browser UI.
 - **No external dependencies at runtime**: the web UI is plain HTML/CSS/ES modules embedded in the server binary. It uses no CDNs, analytics, or third-party calls.
 
 ## Architecture
@@ -75,7 +82,7 @@ What the server *can* see: device metadata (label, hostname, OS, monitors, capab
 
 ## Install on Ubuntu
 
-Tagged releases on [GitHub Releases](https://github.com/aadu999/Desqlo/releases) include `.deb` packages and tarballs for Ubuntu 24.04 and 22.04 (x86_64), plus `SHA256SUMS`. Pick the files whose names match your Ubuntu version. On 22.04 only the server and the headless agent (Shell + Files) are available, because its PipeWire (0.3.48) is too old for the desktop agent.
+Tagged releases on [GitHub Releases](https://github.com/aadu999/Desqlo/releases) include `.deb` packages and tarballs for Ubuntu 24.04 and 22.04 (x86_64), plus `SHA256SUMS`. Pick the files whose names match your Ubuntu version. On 22.04 only the server and the headless agent are available, because its PipeWire (0.3.48) is too old for the desktop agent.
 
 **Agent (desktop):**
 
@@ -132,12 +139,12 @@ See [`docs/raspberry-pi.md`](docs/raspberry-pi.md) for Raspberry Pi OS desktop b
 
 ## Desqlo Aether & MCP Server (`aether-mcp`)
 
-Desqlo Aether adds semantic desktop/accessibility observation (`Channel::Semantic`), leased precondition-checked execution (`Channel::Action`), and an MCP `stdio` server (`aether-mcp`) on top of the exact same E2EE tunnel.
+Desqlo Aether adds semantic desktop/accessibility observation (`Channel::Semantic`), leased precondition-checked execution (`Channel::Action`), and an MCP `stdio` server (`aether-mcp`) over the same E2EE tunnel. Provide `DESQLO_PASSWORD` through a secret manager and create a [local device policy](docs/aether.md#local-fleet-policy) before connecting.
 
 ```bash
 DESQLO_SERVER_URL=https://dv.adarsh.one \
 DESQLO_USERNAME=admin \
-DESQLO_PASSWORD=<owner-password> \
+DESQLO_FLEET_POLICY="$HOME/.config/desqlo/fleet.json" \
 aether-mcp
 ```
 
@@ -168,7 +175,7 @@ cargo build --release -p desqlo-server
 # Agent with desktop support (default feature `desktop`)
 cargo build --release -p desqlo-agent
 
-# Agent for headless hosts: Shell + Files only, no GUI/PipeWire dependencies
+# Headless agent without GUI or PipeWire dependencies
 cargo build --release -p desqlo-agent --no-default-features
 ```
 
@@ -237,7 +244,7 @@ desqlo-agent enroll --server https://dv.adarsh.one --token DESQLO_ENROLL_xxxxxxx
 desqlo-agent fingerprint
 
 # 3. First run in the foreground, from inside the logged-in desktop session
-desqlo-agent run            # or `run --headless` for Shell + Files only
+desqlo-agent run            # or `run --headless` to disable desktop capture
 
 # 4. Once it works, install it as a per-user service (systemd --user / launchd)
 desqlo-agent install-service
@@ -394,7 +401,7 @@ The wire protocol is specified in [`docs/protocol.md`](docs/protocol.md). See th
   - macOS permissions are missing.
 
   Check the agent log for `Wayland portal desktop unavailable`, `X11 desktop unavailable`, or `macOS desktop unavailable`. The Linux agent re-checks every 15 s: on X11 always; on GNOME Wayland always (via Mutter); on other Wayland desktops only if a portal restore token is saved. Otherwise, restart the agent.
-  On GNOME, locking the screen ends desktop sharing (GNOME Shell inhibits remote access on the lock screen; the log shows `GNOME remote desktop paused (screen locked)`). The device drops to Shell + Files and Desktop returns automatically within ~15 s of unlocking.
+  On GNOME, locking the screen ends desktop sharing (GNOME Shell inhibits remote access on the lock screen; the log shows `GNOME remote desktop paused (screen locked)`). The device retains only profile-permitted headless capabilities and Desktop returns automatically within ~15 s of unlocking.
 - **Portal consent timed out (120 s)** or the restore token was revoked: stop the service, run `desqlo-agent run` in the foreground inside the desktop session, accept the dialog, then start the service again.
 - **"Identity key changed … connection blocked".** The browser's pinned key no longer matches what the server reports. Re-enrolling with `--force` creates a *new* device entry, so a mismatch on an existing device is unexpected. Treat it as a possible server compromise or man-in-the-middle. Only click **Reset pinned key** if you know why the key changed. Then verify the new fingerprint against `desqlo-agent fingerprint` on the machine. Clearing site data in the browser also removes all pins.
 - **403 when connecting.** Step-up is required. Touch your security key when prompted. If the tab wasn't focused, click the prompt to verify. Repeated failures usually mean `DESQLO_RP_ID` / `DESQLO_RP_ORIGIN` don't match the URL in the address bar.

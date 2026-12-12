@@ -7,6 +7,8 @@
 //! X25519 + Ed25519 + HKDF-SHA256 + AES-256-GCM transport as the browser client.
 
 pub mod client;
+mod fleet;
+pub use fleet::FleetPolicy;
 pub mod tools;
 
 pub use client::{ClientConfig, DesqloClient, DeviceSummary};

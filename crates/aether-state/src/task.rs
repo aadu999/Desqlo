@@ -50,8 +50,8 @@ impl Default for TaskBudget {
 
 impl TaskBudget {
     pub fn consume_action(&mut self) -> Result<(), BudgetExceeded> {
-        let next = self.actions_used + 1;
-        if next > self.max_actions {
+        let next = self.actions_used.saturating_add(1);
+        if self.actions_used >= self.max_actions {
             return Err(BudgetExceeded::MaxActions {
                 used: next,
                 limit: self.max_actions,
@@ -62,8 +62,8 @@ impl TaskBudget {
     }
 
     pub fn consume_observation(&mut self) -> Result<(), BudgetExceeded> {
-        let next = self.observations_used + 1;
-        if next > self.max_region_observations {
+        let next = self.observations_used.saturating_add(1);
+        if self.observations_used >= self.max_region_observations {
             return Err(BudgetExceeded::MaxRegionObservations {
                 used: next,
                 limit: self.max_region_observations,
@@ -119,6 +119,8 @@ pub struct ApprovalRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum TaskStoreError {
+    #[error("approval id reused, principal mismatch or session approval limit reached")]
+    ApprovalRejected,
     #[error("task '{task_id}' not found")]
     NotFound { task_id: String },
     #[error("invalid task transition: {from:?} -> {to:?}")]
@@ -147,7 +149,7 @@ impl Default for TaskStore {
 impl TaskStore {
     pub fn new(capacity: usize) -> Self {
         Self {
-            capacity,
+            capacity: capacity.max(1),
             order: VecDeque::with_capacity(capacity),
             tasks: BTreeMap::new(),
             approvals: BTreeMap::new(),
@@ -163,9 +165,13 @@ impl TaskStore {
         now_ms: u64,
         require_approval: bool,
     ) -> &TaskRecord {
+        if self.tasks.contains_key(&task_id) {
+            return &self.tasks[&task_id];
+        }
         while self.order.len() >= self.capacity {
             if let Some(evicted_id) = self.order.pop_front() {
                 self.tasks.remove(&evicted_id);
+                self.invalidate_pending(&evicted_id);
             } else {
                 break;
             }
@@ -187,6 +193,33 @@ impl TaskStore {
         self.tasks.get(&task_id).unwrap()
     }
 
+    fn invalidate_pending(&mut self, task_id: &str) {
+        for approval in self
+            .approvals
+            .values_mut()
+            .filter(|a| a.task_id == task_id && a.decision.is_none())
+        {
+            approval.decision = Some(false);
+        }
+    }
+
+    /// Retire running tasks and pending decisions before returning a snapshot
+    /// or evaluating a request. Waiting for review consumes the same task deadline.
+    pub fn expire_due(&mut self, now_ms: u64) {
+        let due: Vec<_> = self
+            .tasks
+            .values()
+            .filter(|task| {
+                matches!(task.state, TaskState::Running | TaskState::WaitingApproval)
+                    && task.budget.check_timeout(now_ms).is_err()
+            })
+            .map(|task| task.task_id.clone())
+            .collect();
+        for id in due {
+            let _ = self.transition(&id, TaskState::Expired, now_ms);
+        }
+    }
+
     pub fn transition(
         &mut self,
         task_id: &str,
@@ -202,7 +235,7 @@ impl TaskStore {
 
         let valid = matches!(
             (task.state, new_state),
-            (TaskState::Queued, TaskState::Running)
+            (TaskState::Queued, TaskState::Running | TaskState::Cancelled)
                 | (TaskState::Running, TaskState::WaitingApproval)
                 | (TaskState::Running, TaskState::Completed)
                 | (TaskState::Running, TaskState::Failed)
@@ -210,7 +243,10 @@ impl TaskStore {
                 | (TaskState::WaitingApproval, TaskState::Running)
                 | (TaskState::WaitingApproval, TaskState::Cancelled)
                 | (TaskState::WaitingApproval, TaskState::Failed)
-                | (_, TaskState::Expired)
+                | (
+                    TaskState::Queued | TaskState::Running | TaskState::WaitingApproval,
+                    TaskState::Expired
+                )
         );
 
         if !valid {
@@ -220,6 +256,7 @@ impl TaskStore {
             });
         }
 
+        let leaving_wait = task.state == TaskState::WaitingApproval;
         task.state = new_state;
         task.updated_at_ms = now_ms;
 
@@ -227,6 +264,9 @@ impl TaskStore {
             task.budget.start(now_ms);
         }
 
+        if leaving_wait {
+            self.invalidate_pending(task_id);
+        }
         Ok(self.tasks.get(task_id).unwrap())
     }
 
@@ -243,6 +283,12 @@ impl TaskStore {
                 task_id: task_id.to_string(),
             })?;
 
+        if task.state != TaskState::Running {
+            return Err(TaskStoreError::InvalidTransition {
+                from: task.state,
+                to: TaskState::Running,
+            });
+        }
         let result = task.budget.check_timeout(now_ms).and_then(|()| {
             if is_observation {
                 task.budget.consume_observation()
@@ -271,6 +317,15 @@ impl TaskStore {
         summary: String,
         now_ms: u64,
     ) -> Result<&ApprovalRequest, TaskStoreError> {
+        self.expire_due(now_ms);
+        if approval_id.is_empty()
+            || approval_id.len() > 512
+            || action_id.len() > 256
+            || principal_id.len() > 256
+            || summary.len() > 4096
+        {
+            return Err(TaskStoreError::ApprovalRejected);
+        }
         // Verify task exists and is Running
         let task = self
             .tasks
@@ -286,6 +341,13 @@ impl TaskStore {
             });
         }
 
+        // Keep decided IDs as replay tombstones for this session.
+        if self.approvals.contains_key(&approval_id)
+            || self.approvals.len() >= self.capacity
+            || task.principal_id != principal_id
+        {
+            return Err(TaskStoreError::ApprovalRejected);
+        }
         // Transition to WaitingApproval
         self.transition(&task_id, TaskState::WaitingApproval, now_ms)?;
 
@@ -309,6 +371,7 @@ impl TaskStore {
         approved: bool,
         now_ms: u64,
     ) -> Result<(&ApprovalRequest, &TaskRecord), TaskStoreError> {
+        self.expire_due(now_ms);
         let approval =
             self.approvals
                 .get(approval_id)
@@ -324,8 +387,13 @@ impl TaskStore {
 
         let task_id = approval.task_id.clone();
 
-        let approval = self.approvals.get_mut(approval_id).unwrap();
-        approval.decision = Some(approved);
+        if !self
+            .tasks
+            .get(&task_id)
+            .is_some_and(|t| t.state == TaskState::WaitingApproval)
+        {
+            return Err(TaskStoreError::ApprovalRejected);
+        }
 
         let new_state = if approved {
             TaskState::Running
@@ -333,6 +401,7 @@ impl TaskStore {
             TaskState::Failed
         };
         self.transition(&task_id, new_state, now_ms)?;
+        self.approvals.get_mut(approval_id).unwrap().decision = Some(approved);
 
         let approval = self.approvals.get(approval_id).unwrap();
         let task = self.tasks.get(&task_id).unwrap();
@@ -355,5 +424,90 @@ impl TaskStore {
             .values()
             .filter(|a| a.decision.is_none())
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+
+    #[test]
+    fn expired_approval_never_resumes_work() {
+        let mut store = TaskStore::new(2);
+        let budget = TaskBudget {
+            timeout_ms: 10,
+            ..Default::default()
+        };
+        store.create_task("t".into(), "p".into(), "".into(), budget, 0, true);
+        store.transition("t", TaskState::Running, 1).unwrap();
+        store
+            .request_approval(
+                "a".into(),
+                "t".into(),
+                "act".into(),
+                "p".into(),
+                "review".into(),
+                2,
+            )
+            .unwrap();
+        assert!(store.decide_approval("a", true, 12).is_err());
+        assert!(store.list_pending_approvals().is_empty());
+        assert_eq!(store.get_task("t").unwrap().state, TaskState::Expired);
+        assert!(store.transition("t", TaskState::Running, 13).is_err());
+    }
+
+    #[test]
+    fn cancellation_invalidates_approval_and_preserves_budget() {
+        let mut store = TaskStore::new(4);
+        store.create_task(
+            "t".into(),
+            "owner".into(),
+            "".into(),
+            TaskBudget::default(),
+            1,
+            true,
+        );
+        store.transition("t", TaskState::Running, 2).unwrap();
+        store.check_and_consume_budget("t", false, 3).unwrap();
+        let request = |store: &mut TaskStore| {
+            store
+                .request_approval(
+                    "id".into(),
+                    "t".into(),
+                    "a".into(),
+                    "owner".into(),
+                    "".into(),
+                    4,
+                )
+                .map(|_| ())
+        };
+        request(&mut store).unwrap();
+        assert!(store.check_and_consume_budget("t", false, 5).is_err());
+        store.decide_approval("id", true, 6).unwrap();
+        assert!(request(&mut store).is_err());
+        store
+            .request_approval(
+                "next".into(),
+                "t".into(),
+                "b".into(),
+                "owner".into(),
+                "".into(),
+                7,
+            )
+            .unwrap();
+        store.transition("t", TaskState::Cancelled, 8).unwrap();
+        assert!(store.list_pending_approvals().is_empty());
+        assert!(store.decide_approval("next", true, 9).is_err());
+        let task = store.create_task(
+            "t".into(),
+            "other".into(),
+            "".into(),
+            TaskBudget::default(),
+            10,
+            false,
+        );
+        assert_eq!(task.state, TaskState::Cancelled);
+        assert_eq!(task.budget.actions_used, 1);
+        assert!(store.check_and_consume_budget("t", false, 11).is_err());
     }
 }

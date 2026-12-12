@@ -763,11 +763,7 @@ fn wait_gone(pid: u32) {
 }
 
 /// Collects shell output for `shell_id` until `needle` appears, returning the decoded text.
-async fn read_until(
-    rx: &mut mpsc::UnboundedReceiver<ShellEvent>,
-    shell_id: &str,
-    needle: &str,
-) -> String {
+async fn read_until(rx: &mut mpsc::Receiver<ShellEvent>, shell_id: &str, needle: &str) -> String {
     let mut out = Vec::new();
     let result = tokio::time::timeout(Duration::from_secs(10), async {
         while let Some(event) = rx.recv().await {
@@ -797,7 +793,7 @@ async fn read_until(
 
 #[tokio::test]
 async fn test_pty_shell_roundtrip_and_cleanup() {
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (tx, mut rx) = mpsc::channel(64);
     let mut shells = ShellManager::new(tx);
     assert!(shells.is_empty());
 

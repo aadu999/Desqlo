@@ -36,9 +36,12 @@ enum Command {
     },
     /// Run the agent in the foreground.
     Run {
-        /// Serve Shell + Files only, never touching the display.
+        /// Disable the display while retaining local profile restrictions.
         #[arg(long)]
         headless: bool,
+        /// Drop to observer at this Unix timestamp (UTC seconds).
+        #[arg(long, env = "DESQLO_OPERATOR_UNTIL")]
+        operator_until: Option<u64>,
     },
     /// Install and start a per-user service (systemd --user / launchd LaunchAgent).
     InstallService,
@@ -94,10 +97,13 @@ fn real_main() -> Result<()> {
             println!("Device fingerprint (verify in the browser on first connect):");
             println!("  {}", enrollment.fingerprint);
         }
-        Command::Run { headless } => {
+        Command::Run {
+            headless,
+            operator_until,
+        } => {
             let config = AgentConfig::load(&config_path)?;
             println!("Device fingerprint: {}", config.fingerprint()?);
-            run_agent(config, config_path, !headless)?;
+            run_agent(config, config_path, !headless, operator_until)?;
         }
         Command::InstallService => {
             AgentConfig::load(&config_path)
@@ -113,11 +119,20 @@ fn real_main() -> Result<()> {
     Ok(())
 }
 
-fn run_agent(config: AgentConfig, config_path: PathBuf, desktop: bool) -> Result<()> {
+fn run_agent(
+    config: AgentConfig,
+    config_path: PathBuf,
+    desktop: bool,
+    operator_until: Option<u64>,
+) -> Result<()> {
     let body = move || -> Result<()> {
         let runtime = tokio::runtime::Runtime::new()?;
         runtime.block_on(async move {
             let agent = AgentRuntime::new(config, config_path, desktop)?;
+            let agent = match operator_until {
+                Some(until) => agent.with_operator_deadline(until)?,
+                None => agent,
+            };
             tokio::select! {
                 res = agent.run_forever() => res,
                 _ = tokio::signal::ctrl_c() => Ok(()),

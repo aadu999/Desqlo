@@ -559,6 +559,42 @@ test("Desqlo full stack: login, E2EE connect, shell, files, pinning, takeover", 
     await mobile.close();
   });
 
+  await test.step("quarantine evicts a live viewer and restoration permits fresh admission", async () => {
+    const dashboard = await context.newPage();
+    const viewer = await context.newPage();
+    observe(dashboard, "quarantine-dashboard");
+    observe(viewer, "quarantine-viewer");
+    await dashboard.goto("/");
+    await viewer.goto("/");
+    await deviceCard(viewer).getByRole("button", { name: "Connect" }).click();
+    await expectEncrypted(viewer);
+    const change = async (name) => {
+      await deviceCard(dashboard).getByRole("button", { name, exact: true }).click();
+      await dashboard.getByRole("dialog").getByRole("button", { name, exact: true }).click();
+    };
+    await change("Quarantine");
+    await expect(deviceCard(dashboard).getByRole("button", { name: "Quarantined" })).toBeDisabled();
+    await expect(viewer.locator(".workspace")).toHaveCount(0);
+    await expect(deviceCard(viewer).getByRole("button", { name: "Quarantined" })).toBeDisabled();
+    await change("Restore access");
+    await expect(deviceCard(dashboard).getByRole("button", { name: "Connect" })).toBeEnabled({ timeout: 45000 });
+    await viewer.close();
+    await dashboard.close();
+  });
+
+  await test.step("logout in another tab clears the live viewer", async () => {
+    const viewer = await context.newPage();
+    observe(viewer, "revocation");
+    await viewer.goto("/");
+    await deviceCard(viewer).getByRole("button", { name: "Connect" }).click();
+    await expectEncrypted(viewer);
+    const status = await page.evaluate(async () => (await fetch("/api/auth/logout", { method: "POST" })).status);
+    expect(status).toBe(200);
+    await expect(viewer.locator(".form-error")).toHaveText("Your session ended. Please sign in again.");
+    await expect(viewer.locator(".workspace")).toHaveCount(0);
+    await viewer.close();
+  });
+
   // ---- (1) + (9) global invariants ---------------------------------------------------------
   await test.step("zero requests to any other origin", async () => {
     const external = requests.filter((u) => {

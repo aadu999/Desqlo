@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail};
 use desqlo_proto::{
@@ -41,6 +41,8 @@ const ACTIVE_BURST_WINDOW: Duration = Duration::from_millis(400);
 const REFINE_BATCH_TILES: usize = 12;
 const MAX_FRAMES_IN_FLIGHT: usize = 3;
 const ACK_TIMEOUT: Duration = Duration::from_secs(3);
+const MAX_PENDING_PACKETS: usize = 128;
+const MAX_VIEWER_PACKET_BYTES: usize = 512 * 1024;
 const MAX_TYPED_TEXT: usize = 64 * 1024;
 const DESKTOP_REPROBE_INTERVAL: Duration = Duration::from_secs(15);
 const DESKTOP_HEALTH_INTERVAL: Duration = Duration::from_secs(5);
@@ -93,15 +95,99 @@ fn current_desktop(shared: &SharedDesktop) -> Option<DesktopHandle> {
 }
 
 /// Status of the GUI backend as advertised to the server.
-fn status_of(shared: &SharedDesktop) -> (Vec<String>, Vec<DisplayInfo>) {
+fn status_of(shared: &SharedDesktop, profile: HostProfile) -> (Vec<String>, Vec<DisplayInfo>) {
     match current_desktop(shared) {
-        Some(d) => (capabilities(true), d.displays()),
-        None => (capabilities(false), Vec::new()),
+        Some(d) => (profile.capabilities(true), d.displays()),
+        None => (profile.capabilities(false), Vec::new()),
     }
 }
 
-/// Long-lived agent process state.
+/// Local ceiling on every session, independent of relay-supplied metadata.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostProfile {
+    Observer,
+    TrustedOperator,
+}
+
+impl HostProfile {
+    fn local() -> Result<Self> {
+        match std::env::var("DESQLO_HOST_PROFILE").as_deref() {
+            Err(std::env::VarError::NotPresent) | Ok("observer") => Ok(Self::Observer),
+            Ok("trusted-operator") => Ok(Self::TrustedOperator),
+            _ => anyhow::bail!("DESQLO_HOST_PROFILE must be observer or trusted-operator"),
+        }
+    }
+
+    fn capabilities(self, desktop: bool) -> Vec<String> {
+        let mut caps = capabilities(desktop);
+        if self == Self::Observer {
+            caps.retain(|cap| cap == "desktop");
+            caps.push("observer".into());
+        }
+        caps
+    }
+
+    fn permits(self, channel: Channel, kind: u8) -> bool {
+        self == Self::TrustedOperator
+            || match channel {
+                Channel::Control | Channel::Screen | Channel::VisualCache | Channel::Semantic => {
+                    true
+                }
+                Channel::Action => {
+                    matches!(kind, packet_kind::ACTION_REQUEST | packet_kind::TASK_UPDATE)
+                }
+                Channel::Input | Channel::Files | Channel::Shell => false,
+            }
+    }
+}
+
+/// An absolute operator deadline also capped by elapsed time in this process.
+/// A clock rollback cannot extend an active grant.
+#[derive(Clone, Copy)]
+struct OperatorDeadline {
+    until: SystemTime,
+    limit: Instant,
+    unix_secs: u64,
+}
+
+impl OperatorDeadline {
+    fn new(unix_secs: u64) -> Result<Self> {
+        let until = UNIX_EPOCH
+            .checked_add(Duration::from_secs(unix_secs))
+            .context("operator deadline out of range")?;
+        let remaining = until.duration_since(SystemTime::now()).unwrap_or_default();
+        let limit = Instant::now()
+            .checked_add(remaining)
+            .context("operator deadline out of range")?;
+        Ok(Self {
+            until,
+            limit,
+            unix_secs,
+        })
+    }
+
+    fn remaining(self) -> Duration {
+        self.limit.saturating_duration_since(Instant::now()).min(
+            self.until
+                .duration_since(SystemTime::now())
+                .unwrap_or_default(),
+        )
+    }
+
+    async fn wait(self) {
+        loop {
+            let remaining = self.remaining();
+            if remaining.is_zero() {
+                return;
+            }
+            tokio::time::sleep(remaining.min(Duration::from_secs(1))).await;
+        }
+    }
+}
+
 pub struct AgentRuntime {
+    profile: HostProfile,
+    deadline: Option<OperatorDeadline>,
     config: AgentConfig,
     config_path: PathBuf,
     signing_key: SigningKey,
@@ -116,9 +202,20 @@ pub struct AgentRuntime {
 
 impl AgentRuntime {
     pub fn new(config: AgentConfig, config_path: PathBuf, desktop_enabled: bool) -> Result<Self> {
+        Self::with_profile(config, config_path, desktop_enabled, HostProfile::local()?)
+    }
+
+    pub fn with_profile(
+        config: AgentConfig,
+        config_path: PathBuf,
+        desktop_enabled: bool,
+        profile: HostProfile,
+    ) -> Result<Self> {
         let signing_key = config.signing_key()?;
         let (status_tx, status_rx) = mpsc::unbounded_channel();
         Ok(Self {
+            profile,
+            deadline: None,
             config,
             config_path,
             signing_key,
@@ -185,14 +282,41 @@ impl AgentRuntime {
             tracing::info!("desktop backend ready: {}", b.kind);
             *self.desktop.lock().unwrap_or_else(|e| e.into_inner()) = Some(b.into());
         } else {
-            tracing::info!("no desktop session available; serving shell + files only");
+            tracing::info!(
+                "no desktop session available; retaining profile-limited headless access"
+            );
         }
         available
+    }
+
+    /// Set an absolute UTC cutoff. This can only restrict a locally granted operator profile.
+    pub fn with_operator_deadline(mut self, unix_secs: u64) -> Result<Self> {
+        if self.profile != HostProfile::TrustedOperator {
+            bail!("operator deadline requires DESQLO_HOST_PROFILE=trusted-operator");
+        }
+        self.deadline = Some(OperatorDeadline::new(unix_secs)?);
+        Ok(self)
     }
 
     /// Connects to the server forever, reconnecting with exponential backoff.
     pub async fn run_forever(mut self) -> Result<()> {
         self.probe_desktop().await;
+        if let Some(deadline) = self.deadline {
+            // Cancel the whole connection, including stalled sends or reconnect sleeps.
+            // ActiveSession::drop closes the dispatcher and releases session resources.
+            tokio::select! {
+                biased;
+                _ = deadline.wait() => {}
+                result = self.run_connections() => return result,
+            }
+            self.profile = HostProfile::Observer;
+            self.deadline = None;
+            tracing::info!("operator deadline reached, switching to observer access");
+        }
+        self.run_connections().await
+    }
+
+    async fn run_connections(&mut self) -> Result<()> {
         let mut backoff = Duration::from_secs(1);
         loop {
             let started = Instant::now();
@@ -229,7 +353,7 @@ impl AgentRuntime {
         .await
         .map_err(|_| anyhow!("timed out waiting for auth challenge"))??;
 
-        let (caps, displays) = status_of(&self.desktop);
+        let (caps, displays) = status_of(&self.desktop, self.profile);
         send_wire(
             &mut ws_tx,
             &RelayWireMsg::AgentAuthResponse {
@@ -340,7 +464,7 @@ impl AgentRuntime {
                     if event == RuntimeEvent::DesktopLost {
                         self.maybe_spawn_reprobe();
                     }
-                    let (capabilities, displays) = status_of(&self.desktop);
+                    let (capabilities, displays) = status_of(&self.desktop, self.profile);
                     let update = RelayWireMsg::AgentStatusUpdate { capabilities, displays };
                     if let Err(err) = send_wire(&mut ws_tx, &update).await {
                         break Err(err);
@@ -351,7 +475,7 @@ impl AgentRuntime {
                     if let Some(desktop) = current_desktop(&self.desktop)
                         && !desktop.capture.lock().map(|c| c.is_alive()).unwrap_or(false)
                     {
-                        tracing::warn!("desktop capture session ended; advertising shell + files");
+                        tracing::warn!("desktop capture session ended; reverting to profile-limited headless access");
                         report_desktop_lost(&desktop, &self.desktop, &self.status_tx);
                     }
                 }
@@ -393,8 +517,10 @@ impl AgentRuntime {
         let (send, recv) = cipher.split();
 
         let sender = SessionSender::new(session_id, send, out);
-        let (inbound_tx, inbound_rx) = mpsc::unbounded_channel();
+        let (inbound_tx, inbound_rx) = mpsc::channel(MAX_PENDING_PACKETS);
         let ctx = SessionContext {
+            deadline: self.deadline,
+            profile: self.profile,
             sender: sender.clone(),
             desktop: self.desktop.clone(),
             hostname: self.hostname.clone(),
@@ -523,7 +649,7 @@ impl SessionSender {
 struct ActiveSession {
     session_id: Arc<str>,
     recv: RecvCipher,
-    inbound: Option<mpsc::UnboundedSender<FramePacket>>,
+    inbound: Option<mpsc::Sender<FramePacket>>,
     sender: SessionSender,
     dispatcher: Option<JoinHandle<()>>,
 }
@@ -531,9 +657,14 @@ struct ActiveSession {
 impl ActiveSession {
     fn deliver(&mut self, envelope: &EncryptedEnvelope) -> Result<()> {
         let plaintext = self.recv.decrypt(envelope)?;
+        if plaintext.len() > MAX_VIEWER_PACKET_BYTES {
+            bail!("viewer packet exceeds size limit");
+        }
         let packet = FramePacket::decode_packet(&plaintext)?;
         if let Some(tx) = &self.inbound {
-            let _ = tx.send(packet);
+            // Disconnect on overload instead of dropping ordered input or blocking revocation.
+            tx.try_send(packet)
+                .map_err(|_| anyhow!("session queue full or closed"))?;
         }
         Ok(())
     }
@@ -572,6 +703,8 @@ impl Drop for ActiveSession {
 }
 
 struct SessionContext {
+    deadline: Option<OperatorDeadline>,
+    profile: HostProfile,
     sender: SessionSender,
     desktop: SharedDesktop,
     hostname: String,
@@ -657,8 +790,9 @@ struct FrameAckMeta {
     frame_id: u64,
 }
 
-async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::UnboundedReceiver<FramePacket>) {
-    let (shell_tx, mut shell_rx) = mpsc::unbounded_channel();
+async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::Receiver<FramePacket>) {
+    // PTY readers run on dedicated threads. Backpressure caps buffered output at 2 MiB.
+    let (shell_tx, mut shell_rx) = mpsc::channel(64);
     let desktop = current_desktop(&ctx.desktop);
     let visual: SharedVisualCaps = Arc::new(Mutex::new(None));
     let input_focus = Arc::new(InputFocus::new());
@@ -673,10 +807,17 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::UnboundedReceive
     let files = FilesHandler::default();
     let mut aether =
         crate::aether::AetherRuntime::new(Arc::new(crate::semantic::SystemSemanticObserver));
-    let caps = capabilities(desktop.is_some());
+    if ctx.profile == HostProfile::Observer {
+        use aether_state::ActionCapability::{DesktopObserve, SemanticObserve};
+        aether.set_policy(aether_state::ExecutionPolicy {
+            allowed_capabilities: vec![DesktopObserve, SemanticObserve],
+            ..Default::default()
+        });
+    }
+    let caps = ctx.profile.capabilities(desktop.is_some());
     let displays = desktop.as_ref().map(|d| d.displays()).unwrap_or_default();
 
-    let (screen_tx, screen_rx) = mpsc::unbounded_channel();
+    let (screen_tx, screen_rx) = mpsc::channel(64);
     res.streamer = desktop.as_ref().map(|d| {
         tokio::spawn(run_screen_streamer(
             ctx.sender.clone(),
@@ -695,6 +836,7 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::UnboundedReceive
             packet_kind::SESSION_INFO,
             json!({
                 "hostname": ctx.hostname,
+                "operator_until": ctx.deadline.map(|deadline| deadline.unix_secs),
                 "os": local_os(),
                 "capabilities": caps,
                 "extensions": [
@@ -707,11 +849,21 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::UnboundedReceive
         )
         .await;
 
+    let mut closed = ctx.sender.closed.subscribe();
+    if ctx.sender.is_closed() {
+        return;
+    }
     loop {
         tokio::select! {
+            biased;
+            _ = closed.changed() => break,
             packet = inbound.recv() => {
                 let Some(packet) = packet else { break };
-                handle_packet(&ctx, &mut res, &files, &mut aether, desktop.as_ref(), &screen_tx, packet).await;
+                tokio::select! {
+                    biased;
+                    _ = closed.changed() => break,
+                    _ = handle_packet(&ctx, &mut res, &files, &mut aether, desktop.as_ref(), &screen_tx, packet) => {}
+                }
             }
             Some(event) = shell_rx.recv() => {
                 let packet = match event {
@@ -735,9 +887,16 @@ async fn handle_packet(
     files: &FilesHandler,
     aether: &mut crate::aether::AetherRuntime,
     desktop: Option<&DesktopHandle>,
-    screen_tx: &mpsc::UnboundedSender<ScreenCmd>,
+    screen_tx: &mpsc::Sender<ScreenCmd>,
     packet: FramePacket,
 ) {
+    if ctx
+        .deadline
+        .is_some_and(|deadline| deadline.remaining().is_zero())
+        || !ctx.profile.permits(packet.channel, packet.kind)
+    {
+        return;
+    }
     match packet.channel {
         Channel::Control => {
             if packet.kind == packet_kind::KEEPALIVE_PING {
@@ -788,7 +947,7 @@ async fn handle_packet(
                 _ => None,
             };
             if let Some(cmd) = cmd {
-                let _ = screen_tx.send(cmd);
+                let _ = screen_tx.send(cmd).await;
             }
         }
         Channel::Semantic | Channel::Action => {
@@ -1165,7 +1324,7 @@ async fn run_screen_streamer(
     status_tx: mpsc::UnboundedSender<RuntimeEvent>,
     visual: SharedVisualCaps,
     input_focus: Arc<InputFocus>,
-    mut cmds: mpsc::UnboundedReceiver<ScreenCmd>,
+    mut cmds: mpsc::Receiver<ScreenCmd>,
 ) {
     let mut state = StreamState::new();
     let mut next_frame_id: u64 = 1;
@@ -1463,6 +1622,18 @@ mod tests {
     use desqlo_proto::SessionRole;
 
     use super::*;
+
+    #[test]
+    fn observer_denies_privileged_channels() {
+        let profile = HostProfile::Observer;
+        for channel in [Channel::Shell, Channel::Files, Channel::Input] {
+            assert!(!profile.permits(channel, 0));
+            assert!(HostProfile::TrustedOperator.permits(channel, 0));
+        }
+        assert!(!profile.permits(Channel::Action, packet_kind::APPROVAL_DECISION));
+        assert!(profile.permits(Channel::Semantic, packet_kind::SEMANTIC_QUERY));
+        assert_eq!(profile.capabilities(false), ["observer"]);
+    }
     use crate::capture::RawFrame;
     use crate::input::InputEvent;
 
@@ -1672,7 +1843,7 @@ mod tests {
         let f = fixture(Mode::Ok, 0);
         let (sender, mut rx, mut recv) = test_sender(256);
         let (status_tx, mut status_rx) = mpsc::unbounded_channel();
-        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (cmd_tx, cmd_rx) = mpsc::channel(64);
         let streamer = tokio::spawn(run_screen_streamer(
             sender.clone(),
             f.handle.clone(),
@@ -1683,7 +1854,7 @@ mod tests {
             cmd_rx,
         ));
 
-        cmd_tx.send(ScreenCmd::Select(99)).unwrap();
+        cmd_tx.try_send(ScreenCmd::Select(99)).unwrap();
         let list = next_packet(&mut rx, &mut recv).await.expect("DISPLAY_LIST");
         assert_eq!(list.kind, packet_kind::DISPLAY_LIST);
         assert_eq!(
@@ -1703,7 +1874,7 @@ mod tests {
         );
 
         // Switching to a valid display works normally.
-        cmd_tx.send(ScreenCmd::Select(0)).unwrap();
+        cmd_tx.try_send(ScreenCmd::Select(0)).unwrap();
         let list = next_packet_where(&mut rx, &mut recv, "DISPLAY_LIST", |p| {
             p.kind == packet_kind::DISPLAY_LIST
         })
@@ -1721,7 +1892,7 @@ mod tests {
         let f = fixture(Mode::Ok, MAX_CAPTURE_ERRORS - 5);
         let (sender, mut rx, mut recv) = test_sender(256);
         let (status_tx, mut status_rx) = mpsc::unbounded_channel();
-        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (cmd_tx, cmd_rx) = mpsc::channel(64);
         let streamer = tokio::spawn(run_screen_streamer(
             sender.clone(),
             f.handle.clone(),
@@ -1731,7 +1902,7 @@ mod tests {
             Arc::new(InputFocus::new()),
             cmd_rx,
         ));
-        cmd_tx.send(ScreenCmd::Select(0)).unwrap();
+        cmd_tx.try_send(ScreenCmd::Select(0)).unwrap();
         next_packet_where(&mut rx, &mut recv, "FRAME_END", |p| {
             p.kind == packet_kind::FRAME_END
         })
@@ -1747,7 +1918,7 @@ mod tests {
         let f = fixture(Mode::Transient, 0);
         let (sender, _rx, _) = test_sender(256);
         let (status_tx, mut status_rx) = mpsc::unbounded_channel();
-        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (cmd_tx, cmd_rx) = mpsc::channel(64);
         let streamer = tokio::spawn(run_screen_streamer(
             sender,
             f.handle.clone(),
@@ -1757,7 +1928,7 @@ mod tests {
             Arc::new(InputFocus::new()),
             cmd_rx,
         ));
-        cmd_tx.send(ScreenCmd::Select(0)).unwrap();
+        cmd_tx.try_send(ScreenCmd::Select(0)).unwrap();
         let event = tokio::time::timeout(Duration::from_secs(20), status_rx.recv())
             .await
             .expect("desktop never reported lost");
@@ -1776,7 +1947,7 @@ mod tests {
 
         let (sender, mut rx, mut recv) = test_sender(256);
         let (status_tx, mut status_rx) = mpsc::unbounded_channel();
-        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (cmd_tx, cmd_rx) = mpsc::channel(64);
         let streamer = tokio::spawn(run_screen_streamer(
             sender,
             f.handle.clone(),
@@ -1786,7 +1957,7 @@ mod tests {
             Arc::new(InputFocus::new()),
             cmd_rx,
         ));
-        cmd_tx.send(ScreenCmd::Select(0)).unwrap();
+        cmd_tx.try_send(ScreenCmd::Select(0)).unwrap();
         next_packet_where(&mut rx, &mut recv, "FRAME_END", |p| {
             p.kind == packet_kind::FRAME_END
         })
@@ -1794,7 +1965,7 @@ mod tests {
 
         let before = f.calls.load(Ordering::SeqCst);
         *f.mode.lock().unwrap() = Mode::Lost;
-        cmd_tx.send(ScreenCmd::Ack(u64::MAX)).unwrap();
+        cmd_tx.try_send(ScreenCmd::Ack(u64::MAX)).unwrap();
         let event = tokio::time::timeout(Duration::from_secs(2), status_rx.recv())
             .await
             .expect("closed session not reported promptly");
@@ -1811,7 +1982,7 @@ mod tests {
         let f = fixture(Mode::Lost, 0);
         let (sender, _rx, _) = test_sender(256);
         let (status_tx, mut status_rx) = mpsc::unbounded_channel();
-        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (cmd_tx, cmd_rx) = mpsc::channel(64);
         let _streamer = tokio::spawn(run_screen_streamer(
             sender,
             f.handle.clone(),
@@ -1821,7 +1992,7 @@ mod tests {
             Arc::new(InputFocus::new()),
             cmd_rx,
         ));
-        cmd_tx.send(ScreenCmd::Select(1)).unwrap();
+        cmd_tx.try_send(ScreenCmd::Select(1)).unwrap();
         let event = tokio::time::timeout(Duration::from_secs(2), status_rx.recv())
             .await
             .expect("closed session not reported promptly");
@@ -1848,12 +2019,14 @@ mod tests {
         let (sender, mut rx, mut recv) = test_sender(256);
         let (status_tx, _status_rx) = mpsc::unbounded_channel();
         let ctx = SessionContext {
+            deadline: None,
+            profile: HostProfile::TrustedOperator,
             sender: sender.clone(),
             desktop: f.shared.clone(),
             hostname: "test".into(),
             status_tx,
         };
-        let (inbound_tx, inbound_rx) = mpsc::unbounded_channel();
+        let (inbound_tx, inbound_rx) = mpsc::channel(MAX_PENDING_PACKETS);
         let dispatcher = tokio::spawn(run_dispatcher(ctx, inbound_rx));
 
         let info = next_packet(&mut rx, &mut recv).await.expect("SESSION_INFO");
@@ -1870,20 +2043,20 @@ mod tests {
             .unwrap()
         };
         inbound_tx
-            .send(shell(packet_kind::SHELL_OPEN, b""))
+            .try_send(shell(packet_kind::SHELL_OPEN, b""))
             .unwrap();
         inbound_tx
-            .send(shell(packet_kind::SHELL_DATA, b"echo DESQLO_PID=$$\n"))
+            .try_send(shell(packet_kind::SHELL_DATA, b"echo DESQLO_PID=$$\n"))
             .unwrap();
         // Streaming, and a held key.
         inbound_tx
-            .send(screen_packet(
+            .try_send(screen_packet(
                 packet_kind::SELECT_DISPLAY,
                 json!({ "display_idx": 0 }),
             ))
             .unwrap();
         inbound_tx
-            .send(
+            .try_send(
                 FramePacket::with_json(
                     Channel::Input,
                     packet_kind::KEY_EVENT,
@@ -1946,18 +2119,43 @@ mod tests {
         );
     }
 
-    fn cmd_ack(inbound: &mpsc::UnboundedSender<FramePacket>, frame_end: &FramePacket) {
+    fn cmd_ack(inbound: &mpsc::Sender<FramePacket>, frame_end: &FramePacket) {
         let id = meta(frame_end)["frame_id"].clone();
-        let _ = inbound.send(screen_packet(
+        let _ = inbound.try_send(screen_packet(
             packet_kind::FRAME_ACK,
             json!({ "frame_id": id }),
         ));
     }
 
     #[tokio::test]
+    async fn inbound_limits_reject_overload_without_waiting() {
+        let (sender, _rx, recv) = test_sender(4);
+        let (tx, mut packets) = mpsc::channel(1);
+        let (mut cipher, _) =
+            SessionCipher::from_shared_secret(&[7; 32], &[9; 16], SessionRole::Responder)
+                .unwrap()
+                .split();
+        let mut session = ActiveSession {
+            session_id: Arc::from("s"),
+            recv,
+            inbound: Some(tx),
+            sender,
+            dispatcher: None,
+        };
+        let data = screen_packet(packet_kind::FRAME_ACK, json!({})).encode_packet();
+        session.deliver(&cipher.encrypt(&data).unwrap()).unwrap();
+        assert!(session.deliver(&cipher.encrypt(&data).unwrap()).is_err());
+        assert!(packets.try_recv().is_ok());
+        let mut large = data;
+        large.resize(MAX_VIEWER_PACKET_BYTES + 1, 0);
+        assert!(session.deliver(&cipher.encrypt(&large).unwrap()).is_err());
+        assert!(packets.try_recv().is_err());
+    }
+
+    #[tokio::test]
     async fn test_dropping_active_session_closes_sender() {
         let (sender, _rx, _) = test_sender(4);
-        let (inbound_tx, mut inbound_rx) = mpsc::unbounded_channel::<FramePacket>();
+        let (inbound_tx, mut inbound_rx) = mpsc::channel::<FramePacket>(MAX_PENDING_PACKETS);
         let dispatcher = tokio::spawn(async move { while inbound_rx.recv().await.is_some() {} });
         let (_, recv) =
             SessionCipher::from_shared_secret(&[1; 32], &[2; 16], SessionRole::Responder)

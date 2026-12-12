@@ -126,6 +126,15 @@ export class AetherPanel {
   }
 
   onSessionLost() {
+    this.snapshot = this.lease = null;
+    this.nodes = [];
+    this.auditLog = [];
+    this.pendingApprovals = [];
+    this.activeTasks = [];
+    this.metaLine.textContent = "";
+    this.render();
+    this.renderTasks();
+    this.renderApprovals();
     this.leaseBadge.className = "badge";
     this.leaseBadge.textContent = "Disconnected";
     this.semanticSubscribed = false;
@@ -172,6 +181,7 @@ export class AetherPanel {
       this.nodes = Array.isArray(meta.nodes) ? meta.nodes : [];
       if (meta.lease) this.lease = meta.lease;
       if (Array.isArray(meta.audit_log)) this.auditLog = meta.audit_log;
+      if (Array.isArray(meta.approvals)) this.pendingApprovals = meta.approvals;
       if (Array.isArray(meta.tasks)) this.activeTasks = meta.tasks;
       this.render();
     } else if (channel === Channel.Action && kind === Kind.LEASE_STATE) {
@@ -203,6 +213,7 @@ export class AetherPanel {
     } else if (channel === Channel.Semantic && kind === Kind.SEMANTIC_EVENT) {
       if (this.visible && this.session.ready) this.refresh();
     } else if (channel === Channel.Action && kind === Kind.TASK_UPDATE) {
+      if (meta.ok === false) this.toast(meta.error || "Task update rejected.", "warn");
       if (meta && meta.task && meta.task.task_id) {
         const t = meta.task;
         const idx = this.activeTasks.findIndex(e => e.task_id === t.task_id);
@@ -210,6 +221,15 @@ export class AetherPanel {
         this.renderTasks();
       }
       if (this.visible && this.session.ready) this.refresh();
+    } else if (channel === Channel.Action && kind === Kind.APPROVAL_DECISION) {
+      if (meta.ok && meta.approval) {
+        this.pendingApprovals = this.pendingApprovals.filter(a => a.approval_id !== meta.approval.approval_id);
+        this.renderApprovals();
+        this.toast(meta.approval.decision ? "Task resumed." : "Task denied.", meta.approval.decision ? "success" : "warn");
+      } else {
+        this.toast(meta.error || "Decision rejected.", "warn");
+      }
+      this.refresh();
     } else if (channel === Channel.Action && kind === Kind.APPROVAL_REQUEST) {
       const req = meta;
       if (req && req.approval_id && req.decision == null) {
@@ -313,6 +333,11 @@ export class AetherPanel {
           ),
           h("span", { class: "badge mono small" }, `acts: ${actionsLabel}`),
           h("span", { class: "badge mono small" }, `obs: ${obsLabel}`),
+          h("button", {
+            class: "btn btn-sm btn-danger", type: "button",
+            title: "Block future task actions. Running processes continue.",
+            onclick: () => this.session.send(Channel.Action, Kind.TASK_UPDATE, { task_id: t.task_id, new_state: "cancelled" }),
+          }, "Cancel task"),
         );
       }),
     );
@@ -333,8 +358,8 @@ export class AetherPanel {
             h("strong", {}, a.summary || a.action_id),
             h("span", { class: "muted small mono" }, `task: ${a.task_id}`),
           ),
-          h("button", { class: "btn btn-sm btn-ok", type: "button", onclick: () => this.sendApprovalDecision(a.approval_id, true) }, "✅ Approve"),
-          h("button", { class: "btn btn-sm btn-danger", type: "button", onclick: () => this.sendApprovalDecision(a.approval_id, false) }, "❌ Deny"),
+          h("button", { class: "btn btn-sm btn-ok", type: "button", disabled: this.session.observer, onclick: () => this.sendApprovalDecision(a.approval_id, true) }, "✅ Approve"),
+          h("button", { class: "btn btn-sm btn-danger", type: "button", disabled: this.session.observer, onclick: () => this.sendApprovalDecision(a.approval_id, false) }, "❌ Deny"),
         ),
       ),
     );
@@ -343,9 +368,6 @@ export class AetherPanel {
   sendApprovalDecision(approvalId, approved) {
     if (!this.session.ready) return;
     this.session.send(Channel.Action, Kind.APPROVAL_DECISION, { approval_id: approvalId, approved });
-    this.pendingApprovals = this.pendingApprovals.filter(a => a.approval_id !== approvalId);
-    this.renderApprovals();
-    this.toast(approved ? "Approval granted." : "Approval denied.", approved ? "success" : "warn");
   }
 
   renderLease() {

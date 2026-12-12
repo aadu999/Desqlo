@@ -31,11 +31,11 @@ struct ShellHandle {
 /// reaped on [`ShellManager::close`], [`ShellManager::close_all`], or drop.
 pub struct ShellManager {
     shells: HashMap<String, ShellHandle>,
-    events: mpsc::UnboundedSender<ShellEvent>,
+    events: mpsc::Sender<ShellEvent>,
 }
 
 impl ShellManager {
-    pub fn new(events: mpsc::UnboundedSender<ShellEvent>) -> Self {
+    pub fn new(events: mpsc::Sender<ShellEvent>) -> Self {
         Self {
             shells: HashMap::new(),
             events,
@@ -183,7 +183,7 @@ fn spawn_reader(
     shell_id: String,
     mut reader: Box<dyn Read + Send>,
     child: SharedChild,
-    events: mpsc::UnboundedSender<ShellEvent>,
+    events: mpsc::Sender<ShellEvent>,
 ) {
     thread::spawn(move || {
         let mut buf = vec![0u8; READ_BUF_BYTES];
@@ -195,7 +195,7 @@ fn spawn_reader(
                         shell_id: shell_id.clone(),
                         data: buf[..n].to_vec(),
                     };
-                    if events.send(event).is_err() {
+                    if events.blocking_send(event).is_err() {
                         break;
                     }
                 }
@@ -213,7 +213,7 @@ fn spawn_reader(
                 Err(_) => break None,
             }
         };
-        let _ = events.send(ShellEvent::Exit { shell_id, code });
+        let _ = events.blocking_send(ShellEvent::Exit { shell_id, code });
     });
 }
 

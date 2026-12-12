@@ -16,7 +16,7 @@ pub enum PolicyVerdict {
 /// Host-side execution policy evaluated before every action reaches the runtime.
 ///
 /// Default construction produces a permissive-with-safety-rules policy:
-/// all capabilities allowed, working directory as sole allowed root,
+/// all capabilities allowed, unrestricted filesystem roots,
 /// common destructive shell prefixes blocked, destructive approval required.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExecutionPolicy {
@@ -57,38 +57,42 @@ impl Default for ExecutionPolicy {
 impl ExecutionPolicy {
     /// Evaluate an action request against this policy.
     pub fn evaluate(&self, req: &ActionRequest) -> PolicyVerdict {
-        if !self.allowed_capabilities.contains(&req.capability) {
+        let required = match req.operation {
+            ActionOperation::ObserveSnapshot => ActionCapability::SemanticObserve,
+            ActionOperation::ObserveRegion { .. } => ActionCapability::DesktopObserve,
+            ActionOperation::FocusWindow { .. }
+            | ActionOperation::InvokeElement { .. }
+            | ActionOperation::InvokeSemanticElement { .. } => ActionCapability::SemanticAction,
+            ActionOperation::ClickRectCenter { .. } | ActionOperation::TypeText { .. } => {
+                ActionCapability::DesktopInput
+            }
+            ActionOperation::TerminalCommand { .. } => ActionCapability::TerminalExecute,
+        };
+        if req.capability != required {
+            return PolicyVerdict::Deny {
+                reason: format!("operation requires {required:?}"),
+            };
+        }
+        if !self.allowed_capabilities.contains(&required) {
             return PolicyVerdict::Deny {
                 reason: format!("capability {:?} not in allowed set", req.capability),
             };
         }
 
-        match &req.operation {
-            ActionOperation::TerminalCommand { command, .. } => {
-                let trimmed = command.trim();
-                for prefix in &self.blocked_command_prefixes {
-                    if trimmed.starts_with(prefix.as_str()) {
-                        return PolicyVerdict::Deny {
-                            reason: format!("command blocked by prefix rule: '{prefix}'"),
-                        };
-                    }
-                }
-                if self.require_approval_for_destructive && is_destructive_command(trimmed) {
-                    return PolicyVerdict::RequireApproval {
-                        reason: format!(
-                            "destructive command requires approval: '{}'",
-                            truncate_command(trimmed)
-                        ),
+        if let ActionOperation::TerminalCommand { command, .. } = &req.operation {
+            let trimmed = command.trim();
+            for prefix in &self.blocked_command_prefixes {
+                if trimmed.starts_with(prefix.as_str()) {
+                    return PolicyVerdict::Deny {
+                        reason: format!("command blocked by prefix rule: '{prefix}'"),
                     };
                 }
             }
-            ActionOperation::FocusWindow { .. }
-            | ActionOperation::InvokeElement { .. }
-            | ActionOperation::InvokeSemanticElement { .. }
-            | ActionOperation::ClickRectCenter { .. }
-            | ActionOperation::TypeText { .. }
-            | ActionOperation::ObserveSnapshot
-            | ActionOperation::ObserveRegion { .. } => {}
+            if self.require_approval_for_destructive && is_destructive_command(trimmed) {
+                return PolicyVerdict::RequireApproval {
+                    reason: "destructive command requires approval".into(),
+                };
+            }
         }
 
         PolicyVerdict::Allow
@@ -135,14 +139,6 @@ fn is_destructive_command(cmd: &str) -> bool {
         "mkfs",
     ];
     destructive_patterns.iter().any(|p| lower.contains(p))
-}
-
-fn truncate_command(cmd: &str) -> String {
-    if cmd.len() <= 60 {
-        cmd.to_string()
-    } else {
-        format!("{}…", &cmd[..57])
-    }
 }
 
 fn shellexpand_tilde(path: &str) -> String {
@@ -192,6 +188,14 @@ mod tests {
             timeout_ms: 1000,
         };
         assert_eq!(policy.evaluate(&req), PolicyVerdict::Allow);
+        let mut mislabeled = req;
+        mislabeled.operation = ActionOperation::TypeText {
+            text: "example".into(),
+        };
+        assert!(matches!(
+            policy.evaluate(&mislabeled),
+            PolicyVerdict::Deny { .. }
+        ));
     }
 
     #[test]
