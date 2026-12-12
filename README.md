@@ -8,6 +8,8 @@ It is built for a single owner managing their own machines. It is not a multi-te
 
 > **Upgrade notice** — [Aether Guard](docs/aether-guard.md) defaults to view-only access, including on existing hosts. Shell, files and input require the local setting `DESQLO_HOST_PROFILE=trusted-operator`. This gives every connected client owner-level channels. Keep autonomous agents away from trusted-operator hosts.
 
+**Engineering team** — [Parallel development in Codex, Copilot, Antigravity and OpenCode](docs/parallel-engineering.md). See the [local fleet policy](docs/aether.md#local-fleet-policy) for the MCP device pinning requirement.
+
 ## Features
 
 - **Multiple machines** on one dashboard, showing online/offline status, OS, hostname, capabilities, and each device's key fingerprint.
