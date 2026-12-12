@@ -33,7 +33,13 @@ const AUTH_TIMEOUT: Duration = Duration::from_secs(15);
 const OUTBOUND_CAPACITY: usize = 256;
 const TILE_SIZE: u32 = 64;
 const FRAME_INTERVAL: Duration = Duration::from_millis(66);
-const MAX_FRAMES_IN_FLIGHT: usize = 2;
+/// Active interaction burst cadence (~60 fps) while input or damage is active.
+const ACTIVE_FRAME_INTERVAL: Duration = Duration::from_millis(16);
+/// Keep 60 fps burst active this long after the last human input or scene change.
+const ACTIVE_BURST_WINDOW: Duration = Duration::from_millis(400);
+/// Maximum tiles upgraded per idle tick from motion JPEG to bit-exact lossless WebP.
+const REFINE_BATCH_TILES: usize = 12;
+const MAX_FRAMES_IN_FLIGHT: usize = 3;
 const ACK_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_TYPED_TEXT: usize = 64 * 1024;
 const DESKTOP_REPROBE_INTERVAL: Duration = Duration::from_secs(15);
@@ -582,6 +588,7 @@ struct SessionResources {
     input: Option<Arc<dyn InputBackend>>,
     streamer: Option<JoinHandle<()>>,
     visual: SharedVisualCaps,
+    input_focus: Arc<InputFocus>,
 }
 
 impl Drop for SessionResources {
@@ -654,12 +661,14 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::UnboundedReceive
     let (shell_tx, mut shell_rx) = mpsc::unbounded_channel();
     let desktop = current_desktop(&ctx.desktop);
     let visual: SharedVisualCaps = Arc::new(Mutex::new(None));
+    let input_focus = Arc::new(InputFocus::new());
     // Created before the first await so cleanup also runs if this task is aborted early.
     let mut res = SessionResources {
         shells: ShellManager::new(shell_tx),
         input: desktop.as_ref().map(|d| d.input.clone()),
         streamer: None,
         visual: visual.clone(),
+        input_focus: input_focus.clone(),
     };
     let files = FilesHandler::default();
     let mut aether =
@@ -675,6 +684,7 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::UnboundedReceive
             ctx.desktop.clone(),
             ctx.status_tx.clone(),
             visual.clone(),
+            input_focus.clone(),
             screen_rx,
         ))
     });
@@ -750,6 +760,15 @@ async fn handle_packet(
         }
         Channel::Input => {
             aether.on_human_input();
+            let focus = if packet.kind == packet_kind::MOUSE_MOVE {
+                packet
+                    .parse_meta::<MouseMoveMeta>()
+                    .ok()
+                    .map(|m| (m.display_idx, m.x.max(0) as u32, m.y.max(0) as u32))
+            } else {
+                None
+            };
+            res.input_focus.note_input(focus);
             if let Some(d) = desktop {
                 handle_input(d.input.as_ref(), &packet);
             }
@@ -1070,6 +1089,54 @@ impl StreamState {
     }
 }
 
+#[derive(Clone, Copy)]
+struct FocusSnapshot {
+    last_activity: Instant,
+    pointer: Option<(u32, u32, u32)>,
+}
+
+/// Tracks recent human input so the screen streamer wakes immediately into an
+/// active 60 fps burst and prioritizes tiles around the latest pointer coordinates.
+struct InputFocus {
+    state: Mutex<FocusSnapshot>,
+    wake: tokio::sync::Notify,
+}
+
+impl InputFocus {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(FocusSnapshot {
+                last_activity: Instant::now() - ACTIVE_BURST_WINDOW,
+                pointer: None,
+            }),
+            wake: tokio::sync::Notify::new(),
+        }
+    }
+
+    fn note_input(&self, pointer: Option<(u32, u32, u32)>) {
+        if let Ok(mut g) = self.state.lock() {
+            g.last_activity = Instant::now();
+            if pointer.is_some() {
+                g.pointer = pointer;
+            }
+        }
+        self.wake.notify_one();
+    }
+
+    fn note_damage(&self) {
+        if let Ok(mut g) = self.state.lock() {
+            g.last_activity = Instant::now();
+        }
+    }
+
+    fn snapshot(&self) -> (Instant, Option<(u32, u32, u32)>) {
+        self.state
+            .lock()
+            .map(|g| (g.last_activity, g.pointer))
+            .unwrap_or_else(|_| (Instant::now() - ACTIVE_BURST_WINDOW, None))
+    }
+}
+
 /// Drops `desktop` from the shared slot (unless a newer backend already replaced it) and
 /// tells the runtime to advertise the loss and re-probe.
 fn report_desktop_lost(
@@ -1097,6 +1164,7 @@ async fn run_screen_streamer(
     shared: SharedDesktop,
     status_tx: mpsc::UnboundedSender<RuntimeEvent>,
     visual: SharedVisualCaps,
+    input_focus: Arc<InputFocus>,
     mut cmds: mpsc::UnboundedReceiver<ScreenCmd>,
 ) {
     let mut state = StreamState::new();
@@ -1226,15 +1294,29 @@ async fn run_screen_streamer(
             let rgba = frame.rgba.clone();
             let (w, h) = (frame.width, frame.height);
             let fid = next_frame_id;
+            let (_, focus) = input_focus.snapshot();
             let result = tokio::task::spawn_blocking(move || {
                 let Ok(mut guard) = visual_clone.lock() else {
                     return None;
                 };
                 let (_, encoder) = guard.as_mut()?;
+                if let Some((f_disp, fx, fy)) = focus
+                    && f_disp == display_idx
+                {
+                    encoder.set_focus(Some((fx, fy)));
+                }
                 let aframe = aether_visual::Frame::from_rgba(w, h, rgba).ok()?;
-                let ef = encoder.encode(&aframe).ok()?;
+                let mut ef = encoder.encode(&aframe).ok()?;
+                let mut active_damage = !ef.ops.is_empty();
+                if ef.ops.is_empty()
+                    && encoder.has_pending_refinement()
+                    && let Some(rf) = encoder.refine_settled(REFINE_BATCH_TILES).ok().flatten()
+                {
+                    ef = rf;
+                    active_damage = false;
+                }
                 if ef.ops.is_empty() {
-                    return Some(Vec::new());
+                    return Some((Vec::new(), false));
                 }
                 let info = crate::visual::BatchInfo {
                     frame_id: fid,
@@ -1243,12 +1325,16 @@ async fn run_screen_streamer(
                     height: h,
                     repair: false,
                 };
-                crate::visual::batch_packets(&ef, info).ok()
+                let pkts = crate::visual::batch_packets(&ef, info).ok()?;
+                Some((pkts, active_damage))
             })
             .await;
-            if let Ok(Some(pkts)) = result
+            if let Ok(Some((pkts, active_damage))) = result
                 && !pkts.is_empty()
             {
+                if active_damage {
+                    input_focus.note_damage();
+                }
                 next_frame_id += 1;
                 for p in pkts {
                     if !sender.send(&p).await {
@@ -1273,6 +1359,7 @@ async fn run_screen_streamer(
             state.encoder = Some(enc);
 
             if !tiles.is_empty() {
+                input_focus.note_damage();
                 for tile in tiles {
                     let Ok(packet) = FramePacket::with_json(
                         Channel::Screen,
@@ -1303,8 +1390,17 @@ async fn run_screen_streamer(
         }
 
         let elapsed = started.elapsed();
-        if elapsed < FRAME_INTERVAL {
-            tokio::time::sleep(FRAME_INTERVAL - elapsed).await;
+        let (last_act, _) = input_focus.snapshot();
+        let interval = if last_act.elapsed() < ACTIVE_BURST_WINDOW {
+            ACTIVE_FRAME_INTERVAL
+        } else {
+            FRAME_INTERVAL
+        };
+        if let Some(remaining) = interval.checked_sub(elapsed) {
+            tokio::select! {
+                _ = tokio::time::sleep(remaining) => {},
+                _ = input_focus.wake.notified() => {},
+            }
         }
     }
 }
@@ -1583,6 +1679,7 @@ mod tests {
             f.shared.clone(),
             status_tx,
             Arc::new(Mutex::new(None)),
+            Arc::new(InputFocus::new()),
             cmd_rx,
         ));
 
@@ -1631,6 +1728,7 @@ mod tests {
             f.shared.clone(),
             status_tx,
             Arc::new(Mutex::new(None)),
+            Arc::new(InputFocus::new()),
             cmd_rx,
         ));
         cmd_tx.send(ScreenCmd::Select(0)).unwrap();
@@ -1656,6 +1754,7 @@ mod tests {
             f.shared.clone(),
             status_tx,
             Arc::new(Mutex::new(None)),
+            Arc::new(InputFocus::new()),
             cmd_rx,
         ));
         cmd_tx.send(ScreenCmd::Select(0)).unwrap();
@@ -1684,6 +1783,7 @@ mod tests {
             f.shared.clone(),
             status_tx,
             Arc::new(Mutex::new(None)),
+            Arc::new(InputFocus::new()),
             cmd_rx,
         ));
         cmd_tx.send(ScreenCmd::Select(0)).unwrap();
@@ -1718,6 +1818,7 @@ mod tests {
             f.shared.clone(),
             status_tx,
             Arc::new(Mutex::new(None)),
+            Arc::new(InputFocus::new()),
             cmd_rx,
         ));
         cmd_tx.send(ScreenCmd::Select(1)).unwrap();

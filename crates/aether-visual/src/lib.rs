@@ -22,7 +22,10 @@ pub use client::{ApplyReport, ClientFramebuffer, RepairRequest};
 pub use codec::{TileCodec, VisualOp, decode_frame, encode_frame};
 pub use encoder::{EncodedFrame, EncoderConfig, EncoderMode, FrameStats, VisualEncoder};
 pub use frame::{Frame, Rect, TILE_SIZE};
-pub use motion::{MotionConfig, MotionKind, MotionMatch, MotionPlan};
+pub use motion::{
+    MotionConfig, MotionKind, MotionMatch, MotionPlan, MultiMotionPlan, plan_motion_multi,
+    residual_in_multi,
+};
 
 /// Errors of the visual engine.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

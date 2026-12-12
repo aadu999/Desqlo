@@ -353,7 +353,30 @@ export class ShellPanel {
     const copyBtn = h("button", { class: "btn btn-sm", type: "button", title: "Copy selection (Ctrl+Shift+C)", onclick: () => this.view.copySelection() }, "Copy");
     const toolbar = h("div", { class: "toolbar" }, h("span", { class: "toolbar-title" }, "Shell"), this.status, h("span", { class: "spacer" }), copyBtn, pasteBtn, this.newShellBtn);
     const host = h("div", { class: "term-host" });
-    this.root = h("div", { class: "panel shell-panel" }, toolbar, host);
+    const mobileKeys = h(
+      "div",
+      { class: "shell-dock", role: "toolbar", "aria-label": "Terminal quick keys" },
+      ...[
+        ["⌨", () => this.view.focus()],
+        ["Esc", () => this.sendData("\x1b")],
+        ["Tab", () => this.sendData("\t")],
+        ["Ctrl+C", () => this.sendData("\x03")],
+        ["Ctrl+D", () => this.sendData("\x04")],
+        ["Ctrl+Z", () => this.sendData("\x1a")],
+        ["Ctrl+L", () => this.sendData("\x0c")],
+        ["↑", () => this.sendData(this.view.emu.appCursorKeys ? "\x1bOA" : "\x1b[A")],
+        ["↓", () => this.sendData(this.view.emu.appCursorKeys ? "\x1bOB" : "\x1b[B")],
+        ["←", () => this.sendData(this.view.emu.appCursorKeys ? "\x1bOD" : "\x1b[D")],
+        ["→", () => this.sendData(this.view.emu.appCursorKeys ? "\x1bOC" : "\x1b[C")],
+        ["|", () => this.sendData("|")],
+        ["/", () => this.sendData("/")],
+        ["~", () => this.sendData("~")],
+        ["↵", () => this.sendData("\r")],
+      ].map(([label, handler]) =>
+        h("button", { class: "dock-pill", type: "button", onclick: () => { handler(); this.view.focus(); } }, label),
+      ),
+    );
+    this.root = h("div", { class: "panel shell-panel" }, toolbar, host, mobileKeys);
     container.append(this.root);
 
     this.view = new TerminalView(host, {

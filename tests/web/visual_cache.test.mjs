@@ -339,3 +339,59 @@ test("VisualCacheClient resolves intra-frame DefineTile->RefTile and fires onFra
     else globalThis.ImageData = prevImageData;
   }
 });
+
+test("TileLRU closes GPU ImageBitmaps on eviction and clear, and sendCacheCaps includes jpeg", async () => {
+  let closed = 0;
+  const fakeBmp = () => ({ close: () => { closed++; } });
+  const lru = new TileLRU(2, 64 * 64 * 4 * 2);
+  lru.set("t1", 64, 64, { bmp: fakeBmp() });
+  lru.set("t2", 64, 64, { bmp: fakeBmp() });
+  lru.set("t3", 64, 64, { bmp: fakeBmp() });
+  assert.equal(lru.size, 2);
+  assert.equal(closed, 1);
+  lru.clear();
+  assert.equal(closed, 3);
+
+  const sent = [];
+  const draws = [];
+  const prevOffscreen = globalThis.OffscreenCanvas;
+  globalThis.OffscreenCanvas = class {
+    constructor(w, h) { this.width = w; this.height = h; }
+    getContext() { return { drawImage: () => {} }; }
+  };
+  try {
+    const fakeCtx = {
+      canvas: { width: 64, height: 64 },
+      drawImage: (...args) => draws.push(args.length),
+    };
+    let chain = Promise.resolve();
+    const vc = new VisualCacheClient(
+      { ready: true, send: (ch, kind, meta) => sent.push({ ch, kind, meta }) },
+      fakeCtx,
+      (step) => { chain = chain.then(step); },
+    );
+    vc.sendCacheCaps();
+    const capsMsg = sent.find((m) => m.kind === Kind.CACHE_CAPS);
+    assert.ok(capsMsg);
+    assert.deepEqual(capsMsg.meta.codecs, ["webp_lossless", "jpeg", "raw"]);
+
+    const bmp = fakeBmp();
+    vc.cache.set(FAKE_ID, 32, 32, { bmp });
+    const payload = buildFrame([
+      { tag: 4, srcX: 0, srcY: 0, dstX: 16, dstY: 16, w: 32, h: 32 },
+      { tag: 3, x: 32, y: 0, id: FAKE_ID },
+    ], 9);
+    vc.handlePacket({
+      kind: Kind.TILE_OP_BATCH,
+      meta: { display_idx: 0, width: 64, height: 64, part: 0, parts: 1, frame_id: 9 },
+      payload,
+    });
+    await chain;
+    // 9-arg GPU drawImage for CopyRect + 3-arg GPU drawImage for RefTile
+    assert.deepEqual(draws, [9, 3]);
+    vc.reset();
+  } finally {
+    if (prevOffscreen === undefined) delete globalThis.OffscreenCanvas;
+    else globalThis.OffscreenCanvas = prevOffscreen;
+  }
+});

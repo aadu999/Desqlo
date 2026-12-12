@@ -34,6 +34,8 @@ pub enum TileCodec {
     Raw = 0,
     /// Lossless WebP (RGBA8). Bit-exact.
     WebpLossless = 1,
+    /// Fast JPEG (q80) for photographic / high-motion regions; upgraded lazily when settled.
+    Jpeg = 2,
 }
 
 impl TileCodec {
@@ -41,6 +43,7 @@ impl TileCodec {
         match v {
             0 => Ok(Self::Raw),
             1 => Ok(Self::WebpLossless),
+            2 => Ok(Self::Jpeg),
             other => Err(VisualError::Codec(format!("unknown tile codec {other}"))),
         }
     }
@@ -53,6 +56,17 @@ impl TileCodec {
                 let mut buf = Vec::new();
                 image::codecs::webp::WebPEncoder::new_lossless(&mut buf)
                     .write_image(rgba, w, h, ExtendedColorType::Rgba8)
+                    .map_err(|e| VisualError::Codec(e.to_string()))?;
+                Ok(buf)
+            }
+            Self::Jpeg => {
+                let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
+                for px in rgba.as_chunks::<4>().0 {
+                    rgb.extend_from_slice(&px[..3]);
+                }
+                let mut buf = Vec::new();
+                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 80)
+                    .write_image(&rgb, w, h, ExtendedColorType::Rgb8)
                     .map_err(|e| VisualError::Codec(e.to_string()))?;
                 Ok(buf)
             }
@@ -70,6 +84,18 @@ impl TileCodec {
                 if img.width() != w || img.height() != h {
                     return Err(VisualError::Codec(format!(
                         "webp is {}x{}, op says {w}x{h}",
+                        img.width(),
+                        img.height()
+                    )));
+                }
+                img.into_rgba8().into_raw()
+            }
+            Self::Jpeg => {
+                let img = image::load_from_memory_with_format(payload, ImageFormat::Jpeg)
+                    .map_err(|e| VisualError::Codec(e.to_string()))?;
+                if img.width() != w || img.height() != h {
+                    return Err(VisualError::Codec(format!(
+                        "jpeg is {}x{}, op says {w}x{h}",
                         img.width(),
                         img.height()
                     )));
