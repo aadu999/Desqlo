@@ -65,7 +65,7 @@ impl TileCodec {
                     rgb.extend_from_slice(&px[..3]);
                 }
                 let mut buf = Vec::new();
-                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 80)
+                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 75)
                     .write_image(&rgb, w, h, ExtendedColorType::Rgb8)
                     .map_err(|e| VisualError::Codec(e.to_string()))?;
                 Ok(buf)

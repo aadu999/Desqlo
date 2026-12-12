@@ -278,7 +278,10 @@ pub fn plan_motion_multi(
         };
     };
 
-    while copies.len() < max_copies && residual.len() >= 4 {
+    while copies.len() < max_copies
+        && residual.len() >= 8
+        && residual.len() * 10 > dirty_without_motion * 3
+    {
         // Build tight bounding box over remaining uncovered residual tiles.
         let (mut min_x, mut min_y, mut max_x, mut max_y) = (u32::MAX, u32::MAX, 0u32, 0u32);
         for t in &residual {
@@ -288,33 +291,14 @@ pub fn plan_motion_multi(
             max_y = max_y.max(t.bottom());
         }
         let sub_bbox = Rect::new(min_x, min_y, max_x - min_x, max_y - min_y);
+        if sub_bbox.w < 128 || sub_bbox.h < 128 {
+            break;
+        }
         let match_list: Vec<MotionMatch> = copies.iter().map(|&(_, m)| m).collect();
 
-        let candidate = [
-            (
-                MotionKind::VerticalScroll,
-                cfg.vertical,
-                detect_axis(prev, cur, cfg, Axis::Vertical, sub_bbox),
-            ),
-            (
-                MotionKind::HorizontalShift,
-                cfg.horizontal,
-                detect_axis(prev, cur, cfg, Axis::Horizontal, sub_bbox),
-            ),
-            (
-                MotionKind::RegionCopy,
-                cfg.region,
-                region_copy_excluding(prev, cur, cfg, sub_bbox, &match_list),
-            ),
-        ]
-        .into_iter()
-        .find_map(|(k, enabled, m)| {
-            if !enabled {
-                return None;
-            }
-            let m = clip_disjoint(m?, &match_list, cfg.min_area)?;
-            Some((k, m))
-        });
+        let candidate = region_copy_excluding(prev, cur, cfg, sub_bbox, &match_list)
+            .and_then(|m| clip_disjoint(m, &match_list, cfg.min_area))
+            .map(|m| (MotionKind::RegionCopy, m));
 
         let Some((kind, m)) = candidate else {
             break;

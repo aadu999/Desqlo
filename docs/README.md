@@ -31,10 +31,12 @@ Each enrolled machine displays OS, hostname, capability badges (`desktop`, `shel
 
 ![Desqlo Devices Dashboard](images/ui-devices.png)
 
-### 3. Multi-Monitor Remote Desktop & Fullscreen HUD
-Displays stream over E2EE using `64×64` lossless WebP / JPEG dirty tiles—and, when negotiated via `Channel::VisualCache = 8`, content-addressed tile caching + `CopyRect` scroll/drag motion reuse. Two or more monitors unlock the toolbar switcher and fullscreen floating pill HUD.
+### 3. Multi-Monitor Remote Desktop, Fullscreen HUD & Mobile Dock
+Displays stream over E2EE using `64×64` GPU-composited tiles via `EncoderMode::AetherFovea` (`Channel::VisualCache = 8`), combining up to 4 disjoint verified `CopyRect` motion regions, `WebpLossless` UI/text tiles, fast JPEG during active motion, and automatic settled lossless refinement. On phones and iOS Safari, clicking **Fullscreen** activates an edge-to-edge CSS viewport stage with a virtual trackpad, pinch zoom (`1×–3×`), soft keyboard trigger, and floating shortcut dock.
 
-![Desqlo Desktop Viewer and Fullscreen HUD](images/ui-desktop.png)
+| Desktop Viewer & Fullscreen HUD | iPhone / Mobile Fullscreen & Shortcut Dock |
+|---|---|
+| ![Desqlo Desktop Viewer and Fullscreen HUD](images/ui-desktop.png) | ![Desqlo Mobile Fullscreen and Shortcut Dock](images/ui-mobile-desktop.png) |
 
 ### 4. Built-In Interactive Shell & File Browser
 The workspace embeds a zero-dependency PTY terminal emulator (`$SHELL`, copy/paste, resize, Ctrl signals) and a chunked (`<= 256 KiB`) drag-and-drop file manager running under the target host user's OS permissions—both remaining online even when the host display is locked or headless.
@@ -50,9 +52,9 @@ The **Aether** tab connects over `Channel::Semantic (6)` and `Channel::Action (7
 
 ---
 
-## Measured Bandwidth Savings (`aether-bench` Sprint 0)
+## Measured Bandwidth Savings (`aether-bench`)
 
-In synthetic `1920×1080` 60-frame workloads encoded with lossless WebP, enabling `aether-visual`'s content-addressed tile cache and verified `CopyRect` motion reuse cuts steady-state wire bytes to **11.3%** overall (**5.1%** on editor scrolling, **22.9%** on window dragging, **36.2%** on terminal typing) while reconstructing **60/60** exact frames even under 50‰ random operation loss.
+In `1920×1080` 60-frame workloads ([`research/results/sprint2-ablation.md`](../research/results/sprint2-ablation.md)), **`AetherFovea`** cuts steady-state wire bytes across all 5 workloads to **14.7%** overall (**5.1%** on editor scrolling, **17.1%** on dual-pane rich media + code motion, **22.9%** on window dragging, **36.2%** on terminal typing) while converging 100% bit-exact at rest and recovering **60/60** exact frames under 50‰ random op drops via selective repair.
 
 ![Aether Sprint 0 Bandwidth Comparison](images/aether-ablation.svg)
 

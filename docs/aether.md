@@ -83,22 +83,21 @@ Example MCP client configuration (`mcp_config.json` / `.mcp.json`):
 | `list_files` / `read_file` / `write_file` | Browse directories and read/write file chunks with the agent OS user's permissions. |
 | `close_session` | Cleanly tear down the active E2EE device session. |
 
-## Visual Cache & Motion Benchmark (`aether-bench`)
+## Visual Cache, Motion & Aether-Fovea Benchmark (`aether-bench`)
 
-Reproduce the Sprint 0 `1920×1080` synthetic ablation benchmark (comparing baseline dirty tiles vs tile cache vs tile cache + verified `CopyRect` motion reuse, plus 50‰ op-drop selective repair):
+Reproduce the `1920×1080` 60-frame ablation benchmark (comparing baseline dirty tiles vs tile cache vs single `CopyRect` motion vs **`AetherFovea`** multi-`CopyRect` + hybrid JPEG/WebP + settled lossless refinement):
 
 ```bash
 cargo run -p aether-bench --release -- \
-  --width 1920 --height 1080 --frames 60 --seed 0xae7e0001 \
-  --cache-entries 2048 --cache-mib 32 --loss-permille 50 \
-  --json-out research/results/sprint0-ablation.json \
-  --md-out research/results/sprint0-ablation.md \
-  --timing
+  --width 1920 --height 1080 --frames 60 --cache-entries 2048 --cache-mib 32 \
+  --loss-permille 50 --fovea --timing \
+  --json-out research/results/sprint2-ablation.json \
+  --md-out research/results/sprint2-ablation.md
 ```
 
-Latest generated results live in [`research/results/sprint0-ablation.md`](../research/results/sprint0-ablation.md).
+Latest generated results live in [`research/results/sprint2-ablation.md`](../research/results/sprint2-ablation.md) (reducing overall steady-state bytes across all 5 workloads to **14.7%** — and cutting `rich_media_motion` from `7733.8 KiB` baseline / `4305.6 KiB` single-motion down to **`1320.6 KiB` (`17.1%`)** before settling 100% bit-exact).
 
-![Aether Sprint 0 Bandwidth Ablation](images/aether-ablation.svg)
+![Aether Bandwidth Ablation](images/aether-ablation.svg)
 
 ## Browser Supervision Panel (`🤖 Aether` Tab)
 

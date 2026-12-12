@@ -38,12 +38,19 @@ struct Args {
     /// Include wall-clock timings in the Markdown report (never in JSON).
     #[arg(long)]
     timing: bool,
+    /// Also benchmark the Aether-Fovea hybrid JPEG + settled lossless WebP arm and `rich_media_motion`.
+    #[arg(long)]
+    fovea: bool,
 }
 
 fn main() -> Result<()> {
     let args = Args::parse();
     let workloads = if args.workloads.is_empty() {
-        Workload::ALL.to_vec()
+        if args.fovea {
+            Workload::ALL_WITH_FOVEA.to_vec()
+        } else {
+            Workload::ALL.to_vec()
+        }
     } else {
         args.workloads
             .iter()
@@ -66,6 +73,7 @@ fn main() -> Result<()> {
         },
         workloads,
         loss_permille: args.loss_permille,
+        include_fovea: args.fovea,
     };
     let out = run(&cfg)?;
     let json = report_json(&out.report)?;
@@ -91,6 +99,9 @@ fn main() -> Result<()> {
     }
     if args.timing {
         command.push_str(" --timing");
+    }
+    if args.fovea {
+        command.push_str(" --fovea");
     }
     let md = report::to_markdown(
         &out.report,

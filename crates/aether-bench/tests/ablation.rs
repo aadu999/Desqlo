@@ -12,6 +12,7 @@ fn small() -> BenchConfig {
         cache: CacheLimits::default(),
         workloads: Workload::ALL.to_vec(),
         loss_permille: 100,
+        include_fovea: false,
     }
 }
 
@@ -73,4 +74,37 @@ fn report_is_byte_identical_across_runs() {
         report::to_markdown(&a.report, "cmd", None),
         report::to_markdown(&b.report, "cmd", None)
     );
+}
+
+#[test]
+fn fovea_arm_benchmarks_rich_media_and_settles_exact() {
+    let cfg = BenchConfig {
+        params: WorkloadParams {
+            width: 384,
+            height: 256,
+            frames: 12,
+            seed: 0xF0FE,
+        },
+        workloads: vec![Workload::RichMediaMotion],
+        include_fovea: true,
+        loss_permille: 0,
+        ..small()
+    };
+    let out = run(&cfg).unwrap();
+    assert_eq!(out.report.arms.len(), 4);
+    let base = out
+        .report
+        .arms
+        .iter()
+        .find(|a| a.mode == "baseline_dirty_tiles")
+        .unwrap();
+    let fovea = out
+        .report
+        .arms
+        .iter()
+        .find(|a| a.mode == "aether_fovea")
+        .unwrap();
+    assert!(fovea.steady_wire_bytes < base.steady_wire_bytes);
+    assert!(fovea.frames_with_motion > 0);
+    assert!(fovea.mirror_in_sync);
 }
