@@ -664,3 +664,16 @@ body.mobile-fullscreen .desktop-stage.fullscreen {
 .task-state.approved { color: var(--ok); }
 .task-state.stalled { color: var(--warn); }
 .task-state.scheduled { color: #8cbaff; }
+.fleet-row .experiment { flex: 1 0 100%; min-width: 0; font-size: 14px; }
+.experiment summary { cursor: pointer; color: #8cbaff; padding: 8px 0; }
+.experiment[open] { padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
+.experiment .select { display: block; max-width: 100%; margin-top: 6px; }
+.experiment table { table-layout: fixed; width: 100%; max-width: 620px; margin-top: 14px; text-align: left; border-collapse: collapse; }
+.experiment th, .experiment td { padding: 8px 4px; border-bottom: 1px solid var(--border); }
+.experiment small { display: block; margin-top: 10px; line-height: 1.5; }
+.advisor { width: min(570px,94vw); }
+.advisor-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.advisor-answer { white-space: pre-wrap; line-height: 1.55; }
+.advisor-answer:empty { display: none; }
+.advisor summary { cursor: pointer; color: #8cbaff; }
+.fleet-history:has(.experiment[open]) { max-height: none; }

@@ -1,5 +1,6 @@
 //! Desqlo server storage, authentication, CLI, and gateway primitives.
 
+mod advisor;
 pub mod auth;
 pub mod cli;
 pub mod db;

@@ -14,6 +14,10 @@ async function request(method, path, body) {
     init.cache = "no-store";
     init.signal = AbortSignal.timeout(12000);
   }
+  if (path === "/api/advisor") {
+    init.cache = "no-store";
+    init.signal = AbortSignal.timeout(50000);
+  }
   if (body !== undefined) {
     init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
@@ -55,6 +59,8 @@ export const api = {
   deletePasskey: (id) => request("DELETE", `/api/passkeys/${encodeURIComponent(id)}`),
   setQuarantine: (id, fingerprint, revision, quarantined) =>
     request("POST", `/api/devices/${encodeURIComponent(id)}/quarantine`, { fingerprint, access_revision: revision, quarantined }),
+  advisor: () => request("GET", "/api/advisor"),
+  ask: data => request("POST", "/api/advisor",data),
   tasks: () => request("GET", "/api/tasks"),
   createTask: data => request("POST", "/api/tasks", data),
   editTask: (id,data) => request("POST", "/api/tasks/" + encodeURIComponent(id), data),

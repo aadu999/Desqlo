@@ -10,6 +10,7 @@ Welcome to the Desqlo & Desqlo Aether technical documentation hub. Desqlo is a s
 
 | Guide | Topics Covered |
 |---|---|
+| **[Ask Desqlo](ask-desqlo.md)** | Fleet analysis, evidence preview, cross-checks and provider setup |
 | **[Agent discovery and isolated checks](workers.md)** | Search PCs by CLI, configure workers and route offline checks |
 | **[AI task workflows](model-workflows.md)** | Parallel analysis, authenticated model workers, live progress and review decisions |
 | **[Task delegation](delegation.md)** | Create work without a device session, scoped inboxes and optional Microsoft FreeHand handoff |

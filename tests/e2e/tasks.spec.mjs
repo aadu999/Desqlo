@@ -22,18 +22,48 @@ test("create and delegate a task without any devices", async ({page}) => {
   const sockets = [];
   page.on("websocket", ws => sockets.push(ws.url()));
   let gateway, provider;
+  const questions=[];
+  const advisor=createServer(async(req,res)=>{
+    let raw="";
+    for await(const chunk of req) raw+=chunk;
+    questions.push({body:JSON.parse(raw),auth:req.headers.authorization});
+    res.end(JSON.stringify({choices:[{finish_reason:"stop",message:{content:"No fleet evidence. <b>Untrusted</b>"}}],usage:{total_tokens:126}}));
+  });
   try {
     execFileSync(server,[...db,"init-admin","--password",password]);
     fs.writeFileSync(credential,execFileSync(server,[...db,"add-delegate","freehand-lab"]),{mode:0o600});
-    gateway = spawn(server,[...db,"serve","--listen","127.0.0.1:"+port,"--rp-origin",base,"--rp-id","localhost"], {stdio:["ignore","ignore","inherit"]});
+    advisor.listen(0,"127.0.0.1");
+    await once(advisor,"listening");
+    const keyFile=path.join(dir,"advisor-key");
+    fs.writeFileSync(keyFile,"synthetic-advisor",{mode:0o600});
+    const origin="http://127.0.0.1:"+advisor.address().port;
+    const env={...process.env,DESQLO_AI_ORIGIN:origin,DESQLO_AI_MODEL:"fixture",DESQLO_AI_KEY_FILE:keyFile,DESQLO_AI_DAILY_CALLS:"1"};
+    gateway = spawn(server,[...db,"serve","--listen","127.0.0.1:"+port,"--rp-origin",base,"--rp-id","localhost"], {env,stdio:["ignore","ignore","inherit"]});
     await expect.poll(async () => {
       if (gateway.exitCode !== null) throw Error("Test gateway exited");
       return fetch(loopback).then(r=>r.ok).catch(()=>false);
     }).toBe(true);
+    const data={origin,model:"fixture",question:"test",evidence:"none"};
+    expect((await page.request.post(base+"/api/advisor",{data})).status()).toBe(401);
     await page.goto(base);
     await page.locator('input[name="password"]').fill(password);
     await page.getByRole("button",{name:"Sign in",exact:true}).click();
     await expect(page.getByText("No devices enrolled yet.")).toBeVisible();
+    await page.getByRole("button",{name:"Ask Desqlo"}).click();
+    const ai=page.getByRole("dialog",{name:"Ask Desqlo"});
+    await expect(ai).toContainText("1 request left");
+    expect(questions).toEqual([]);
+    await ai.getByRole("button",{name:"Ask once"}).click();
+    await expect(ai).toContainText("126 tokens");
+    await expect(ai).toContainText("<b>Untrusted</b>");
+    expect(questions[0].auth).toBe("Bearer synthetic-advisor");
+    expect(questions[0].body.tools).toBeUndefined();
+    expect((await page.request.post(base+"/api/advisor",{data})).status()).toBe(429);
+    expect(questions).toHaveLength(1);
+    await ai.getByRole("button",{name:"Draft task"}).click();
+    await expect(page.getByLabel("Instructions")).toHaveValue(/No fleet evidence/);
+    await expect(page.getByRole("dialog").getByLabel("Delegate")).toHaveValue("");
+    await page.keyboard.press("Escape");
     await page.getByRole("button",{name:"New task"}).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Title").fill("Review integration failures");
@@ -159,6 +189,8 @@ test("create and delegate a task without any devices", async ({page}) => {
     await expect(dialog).toContainText("Both inputs agree.");
     expect(sockets).toEqual([]);
   } finally {
+    advisor.closeAllConnections();
+    advisor.close();
     provider?.closeAllConnections();
     provider?.close();
     if (gateway && gateway.exitCode === null) {

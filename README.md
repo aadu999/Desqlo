@@ -4,6 +4,10 @@ Desqlo is a self-hosted remote access & agentic computing platform written in Ru
 
 ## Fleet command center
 
+[Ask Desqlo](docs/ask-desqlo.md) what needs attention, challenge a diagnosis or turn advice into an unassigned draft. A local comparison shows which test could distinguish a host problem from a code change before spending AI credits.
+
+![Two hosts and two commits in the Desqlo comparison view](docs/images/experiment.png)
+
 Open **Test history → Investigate** on a failed or empty run to prepare an unassigned task. Review the summary before sharing. [Schedule AI work, review results and recover stalled claims](docs/model-workflows.md#scheduled-work-and-recovery).
 
 [Product comparison and pilot plan](docs/product-strategy.md)

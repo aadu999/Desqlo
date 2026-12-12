@@ -21,9 +21,14 @@ test("command center search, keyboard controls and responsive layout", async ({ 
     displays:i%2?[{}]:[], alerts:failed?[{failed:suite}]:[],
     test_runs:[{suite,passed,failed,skipped:0,finished_at:now-i*600}],
   }));
+  devices[0].test_runs[0].revision = "ab12cd34ef".repeat(4);
+  devices[3].test_runs.push({suite:"Integration",revision:"cf59a810d7".repeat(4),passed:50,failed:0,skipped:0,finished_at:now-100});
   await page.route("http://localhost:3099/**", async route => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/auth/me") return route.fulfill({json:{username:"admin"}});
+    if (url.pathname === "/api/advisor") return route.fulfill({json:route.request().method()==="GET"
+      ? {enabled:true,origin:"https://ai.example.org",model:"lab-model",remaining:10,policy:"Read-only analysis"}
+      : {answer:"Check Integration on host 1 first. Two tests failed. Host 4 passed on another revision, so the host and commit both changed. Compare the failing revision on host 4 before blaming the patch.",remaining:9,tokens:358}});
     if (url.pathname === "/api/tasks") return route.fulfill({json:{delegates:["freehand-lab","checks"],runners:[{name:"checks",busy:false,image:"sha256:"+"a".repeat(64)}],tasks:[]}});
     if (url.pathname === "/api/devices") return route.fulfill({json:devices});
     if (!/^\/(?:[a-z]+\.(?:js|css|svg))?$/.test(url.pathname)) return route.abort();
@@ -62,9 +67,9 @@ test("command center search, keyboard controls and responsive layout", async ({ 
     if (name && process.env.DESQLO_DOCS_CAPTURE === "1") {
       await page.screenshot({path:path.join(root,"docs/images",name+".png")});
       if (name === "command-center") {
-        await page.locator(".fleet-history summary").click();
+        await page.locator(".fleet-history > summary").click();
         await page.locator(".fleet").screenshot({path:path.join(root,"docs/images/test-history.png")});
-        await page.locator(".fleet-history summary").click();
+        await page.locator(".fleet-history > summary").click();
         await page.getByRole("button", {name:"New task"}).click();
         const dialog = page.getByRole("dialog");
         await dialog.getByLabel("Title").fill("Review integration failures");
@@ -75,11 +80,37 @@ test("command center search, keyboard controls and responsive layout", async ({ 
       }
     }
   }
-  await page.locator(".fleet-history summary").click();
+  await page.getByRole("button",{name:"Ask Desqlo"}).click();
+  const advisor=page.getByRole("dialog",{name:"Ask Desqlo"});
+  await advisor.getByRole("button",{name:"Ask once"}).click();
+  await expect(advisor).toContainText("Two tests failed");
+  if (process.env.DESQLO_DOCS_CAPTURE === "1") {
+    await page.setViewportSize({width:1080,height:1024});
+    await advisor.screenshot({path:path.join(root,"docs/images/advisor.png")});
+    await page.setViewportSize({width:320,height:780});
+  }
+  await page.keyboard.press("Escape");
+  await page.locator(".fleet-history > summary").click();
   await page.getByRole("button",{name:"Investigate",exact:true}).click();
   const draft = page.getByRole("dialog");
   await expect(draft.getByLabel("Delegate")).toHaveValue("");
   await expect(draft.getByLabel("Execution")).toHaveValue("");
   const report = JSON.parse((await draft.getByLabel("Instructions").inputValue()).split("\n")[1]);
   expect(report).toEqual({device:devices[0].id,...devices[0].test_runs[0]});
+  await page.keyboard.press("Escape");
+  await page.getByText("Challenge the diagnosis").click();
+  const lab = page.locator(".experiment");
+  await expect(lab).toContainText("Next check · QA workstation");
+  expect(await page.locator(".dashboard").evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  if (process.env.DESQLO_DOCS_CAPTURE === "1") {
+    await page.setViewportSize({width:1080,height:960});
+    await lab.screenshot({path:path.join(root,"docs/images/experiment.png")});
+  }
+  await lab.getByRole("button",{name:"Draft cross-check"}).click();
+  await expect(draft.getByLabel("Delegate")).toHaveValue("");
+  await expect(draft.getByLabel("Execution")).toHaveValue("");
+  const plan = JSON.parse((await draft.getByLabel("Instructions").inputValue()).split("\n")[1]);
+  expect(plan.next.device).toBe("sample-3");
+  expect(plan.next.passRulesOut).toEqual(["Revision alone","Either factor"]);
+  expect(plan.cells.map(c=>c.state)).toEqual(["Fail","Missing","Missing","Pass"]);
 });

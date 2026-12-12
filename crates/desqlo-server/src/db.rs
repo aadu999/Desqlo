@@ -223,6 +223,7 @@ impl Database {
                 task_id TEXT PRIMARY KEY REFERENCES work_items(id) ON DELETE CASCADE,
                 role TEXT NOT NULL, target TEXT
             );
+            CREATE TABLE IF NOT EXISTS advisor_usage (day INTEGER PRIMARY KEY, calls INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS model_polls (
                 name TEXT PRIMARY KEY REFERENCES model_roles(name) ON DELETE CASCADE,
                 seen INTEGER NOT NULL

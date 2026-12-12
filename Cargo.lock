@@ -1167,6 +1167,7 @@ dependencies = [
  "tokio-tungstenite",
  "tower",
  "tower-http",
+ "ureq",
  "url",
  "uuid",
  "webauthn-rs",

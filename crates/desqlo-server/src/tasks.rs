@@ -16,6 +16,10 @@ use uuid::Uuid;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route(
+            "/api/advisor",
+            get(crate::advisor::info).post(crate::advisor::ask),
+        )
         .route("/api/tasks", get(board).post(create))
         .route("/api/tasks/{id}", post(edit))
         .route("/api/delegate", get(inbox))

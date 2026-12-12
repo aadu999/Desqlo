@@ -1,3 +1,4 @@
+import { askDesqlo, overview } from "./advisor.js";
 // Desqlo SPA entry point: login, devices dashboard, settings, and session workspace.
 
 import { ApiError, api } from "./api.js";
@@ -170,8 +171,10 @@ function showDashboard() {
   const grid = h("div", { class: "device-grid" }, h("div", { class: "empty" }, "Loading devices…"));
   const filters = deviceFilters(grid);
   const tasks = taskBoard(ensureStepUp);
-  const center = commandCenter(filters.reset, tasks.investigate);
-  center.root.querySelector(".section-head").append(tasks.create);
+  let fleet = [];
+  const center = commandCenter(filters.reset, tasks.investigate, data=>askDesqlo(ensureStepUp,data,tasks.fromAdvice));
+  center.root.querySelector(".section-head").append(
+    h("button",{class:"btn",onclick:()=>askDesqlo(ensureStepUp,overview(fleet,tasks.inventory()),tasks.fromAdvice,fleet.map(d=>d.label))},"Ask Desqlo"),tasks.create);
   clear(appRoot).append(
     appHeader(),
     h(
@@ -196,6 +199,7 @@ function showDashboard() {
       const json = JSON.stringify(devices) + Math.floor(Date.now() / 30000);
       if (json === state.lastDevicesJson) return;
       state.lastDevicesJson = json;
+      fleet = devices;
       center.update(devices);
       const focused = document.activeElement;
       const cardId = focused?.closest(".device-card")?.id;

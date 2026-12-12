@@ -1,3 +1,4 @@
+import { experimentPanel } from "./experiments.js";
 import { h, formatRelative, toast } from "./ui.js";
 
 export function describeAlert(alert) {
@@ -19,7 +20,7 @@ export function fleetSnapshot(devices) {
   return { alerts, runs };
 }
 
-export function commandCenter(resetFilters, investigate) {
+export function commandCenter(resetFilters, investigate, ask) {
   const stats = h("div", { class: "fleet-stats" });
   const issues = h("div", { class: "fleet-alerts" });
   const summary = h("summary");
@@ -58,7 +59,7 @@ export function commandCenter(resetFilters, investigate) {
     issues.replaceChildren(...alerts.map(a => h("div", { class: "fleet-row" },
       icon("bell"), h("strong", { class: "attention" }, a.text), host(a.device),
       h("span", { class: "muted" }, "Last seen " + formatRelative(a.device.last_seen_at)))));
-    const runKey = JSON.stringify(runs.map(({device, ...run}) => [device.id, device.label, device.hostname, run]));
+    const runKey = JSON.stringify(runs.map(({device, ...run}) => [device.id, device.label, device.hostname, device.online, device.quarantined, run]));
     if (lastRuns === runKey) return;
     lastRuns = runKey;
     summary.textContent = "Test history (" + runs.length + ")";
@@ -69,7 +70,8 @@ export function commandCenter(resetFilters, investigate) {
         h("span", { class: r.failed || !r.passed ? "attention" : "success" },
           `${r.passed} passed · ${r.failed} failed · ${r.skipped} skipped`),
         (r.failed > 0 || !r.passed) && h("button", { class:"btn btn-sm", onclick:()=>investigate(r) }, "Investigate"),
-        h("time", { class: "muted" }, new Date(r.finished_at * 1000).toLocaleString()))),
+        h("time", { class: "muted" }, new Date(r.finished_at * 1000).toLocaleString()),
+        r.failed > 0 && experimentPanel(h,r,runs,investigate,ask))),
       ...(!runs.length ? [h("p", { class: "muted" }, "No test reports yet. Configure DESQLO_TEST_REPORT on a host and import JUnit results.")] : []));
   }
   status.title = "Refreshes every five seconds";

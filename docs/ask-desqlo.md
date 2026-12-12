@@ -1,0 +1,50 @@
+# Ask Desqlo
+
+Use **Ask Desqlo** in Command Center for a second opinion before choosing a worker. No enrollment, viewer session or model worker is required. The assistant can suggest an investigation and help you draft it. It has no tools, task assignment authority or host credentials.
+
+![Ask Desqlo in Chromium with synthetic reports and a simulated answer](images/advisor.png)
+
+## First question
+
+1. Select **Prioritize**, **Find blockers** or **Challenge**, or type your own question.
+2. Expand **Review evidence** to inspect and edit what will be shared. Check **System instructions**, the provider and the remaining daily allowance.
+3. Choose **Ask once**. The gateway applies the owner's configured step-up policy. Only this action sends a request. Closing the dialog after sending cannot recall it.
+4. Check the suggestion against the source reports. **Draft task** copies the answer to a new unsaved form with no assignee. Edit the content before saving or delegating it. Anyone receiving the task can read the copied text.
+
+The overview uses the dashboard snapshot at the time of opening. Refresh stale data first. It sends host and alert counts, task status counts from the visible board, and up to 12 latest per-host, per-suite summaries, prioritizing failures. Host numbers and revision aliases apply only within that snapshot. The host label lookup stays in the browser. Suite names and timestamps can still reveal project information. Task instructions, results, desktop frames, files and terminal output are excluded by default.
+
+## Challenge a diagnosis without spending credits
+
+Expand **Test history** and choose **Challenge the diagnosis** on a failed run. This calculation runs locally even when AI is off. Supply full revisions with the [JUnit publisher](command-center.md).
+
+![A two-host comparison with two missing checks](images/experiment.png)
+
+Suppose build host A fails on commit X and QA host B passes on Y. Four simple patterns fit. Run X on B under the same conditions. A pass contradicts the claim that X alone always fails. A failure contradicts the claim that only A fails. The second cross-check is Y on A.
+
+| B on X | A on Y | Pattern consistent with those four outcomes |
+|---|---|---|
+| Pass | Fail | Host A alone |
+| Fail | Pass | Revision X alone |
+| Pass | Pass | Only the A and X combination |
+| Fail | Fail | Either host A or revision X |
+
+Select a passing comparison from a different host and commit for the same suite, same total, no skips, within 24 hours. A mixed outcome, changed total or skip for a compared cell suspends inference. Quarantined devices are excluded. Missing checks prefer an online peer. **Draft cross-check** records the predicted outcomes in an editable draft. Run tests independently and republish the results, then reopen the comparison. **Ask Desqlo** inside this view shares the specific matrix, full device IDs and revisions when you submit it. Review and redact them first.
+
+The table describes a selected pair under deterministic assumptions. Equal counts cannot prove identical tests. Clock skew, flaky tests, shared infrastructure, changed test selection or fabricated reports can undermine conclusions. No task automatically executes, closes or certifies a fix.
+
+## Gateway setup
+
+AI is disabled by default. Configure these environment variables for the server process and restart it. The provider must accept OpenAI-compatible chat completions at `/v1/chat/completions`. Use a dedicated, limited inference key in an absolute file readable only by the gateway account (mode 0600). Keep secrets outside the checkout.
+
+```sh
+export DESQLO_AI_ORIGIN=https://api.openai.com
+export DESQLO_AI_MODEL=gpt-4o-mini
+export DESQLO_AI_KEY_FILE=/private/desqlo/inference.key
+export DESQLO_AI_DAILY_CALLS=10
+```
+
+Choose a model supported by your account that accepts `max_tokens`. A local service may use HTTP on 127.0.0.1 or [::1] with an explicit port. A nonempty key file is still required. The client disables proxies and redirects. The browser cannot choose a different origin or model.
+
+The SQLite allowance counts attempts per UTC day across the gateway database, including failures. Default 10, configurable from 1 to 1000. One request runs at a time per process, with a 45-second provider timeout, 600 output token request limit and 256 KiB response limit. Question and evidence limits are 600 and 6000 UTF-8 bytes. Token usage is shown when reported. Set monetary limits at the provider too.
+
+**Trust boundary** — unlike a worker-held model key, this optional key is readable by the gateway. A compromised gateway could spend its credits or change the client. Use a separate account or local model for sensitive installations. The endpoint stores only daily call counts in Desqlo. Your provider may retain requests. Model text is untrusted and rendered as plain text. Configuration and billing stay separate from [delegated workers](model-workflows.md).
