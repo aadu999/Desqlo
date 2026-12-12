@@ -1,3 +1,4 @@
+import { incidentHistory } from "./fleet.js";
 import { workflows } from "./mission.js";
 import { api } from "./api.js";
 import { h } from "./ui.js";
@@ -14,6 +15,8 @@ export function overview(devices, tasks) {
     const key = t.blocked ? "blocked" : t.stalled ? "stalled" : t.scheduled ? "scheduled" : t.status;
     summary.work[key] = (summary.work[key] || 0)+1;
   }
+  const {counts}=incidentHistory(devices);
+  summary.recurringAlerts30d=[...counts.values()].filter(n=>n>1).length;
   const revisions = new Map();
   devices.forEach((d,i)=>{
     const recent = new Set();
@@ -23,6 +26,7 @@ export function overview(devices, tasks) {
       if (r.revision && !revisions.has(r.revision)) revisions.set(r.revision,revisions.size+1);
       summary.reports.push({host:i+1,online:d.online,revisionAlias:revisions.get(r.revision),
         suite:r.suite,passed:r.passed,failed:r.failed,
+        failureOpenings30d:counts.get(JSON.stringify([d.id,{failed:r.suite}]))||0,
         skipped:r.skipped,finished_at:r.finished_at});
     }
   });

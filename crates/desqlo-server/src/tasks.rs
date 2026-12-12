@@ -122,6 +122,8 @@ pub async fn revoke(db: &Database, name: &str) -> Result<(), DbError> {
 
 fn task(row: SqliteRow) -> Value {
     json!({
+        "rateable":row.try_get::<bool,_>("rateable").unwrap_or(false),
+        "useful":row.try_get::<Option<bool>,_>("useful").ok().flatten(),
         "mission":row.try_get::<String,_>("mission").ok(),
         "role":row.try_get::<String,_>("role").ok(),
         "target":row.try_get::<String,_>("target").ok(),
@@ -156,6 +158,8 @@ async fn board(
     let now = unix_now_secs();
     let models = sqlx::query(
         "SELECT name,role,seen,
+         (SELECT count(useful) FROM model_feedback f WHERE f.name=model_roles.name) AS rated,
+         (SELECT count(*) FROM model_feedback f WHERE f.name=model_roles.name AND useful=1) AS helpful,
          (SELECT updated FROM work_items WHERE assignee=name AND status='running') AS claimed
          FROM model_roles JOIN delegates USING(name) LEFT JOIN model_polls USING(name)
          WHERE expires>? ORDER BY name",
@@ -170,7 +174,7 @@ async fn board(
                 None if seen.is_some_and(|t| t > now - 45) => "Recently polled",
                 None => "No recent poll",
             };
-            json!({"name": r.get::<String,_>("name"), "role": r.get::<String,_>("role"),"state":state,"last_poll":seen})
+            json!({"rated":r.get::<i64,_>("rated"),"helpful":r.get::<i64,_>("helpful"),"name": r.get::<String,_>("name"), "role": r.get::<String,_>("role"),"state":state,"last_poll":seen})
         })
         .collect::<Vec<_>>();
     let runners=sqlx::query(
@@ -185,11 +189,12 @@ async fn board(
             SELECT i.task_id FROM job_inputs i JOIN blocked b ON i.source=b.id
             JOIN work_items child ON child.id=i.task_id WHERE child.status='waiting'
          )
-         SELECT w.*,m.role,m.target,s.due,(SELECT mission FROM mission_steps WHERE task_id=w.id) AS mission,COALESCE(w.status='waiting' AND s.due>?,0) AS scheduled,
+         SELECT w.*,m.role,m.target,s.due,
+         (f.task_id IS NOT NULL AND w.status IN ('completed','failed')) AS rateable, f.useful,(SELECT mission FROM mission_steps WHERE task_id=w.id) AS mission,COALESCE(w.status='waiting' AND s.due>?,0) AS scheduled,
          (m.role IS NOT NULL AND w.status='running' AND w.updated<=?) AS stalled,(SELECT image FROM isolated_jobs WHERE task_id=w.id) AS image,
          (SELECT group_concat(source) FROM job_inputs WHERE task_id=w.id) AS deps,
          (w.status='waiting' AND w.id IN (SELECT id FROM blocked)) AS blocked
-         FROM work_items w LEFT JOIN model_jobs m ON m.task_id=w.id LEFT JOIN model_schedule s ON s.task_id=w.id ORDER BY status IN ('draft','queued','running','waiting') DESC,updated DESC,w.rowid DESC LIMIT 200").bind(now).bind(now-300)
+         FROM work_items w LEFT JOIN model_jobs m ON m.task_id=w.id LEFT JOIN model_schedule s ON s.task_id=w.id LEFT JOIN model_feedback f ON f.task_id=w.id ORDER BY status IN ('draft','queued','running','waiting') DESC,updated DESC,w.rowid DESC LIMIT 200").bind(now).bind(now-300)
         .fetch_all(s.db.pool()).await.map_err(DbError::from)?;
     Ok(Json(
         json!({"models":models,"runners":runners,"delegates":workers,"tasks":rows.into_iter().map(task).collect::<Vec<_>>()}),
@@ -506,6 +511,8 @@ enum Edit {
     Assign { revision: i64, assignee: String },
     Cancel { revision: i64 },
     Requeue { revision: i64 },
+    Rate { revision: i64, useful: bool },
+    Unrate { revision: i64 },
 }
 
 async fn edit(
@@ -520,6 +527,12 @@ async fn edit(
             "UPDATE work_items SET assignee=?,status='queued',revision=revision+1,updated=?
             WHERE id=? AND revision=? AND status IN ('draft','queued') AND NOT EXISTS (SELECT 1 FROM isolated_jobs WHERE task_id=id) AND EXISTS(SELECT 1 FROM delegates WHERE name=? AND expires>? AND name NOT IN (SELECT name FROM model_roles))")
             .bind(&assignee).bind(now).bind(id).bind(revision).bind(&assignee).bind(now).execute(s.db.pool()).await,
+        Edit::Rate { revision, .. } | Edit::Unrate { revision } => {
+            let rating=match input { Edit::Rate { useful,.. }=>Some(useful), _=>None };
+            sqlx::query("UPDATE model_feedback SET useful=? WHERE task_id=? AND EXISTS(
+                SELECT 1 FROM work_items WHERE id=task_id AND revision=? AND status IN ('completed','failed') AND assignee=model_feedback.name)")
+                .bind(rating).bind(id).bind(revision).execute(s.db.pool()).await
+        },
         Edit::Requeue { revision } => sqlx::query(
             "UPDATE work_items SET status='waiting',assignee=NULL,result='',updated=?,revision=revision+1
              WHERE id=? AND revision=? AND status='running' AND updated<=?
@@ -704,6 +717,14 @@ async fn next_model_job(
         return Ok(Json(json!({"task":null})));
     };
     let mut item = task(row);
+    // Bind feedback to this registration at claim time. Revoking a name cascades
+    // through its feedback, so a replacement never inherits the previous record.
+    sqlx::query("INSERT OR REPLACE INTO model_feedback(task_id,name) VALUES(?,?)")
+        .bind(item["id"].as_str())
+        .bind(&name)
+        .execute(&mut *tx)
+        .await
+        .map_err(DbError::from)?;
     let sources = sqlx::query(
         "SELECT p.id,p.title,p.result FROM work_items p JOIN job_inputs i ON p.id=i.source
          WHERE i.task_id=? ORDER BY p.rowid",

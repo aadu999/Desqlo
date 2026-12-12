@@ -12,12 +12,19 @@ export function estimate(count, analysis, review) {
   return ((count-1)*units(analysis)+units(review))/10000;
 }
 
+export function ratingLabel(worker) {
+  return worker.rated ? " · "+worker.helpful+"/"+worker.rated+" useful" : "";
+}
+
+// Neutral until three ratings. One positive and one negative prior soften small samples.
+const score = m => m.rated>=3 ? (m.helpful+1)/(m.rated+2) : 0.5;
+
 // Rank locally, then pin the names shown to the owner. Never silently substitute.
 export function roster(models, role) {
   const order = ["Recently polled", "Busy", "No recent poll", "Stalled"];
   return models.filter(m=>m.role===role).sort((a,b)=>
     (order.indexOf(a.state)>>>0)-(order.indexOf(b.state)>>>0) ||
-    (b.last_poll||0)-(a.last_poll||0) || a.name.localeCompare(b.name));
+    score(b)-score(a) || (b.last_poll||0)-(a.last_poll||0) || a.name.localeCompare(b.name));
 }
 
 export function missionPicker(models,plan) {
@@ -27,7 +34,7 @@ export function missionPicker(models,plan) {
     .filter(w=>reviewers.length && analysts.length >= (w.claims===2 ? 1 : 2))
     .map(w=>({mission:w.claims,label:"Mission · "+w.name}));
   const select = (list,index=0) => h("select",{class:"select"},
-    list.map((m,i)=>h("option",{value:m.name,selected:i===index},m.name+" · "+m.state)));
+    list.map((m,i)=>h("option",{value:m.name,selected:i===index},m.name+" · "+m.state+ratingLabel(m))));
   const planner = select(analysts);
   const challenger = select(analysts,1);
   const reviewer = select(reviewers);
@@ -56,6 +63,7 @@ export function missionPicker(models,plan) {
     h("legend",{},"Mission plan"),budget,
     h("label",{class:"field"},"Propose a plan",planner),challenge,
     h("label",{class:"field"},"Review findings and write the decision brief",reviewer),
+    models.some(m=>m.rated) && h("small",{class:"muted"},"Availability first. After three owner ratings, usefulness breaks ties. You can change any selection."),
     !plan && evaluation,rates,disclosure);
   let id;
   return {root,options,criteria,evaluation,

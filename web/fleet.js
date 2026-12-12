@@ -11,6 +11,22 @@ export function describeAlert(alert) {
   return "Unknown alert";
 }
 
+// A continuing alert is a single episode. Count openings per device and exact alert.
+export function incidentHistory(devices, now=Math.floor(Date.now()/1000)) {
+  const rows=[],counts=new Map();
+  for (const device of devices) {
+    for (const episode of device.incidents||[]) {
+      const key=JSON.stringify([device.id,episode.alert]);
+      if (episode.opened>=now-30*86400 && episode.opened<=now) {
+        counts.set(key,(counts.get(key)||0)+1);
+      }
+      rows.push({...episode,device,key});
+    }
+  }
+  rows.sort((a,b)=>b.opened-a.opened);
+  return {rows,counts};
+}
+
 export function fleetSnapshot(devices) {
   const alerts = devices.flatMap(d => (d.alerts || []).map(a => ({
     device: d, text: describeAlert(a), key: JSON.stringify([d.id, a]),
@@ -26,10 +42,13 @@ export function commandCenter(resetFilters, investigate, ask) {
   const summary = h("summary");
   const rows = h("div");
   const history = h("details", { class: "fleet-history" }, summary, rows);
+  const incidentSummary=h("summary");
+  const incidentRows=h("div");
+  const incidents=h("details",{class:"incident-history"},incidentSummary,incidentRows);
   const status = h("span", { class: "small muted" }, "Checking fleet…");
   const root = h("section", { class: "fleet" },
     h("div", { class: "section-head" }, h("h1", {}, "Command center"), status),
-    stats, issues, history);
+    stats, issues, incidents, history);
   let previous;
   let lastRuns;
   function jump(d) {
@@ -56,8 +75,19 @@ export function commandCenter(resetFilters, investigate, ask) {
       metric("bell", "Active alerts", alerts.length, alerts.length ? "attention" : ""),
       metric("pulse", "Reporting hosts", devices.filter(d => d.test_runs?.length).length),
       metric("tests", "Test runs", runs.length));
+    const memory=incidentHistory(devices);
+    incidents.classList.toggle("hidden",!memory.rows.length);
+    const repeats=[...memory.counts.values()].filter(n=>n>1).length;
+    incidentSummary.textContent="Incident history · "+memory.rows.length+" recorded · "+repeats+" recurring in 30 days";
+    incidentRows.replaceChildren(...memory.rows.slice(0,50).map(r=>h("div",{class:"fleet-row"},
+      host(r.device),h("strong",{},describeAlert(r.alert)),
+      h("time",{class:"muted"},new Date(r.opened*1000).toLocaleString()),
+      h("span",{class:r.cleared===null?"attention":"muted"},r.cleared===null?"Open":
+        "Cleared after "+Math.max(1,Math.round((r.cleared-r.opened)/60))+" min"))),
+      h("small",{class:"muted"},"Latest 50 observations. Cleared means the alert stopped appearing. Verify any repair separately."));
     issues.replaceChildren(...alerts.map(a => h("div", { class: "fleet-row" },
       icon("bell"), h("strong", { class: "attention" }, a.text), host(a.device),
+      (memory.counts.get(a.key)>1) && h("span",{class:"badge"},memory.counts.get(a.key)+" openings in 30 days"),
       h("span", { class: "muted" }, "Last seen " + formatRelative(a.device.last_seen_at)))));
     const runKey = JSON.stringify(runs.map(({device, ...run}) => [device.id, device.label, device.hostname, device.online, device.quarantined, run]));
     if (lastRuns === runKey) return;

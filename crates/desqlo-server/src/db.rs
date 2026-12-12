@@ -253,6 +253,20 @@ impl Database {
                 task_id TEXT PRIMARY KEY REFERENCES work_items(id) ON DELETE CASCADE,
                 image TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS fleet_incidents (
+                device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+                alert TEXT NOT NULL, opened INTEGER NOT NULL, cleared INTEGER
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS active_incident ON fleet_incidents(device_id,alert) WHERE cleared IS NULL;
+            CREATE INDEX IF NOT EXISTS recent_incident ON fleet_incidents(cleared);
+            CREATE TABLE IF NOT EXISTS model_feedback (
+                task_id TEXT PRIMARY KEY REFERENCES model_jobs(task_id) ON DELETE CASCADE,
+                name TEXT NOT NULL REFERENCES model_roles(name) ON DELETE CASCADE,
+                useful INTEGER CHECK(useful IN (0,1))
+            );
+            CREATE INDEX IF NOT EXISTS feedback_worker ON model_feedback(name,useful);
+            CREATE TRIGGER IF NOT EXISTS rated_task AFTER UPDATE OF useful ON model_feedback
+              BEGIN UPDATE work_items SET revision=revision+1 WHERE id=NEW.task_id; END;
             CREATE TABLE IF NOT EXISTS test_reports (
                 device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
                 summary TEXT NOT NULL

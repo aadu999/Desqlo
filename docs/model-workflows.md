@@ -24,6 +24,14 @@ Start from **+ New task**, **Ask Desqlo → Draft task** or **Test history → I
 
 **Data shared** — All workers and their configured providers receive the title, goal and any criteria. In revision mode each successive worker gets all earlier results. The relay can read these records. Review sensitive fields before launching. Missions do not inspect a repository or rerun tests on their own.
 
+### Teach the mission picker
+
+Open a completed or failed model task claimed after this upgrade. Select **Useful** or **Not useful**. A rejection can be valuable if it caught missing evidence. Reopen the task to change or clear your rating. Only the authenticated owner can rate, subject to the same step-up checks as task creation. Ratings have no effect on approval, dependencies or execution rights.
+
+The board shows useful results over total ratings for each worker. Mission defaults consider role and availability first. Within the same availability state, workers with fewer than three ratings have a neutral score of 0.5. For three or more, the score is (useful + 1) / (rated + 2), which softens the influence of small samples. Recent polls and then name break remaining ties. The owner can override every recommendation. This measures subjective usefulness across retained work, not accuracy or expertise on a particular topic.
+
+Ratings stay in the gateway database and are excluded from the default advisor request. They expire with task history. Rotating credentials under the same registration preserves feedback. Revoking a worker removes its ratings and prevents a new worker with the same name from inheriting them. Ordinary automatic task claims continue to use the first eligible poller.
+
 ### Why these workflows
 
 [Dean W. Perkins's post](https://x.com/deanwperkins/status/2131722923748589713) highlights patterns described in [Anthropic's guide](https://www.anthropic.com/engineering/building-effective-agents). Use the cheapest workflow that answers the question. One analysis task handles a simple request. Named routing, chained inputs, parallel work and one bounded critique cycle handle more involved decisions. The owner selects a fixed workflow. The model cannot create additional steps. The [browser evaluation](../tests/e2e/tasks.spec.mjs) checks ordering, evidence flow, claim counts and rejection using synthetic responses. It does not measure real model accuracy.

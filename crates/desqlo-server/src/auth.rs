@@ -1076,6 +1076,7 @@ async fn enroll_agent(
 
 #[derive(Serialize)]
 struct DeviceListItem {
+    incidents: Vec<serde_json::Value>,
     alerts: Vec<desqlo_proto::monitor::Alert>,
     test_runs: Vec<desqlo_proto::monitor::TestRun>,
     id: String,
@@ -1133,6 +1134,18 @@ async fn list_devices(
     _session: AuthenticatedSession,
 ) -> Result<Json<Vec<DeviceListItem>>, AuthError> {
     let rows = state.db.list_devices().await?;
+    let history = sqlx::query_as::<_,(String,String,i64,Option<i64>)>(
+        "SELECT device_id,alert,opened,cleared FROM fleet_incidents ORDER BY opened DESC,rowid DESC"
+    ).fetch_all(state.db.pool()).await.map_err(DbError::from)?;
+    let mut incidents = HashMap::<String, Vec<_>>::new();
+    for (device, raw, opened, cleared) in history {
+        if let Ok(alert) = serde_json::from_str::<desqlo_proto::monitor::Alert>(&raw) {
+            incidents
+                .entry(device)
+                .or_default()
+                .push(serde_json::json!({"alert":alert,"opened":opened,"cleared":cleared}));
+        }
+    }
     let items = rows
         .into_iter()
         .map(|dev| {
@@ -1154,6 +1167,7 @@ async fn list_devices(
                 unix_now_secs(),
             );
             DeviceListItem {
+                incidents: incidents.remove(&dev.id).unwrap_or_default(),
                 alerts,
                 test_runs,
                 id: dev.id,

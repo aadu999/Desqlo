@@ -21,6 +21,10 @@ test("command center search, keyboard controls and responsive layout", async ({ 
     displays:i%2?[{}]:[], alerts:failed?[{failed:suite}]:[],
     test_runs:[{suite,passed,failed,skipped:0,finished_at:now-i*600}],
   }));
+  devices[0].incidents=[
+    {alert:{failed:"Integration"},opened:now-120,cleared:null},
+    {alert:{failed:"Integration"},opened:now-86400,cleared:now-85800},
+  ];
   devices[0].test_runs[0].revision = "ab12cd34ef".repeat(4);
   devices[3].test_runs.push({suite:"Integration",revision:"cf59a810d7".repeat(4),passed:50,failed:0,skipped:0,finished_at:now-100});
   await page.route("http://localhost:3099/**", async route => {
@@ -42,6 +46,10 @@ test("command center search, keyboard controls and responsive layout", async ({ 
   const cards = page.locator(".device-card:visible");
   await expect(cards).toHaveCount(6);
   await expect(page.locator(".fleet-history")).not.toContainText("false");
+  await expect(page.locator(".fleet-alerts")).toContainText("2 openings in 30 days");
+  await page.locator(".incident-history summary").click();
+  await expect(page.locator(".incident-history")).toContainText("Cleared after 10 min");
+  await page.locator(".incident-history summary").click();
   const search = page.getByRole("searchbox");
   await search.fill("freehand");
   await expect(cards).toHaveCount(1);
@@ -68,6 +76,9 @@ test("command center search, keyboard controls and responsive layout", async ({ 
     if (name && process.env.DESQLO_DOCS_CAPTURE === "1") {
       await page.screenshot({path:path.join(root,"docs/images",name+".png")});
       if (name === "command-center") {
+        await page.locator(".incident-history summary").click();
+        await page.locator(".fleet").screenshot({path:path.join(root,"docs/images/incidents.png")});
+        await page.locator(".incident-history summary").click();
         await page.locator(".fleet-history > summary").click();
         await page.locator(".fleet").screenshot({path:path.join(root,"docs/images/test-history.png")});
         await page.locator(".fleet-history > summary").click();

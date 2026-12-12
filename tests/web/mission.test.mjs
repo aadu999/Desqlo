@@ -26,3 +26,15 @@ test("mission estimate charges once for review and counts each analyst step",()=
   }
   assert.equal(estimate(5,"1","1"),null);
 });
+
+test("owner ratings break availability ties only after three ratings",()=>{
+  const active={role:"analysis",state:"Recently polled",last_poll:10};
+  const models=[
+    {...active,name:"unrated",last_poll:30},
+    {...active,name:"early",rated:2,helpful:2,last_poll:20},
+    {...active,name:"trusted",rated:4,helpful:3},
+    {...active,name:"weak",rated:4,helpful:1,last_poll:90},
+    {...active,name:"offline",state:"No recent poll",rated:10,helpful:10}
+  ];
+  assert.deepEqual(roster(models,"analysis").map(m=>m.name),["trusted","unrated","early","weak","offline"]);
+});

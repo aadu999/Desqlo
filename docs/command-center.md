@@ -43,6 +43,16 @@ On a failed or empty run choose **Investigate**. Desqlo opens an editable, unass
 
 The local snapshot and SQLite record each retain up to 20 recent runs **per device**, shared across suites. A busy suite can displace another. Reporting hosts counts devices with retained data, including offline devices. To clear a device's record, atomically replace its snapshot with `[]`, wait for the dashboard to confirm, then disable reporting. Deleting just the local file does not erase server history or backups.
 
+## Incident history
+
+Expand **Incident history** to see the latest 50 openings, newest first. Select a host to focus its device card. The dashboard highlights an alert when the same device and exact condition (including the suite for test alerts) opened more than once in the last 30 days. A continuous failure counts once even across gateway restarts.
+
+![Two openings of the same integration failure on a synthetic build runner](images/incidents.png)
+
+The gateway samples every 15 seconds even with no browser connected. SQLite retains all open incidents and the latest 1,000 cleared incidents across the fleet. Each row stores the device ID, alert type, optional suite name and gateway observation times. Removing a device from the database cascades to its incidents. Replacing the local test snapshot does not erase incident history.
+
+Times describe what the gateway observed. A short failure may go unseen, downtime can hide transitions and a cleared alert can mean a suite left the report. On busy fleets the retention limit can cause a 30-day undercount. Treat a recurrence as a reason to investigate. Confirm a fix against fresh evidence.
+
 ## Unattended alerts
 
 Enable `DESQLO_FLEET_EVENTS=1` in the server service environment and restart it. Every 15 seconds the server checks current conditions and writes JSON lines to stderr for a local log collector. Route these events through your existing alerting system. No external recipients are configured.
@@ -54,7 +64,7 @@ Enable `DESQLO_FLEET_EVENTS=1` in the server service environment and restart it.
 | Failed or no tests | The latest retained run of a suite has a failure or no passing cases. |
 | Results overdue | A retained suite has no result newer than 24 hours. Suites that have never reported have no schedule. |
 
-Deduplicate `fleet_opened` and `fleet_cleared` by device ID and alert. A clear means the condition left the snapshot, which can also happen on eviction. Restarts reannounce current alerts. Short incidents between samples can be missed. Collector failures and server outages need separate monitoring. Database read failures emit `fleet_monitor_unavailable` and recovery emits `fleet_monitor_restored`.
+Deduplicate `fleet_opened` and `fleet_cleared` by device ID and alert. A clear means the condition left the snapshot, which can also happen on eviction. Restarts reannounce current alerts to the log collector without adding duplicate incidents. Short incidents between samples can be missed. Collector failures and server outages need separate monitoring. Database read failures emit `fleet_monitor_unavailable` and recovery emits `fleet_monitor_restored`.
 
 ## Agent workflow and rollout review
 

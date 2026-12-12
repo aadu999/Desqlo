@@ -141,5 +141,14 @@ if [[ "$STATUS" == 0 ]]; then
   printf '%s' '<testsuite><testcase/></testsuite>' >"$T/junit.xml"
   python3 "$ROOT/scripts/report_tests.py" smoke "$T/junit.xml"
   wait_event fleet_cleared
+  python3 - "$DB" <<'CHECK'
+import sqlite3
+import sys
+with sqlite3.connect(sys.argv[1]) as db:
+    episodes = db.execute("SELECT opened,cleared FROM fleet_incidents WHERE alert=?",
+                          ('{"failed":"smoke"}',)).fetchall()
+if len(episodes) != 1 or episodes[0][1] is None or episodes[0][1] < episodes[0][0]:
+    raise SystemExit("Expected exactly one durable, cleared smoke failure")
+CHECK
 fi
 exit "$STATUS"

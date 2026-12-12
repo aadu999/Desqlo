@@ -688,3 +688,6 @@ body.mobile-fullscreen .desktop-stage.fullscreen {
 .planner-guidance p, .advisor-answer p { margin: 5px 0 12px; }
 .mission-cost summary { cursor: pointer; color: #8cbaff; }
 .mission-cost > :not(summary) { display: block; margin-top: 10px; }
+.incident-history { max-height: 340px; overflow: auto; }
+.incident-history summary { cursor: pointer; padding: 12px 0; font-size: 13px; font-weight: 600; color: var(--accent); }
+.mission-picker button[aria-pressed="true"] { color: #08211e; background: #69e3c2; }

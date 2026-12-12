@@ -191,7 +191,12 @@ test("create and delegate a task without any devices", async ({page}) => {
     await expect(reviewRow).toContainText("approved");
     await reviewRow.click();
     await expect(dialog).toContainText("Both inputs agree.");
-    await page.keyboard.press("Escape");
+    await dialog.getByRole("button",{name:"Useful",exact:true}).click();
+    await expect(page.locator(".worker-presence")).toContainText("1/1 useful");
+    await reviewRow.click();
+    await expect(dialog.getByRole("button",{name:"Useful",exact:true})).toHaveAttribute("aria-pressed","true");
+    await dialog.getByRole("button",{name:"Clear rating"}).click();
+    await expect(page.locator(".worker-presence")).not.toContainText("1/1 useful");
     await page.getByRole("button",{name:"Ask Desqlo"}).click();
     await ai.getByLabel("Plan a mission").check();
     const goal="Decide whether to release. Integration tests passed on Linux. macOS results are missing.";

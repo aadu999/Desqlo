@@ -1,4 +1,4 @@
-import { missionPicker, workflows } from "./mission.js";
+import { missionPicker, workflows, ratingLabel } from "./mission.js";
 import { api } from "./api.js";
 import { h, toast } from "./ui.js";
 
@@ -39,7 +39,7 @@ export function taskBoard(stepUp) {
       presence.replaceChildren(...runners.map(r => h("span",{class:"badge",title:r.image},r.name," · ",r.busy?"Busy":"Ready"," · ",r.image.slice(7,19))));
       for (const m of models) {
         const title = m.last_poll ? "Last poll " + new Date(m.last_poll*1000).toLocaleString() : "No poll since registration";
-        presence.append(h("span",{class:"badge",title},m.name," · ",m.role," · ",m.state));
+        presence.append(h("span",{class:"badge",title},m.name," · ",m.role," · ",m.state,ratingLabel(m)));
       }
       const name = document.activeElement?.dataset?.task;
       summary.textContent = "Tasks · " + tasks.filter(active).length + " active";
@@ -174,6 +174,13 @@ export function taskBoard(stepUp) {
       if (confirm("No update for five minutes. The original request may still run and incur charges. Queue another attempt and reject late results?")) save("requeue");
     }}, "Requeue");
     const submit = h("button", {type:"submit",class:"btn task-primary"}, t ? "Assign" : "Create task");
+    const feedback = t?.rateable && h("fieldset",{class:"mission-picker"},
+      h("legend",{},"Was this result useful?"),
+      h("div",{class:"advisor-options"},
+        [true,false].map(value=>h("button",{class:"btn btn-sm",type:"button","aria-pressed":String(t.useful===value),
+          onclick:()=>save("rate",value)},value?"Useful":"Not useful")),
+        typeof t.useful==="boolean" && h("button",{class:"btn btn-sm",type:"button",onclick:()=>save("unrate")},"Clear rating")),
+      h("small",{class:"muted"},"Your rating helps select workers for future missions. It does not change the result."));
     const guidance=h("div",{class:"planner-guidance"});
     const form = h("form", {class:"task-form",onsubmit:e=>{e.preventDefault();save(t?"assign":"create");}},
       h("h2", {id:"task-heading"}, t ? t.title : plan ? "Review mission" : "New task"),
@@ -186,6 +193,7 @@ export function taskBoard(stepUp) {
           }))),
         h("p",{class:"task-output","aria-live":"polite"},t.result)]
         : [field("Title",title),field("Instructions",instructions)],
+      feedback,
       advice && h("small",{class:"muted"},"Review before sharing. Edit the suggestion to fit within 4000 bytes."),
       evidence && h("small",{class:"muted"},"Review the report and remove sensitive identifiers before sharing. No logs or host access are included."),
       plan && mission.evaluation,
@@ -223,7 +231,7 @@ export function taskBoard(stepUp) {
     document.body.append(dialog);
     dialog.showModal();
     let busy = false;
-    async function save(action) {
+    async function save(action,useful) {
       if (busy) return;
       const selected = choices[mode.value];
       const inputs = Array.from(dependencies.querySelectorAll("input:checked"), box=>box.value);
@@ -237,6 +245,7 @@ export function taskBoard(stepUp) {
       if (plan && selected?.mission!==4 && mission.criteria.value.trim()) {
         data.instructions+="\n\nAcceptance criteria\n"+mission.criteria.value;
       }
+      if (action==="rate") data.useful=useful;
       if (action === "assign") data.assignee = select.value;
       if (!t && mode.value !== "") {
         const choice = choices[mode.value];
@@ -260,7 +269,7 @@ export function taskBoard(stepUp) {
         else await api.createTask(data);
         dialog.close();
         root.open = true;
-        toast(launch ? "Mission queued" : action==="stop" ? "Mission stopped" : action === "cancel" ? "Task cancelled" : action === "requeue" ? "Task requeued" : (data.assignee || data.image || data.role) ? "Task queued" : "Draft saved","success");
+        toast(action==="rate" ? "Rating saved" : action==="unrate" ? "Rating cleared" : launch ? "Mission queued" : action==="stop" ? "Mission stopped" : action === "cancel" ? "Task cancelled" : action === "requeue" ? "Task requeued" : (data.assignee || data.image || data.role) ? "Task queued" : "Draft saved","success");
         await refresh(true);
       } catch (err) {
         error.textContent = err.message;

@@ -933,6 +933,27 @@ async fn delegation_without_devices_is_scoped_and_replay_safe() {
             200
         );
     }
+    let feedback = format!("/api/tasks/{}", one["id"].as_str().unwrap());
+    let rating = json!({"action":"rate","revision":3,"useful":true});
+    assert_eq!(call(&feedback, &a, rating.clone()).await.0, 401);
+    assert_eq!(call(&feedback, "owner", rating.clone()).await.0, 204);
+    assert_eq!(call(&feedback, "owner", rating).await.0, 409);
+    let board = call("/api/tasks", "owner", Value::Null).await.1;
+    assert_eq!(
+        board["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["helpful"] == 1 && m["rated"] == 1)
+            .count(),
+        1
+    );
+    assert_eq!(
+        call(&feedback, "owner", json!({"action":"unrate","revision":4}))
+            .await
+            .0,
+        204
+    );
     let (_, claimed) = call("/api/delegate/next", &r, review).await;
     assert_eq!(claimed["task"]["inputs"].as_array().unwrap().len(), 2);
     let review_id = claimed["task"]["id"].as_str().unwrap();
@@ -1017,6 +1038,37 @@ async fn delegation_without_devices_is_scoped_and_replay_safe() {
         .await
         .0,
         409
+    );
+    let judge_task = format!("/api/tasks/{review_id}");
+    assert_eq!(
+        call(
+            &judge_task,
+            "owner",
+            json!({"action":"rate","revision":2,"useful":false})
+        )
+        .await
+        .0,
+        204
+    );
+    revoke(&db, "judge").await.unwrap();
+    issue_role(&db, "judge", Some("review")).await.unwrap();
+    assert_eq!(
+        call(
+            &judge_task,
+            "owner",
+            json!({"action":"rate","revision":3,"useful":true})
+        )
+        .await
+        .0,
+        409
+    );
+    let board = call("/api/tasks", "owner", Value::Null).await.1;
+    assert!(
+        board["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["rated"] == 0)
     );
     db.insert_test_passkey("key", "synthetic", "mock", "{}")
         .await
