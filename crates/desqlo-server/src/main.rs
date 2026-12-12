@@ -34,6 +34,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let token = add_device(&db, &label).await?;
             println!("{token}");
         }
+        Commands::AddDelegate { name } => {
+            println!("{}", desqlo_server::tasks::issue(&db, &name).await?);
+        }
+        Commands::RevokeDelegate { name } => {
+            desqlo_server::tasks::revoke(&db, &name).await?;
+        }
         cmd @ Commands::Serve { .. } => {
             let config = cmd
                 .into_serve_config(cli.db)

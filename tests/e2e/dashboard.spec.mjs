@@ -23,6 +23,7 @@ test("command center search, keyboard controls and responsive layout", async ({ 
   await page.route("http://localhost:3099/**", async route => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/auth/me") return route.fulfill({json:{username:"admin"}});
+    if (url.pathname === "/api/tasks") return route.fulfill({json:{delegates:["freehand-lab"],tasks:[]}});
     if (url.pathname === "/api/devices") return route.fulfill({json:devices});
     if (!/^\/(?:[a-z]+\.(?:js|css|svg))?$/.test(url.pathname)) return route.abort();
     return route.fulfill({path:path.join(root,"web",url.pathname === "/" ? "index.html" : url.pathname)});
@@ -49,7 +50,7 @@ test("command center search, keyboard controls and responsive layout", async ({ 
   await expect(search).toBeFocused();
   await search.blur();
   await page.mouse.move(1,1);
-  for (const [width,height,name] of [[1360,1030,"command-center"],[390,920,"command-center-phone"],[320,780,null]]) {
+  for (const [width,height,name] of [[1360,1080,"command-center"],[390,920,"command-center-phone"],[320,780,null]]) {
     await page.setViewportSize({width,height});
     await page.locator(".dashboard").evaluate(el => el.scrollTop = 0);
     expect((await search.boundingBox()).width).toBeGreaterThan(120);
@@ -60,6 +61,13 @@ test("command center search, keyboard controls and responsive layout", async ({ 
         await page.locator(".fleet-history summary").click();
         await page.locator(".fleet").screenshot({path:path.join(root,"docs/images/test-history.png")});
         await page.locator(".fleet-history summary").click();
+        await page.getByRole("button", {name:"New task"}).click();
+        const dialog = page.getByRole("dialog");
+        await dialog.getByLabel("Title").fill("Review integration failures");
+        await dialog.getByLabel("Instructions").fill("Compare the latest test run with the last passing build. Identify likely causes and propose regression tests.");
+        await dialog.getByLabel("Delegate").selectOption("freehand-lab");
+        await page.screenshot({path:path.join(root,"docs/images/new-task.png")});
+        await page.keyboard.press("Escape");
       }
     }
   }

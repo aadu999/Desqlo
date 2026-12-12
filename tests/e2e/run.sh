@@ -112,6 +112,7 @@ echo "==> running Playwright"
 set +e
 (
   cd "$HERE" && \
+  DESQLO_E2E_SERVER="$SERVER" \
   DESQLO_E2E_URL="http://localhost:$PORT" \
   DESQLO_E2E_PASSWORD="$PASSWORD" \
   DESQLO_E2E_FINGERPRINT="$FINGERPRINT" \

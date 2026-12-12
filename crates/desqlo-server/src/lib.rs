@@ -4,6 +4,7 @@ pub mod auth;
 pub mod cli;
 pub mod db;
 pub mod relay;
+pub mod tasks;
 
 pub use auth::{
     AppState, AuthError, AuthenticatedSession, LoginRateLimiter, OnlineDeviceState,

@@ -662,3 +662,118 @@ async fn test_https_cookie_case_insensitive_and_ceremony_cap() {
         .unwrap();
     assert_eq!(overflow.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
+
+#[tokio::test]
+async fn delegation_without_devices_is_scoped_and_replay_safe() {
+    use desqlo_server::tasks::{issue, revoke};
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("queue.db");
+    let db = Database::open(&path).await.unwrap();
+    cli::init_admin(&db, "admin", "synthetic").await.unwrap();
+    let owner = db.get_admin_by_username("admin").await.unwrap().unwrap();
+    let session = db.create_session(&owner.id, 600, None).await.unwrap();
+    let state =
+        AppState::new(db.clone(), test_config(path, "http://localhost:8090", true)).unwrap();
+    let app = build_auth_router(state);
+    let first = issue(&db, "freehand").await.unwrap();
+    let other = issue(&db, "reviewer").await.unwrap();
+    let call = |route: &str, who: &str, body: Value| {
+        let mut req = Request::builder()
+            .uri(route)
+            .header("Content-Type", "application/json");
+        if who == "owner" {
+            req = req.header("Cookie", format!("desqlo_session={}", session.id))
+        } else if !who.is_empty() {
+            req = req.header("Authorization", format!("Bearer {who}"))
+        }
+        let request = if body.is_null() {
+            req.body(Body::empty())
+        } else {
+            req.method("POST").body(Body::from(body.to_string()))
+        }
+        .unwrap();
+        let app = app.clone();
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status().as_u16();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            let content: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+            (status, content)
+        }
+    };
+    let new = json!({"title":"Review","instructions":"Check tests"});
+    assert_eq!(call("/api/tasks", "", new.clone()).await.0, 401);
+    assert_eq!(call("/api/tasks", &first, new.clone()).await.0, 401);
+    assert_eq!(call("/api/delegate", "owner", Value::Null).await.0, 401);
+    let (status, draft) = call("/api/tasks", "owner", new.clone()).await;
+    assert_eq!(status, 200);
+    assert_eq!(draft["status"], "draft");
+    let id = draft["id"].as_str().unwrap();
+    let edit = format!("/api/tasks/{id}");
+    let work = format!("/api/delegate/{id}");
+    let assign = json!({"action":"assign","assignee":"freehand","revision":0});
+    assert_eq!(call(&edit, "owner", assign.clone()).await.0, 204);
+    assert_eq!(call(&edit, "owner", assign).await.0, 409);
+    assert_eq!(
+        call("/api/delegate", &other, Value::Null).await.1["tasks"],
+        json!([])
+    );
+    assert_eq!(
+        call("/api/delegate", &first, Value::Null).await.1["tasks"][0]["id"],
+        id
+    );
+    let claim = json!({"status":"running","revision":1});
+    assert_eq!(call(&work, &other, claim.clone()).await.0, 409);
+    let (a, b) = tokio::join!(
+        call(&work, &first, claim.clone()),
+        call(&work, &first, claim)
+    );
+    assert!(matches!((a.0, b.0), (409, 200) | (200, 409)));
+    let finish = json!({"status":"completed","revision":2,"result":"Verified"});
+    assert_eq!(call(&work, &first, finish.clone()).await.0, 200);
+    assert_eq!(call(&work, &first, finish).await.0, 409);
+    assert_eq!(
+        call("/api/tasks", "owner", Value::Null).await.1["tasks"][0]["result"],
+        "Verified"
+    );
+    let (_, queued) = call(
+        "/api/tasks",
+        "owner",
+        json!({"title":"Second","instructions":"Review","assignee":"freehand"}),
+    )
+    .await;
+    let id = queued["id"].as_str().unwrap();
+    let work = format!("/api/delegate/{id}");
+    assert_eq!(
+        call(&work, &first, json!({"status":"running","revision":0}))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        call(
+            &format!("/api/tasks/{id}"),
+            "owner",
+            json!({"action":"cancel","revision":1})
+        )
+        .await
+        .0,
+        204
+    );
+    assert_eq!(
+        call(
+            &work,
+            &first,
+            json!({"status":"completed","revision":1,"result":"late"})
+        )
+        .await
+        .0,
+        409
+    );
+    revoke(&db, "freehand").await.unwrap();
+    assert_eq!(call("/api/delegate", &first, Value::Null).await.0, 401);
+    db.insert_test_passkey("key", "synthetic", "mock", "{}")
+        .await
+        .unwrap();
+    assert_eq!(call("/api/tasks", "owner", new).await.0, 403);
+}

@@ -8,6 +8,7 @@ import { FilesPanel } from "./files.js";
 import { AetherPanel } from "./aether.js";
 import { clearPin, getPin, pinStatus, setPin } from "./pins.js";
 import { FatalSessionError, NeedsUserAction, RemoteSession } from "./session.js";
+import { taskBoard } from "./tasks.js";
 import { ShellPanel } from "./terminal.js";
 import { clear, confirmModal, formatRelative, h, modal, toast } from "./ui.js";
 import { enrollSecurityKey, isWebAuthnAvailable, loginWithSecurityKey, performStepUp } from "./webauthn.js";
@@ -36,6 +37,7 @@ function isAuthError(err) {
 }
 
 function leaveViews() {
+  document.querySelector("dialog.task-dialog")?.close();
   clearInterval(state.pollTimer);
   state.pollTimer = null;
   if (state.workspace) {
@@ -167,13 +169,16 @@ function showDashboard() {
   const banner = h("div", { class: "banner-stack" });
   const grid = h("div", { class: "device-grid" }, h("div", { class: "empty" }, "Loading devices…"));
   const filters = deviceFilters(grid);
+  const tasks = taskBoard(ensureStepUp);
   const center = commandCenter(filters.reset);
+  center.root.querySelector(".section-head").append(tasks.create);
   clear(appRoot).append(
     appHeader(),
     h(
       "main",
       { class: "dashboard" },
       center.root,
+      tasks.root,
       banner,
       filters.root,
       grid,
@@ -181,6 +186,7 @@ function showDashboard() {
   );
   let polling = false;
   const refresh = async () => {
+    tasks.refresh();
     if (polling) return;
     polling = true;
     try {

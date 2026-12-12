@@ -575,6 +575,7 @@ pub fn build_auth_router(state: AppState) -> Router {
         .route("/api/passkeys/{id}", delete(delete_passkey))
         .route("/api/agent/enroll", post(enroll_agent))
         .route("/api/devices", get(list_devices))
+        .merge(crate::tasks::routes())
         .route("/api/devices/{id}/quarantine", post(set_quarantine))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),

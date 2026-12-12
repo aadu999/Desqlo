@@ -8,6 +8,12 @@ The screenshots show the real web client in Chromium with synthetic API response
 
 <img src="images/command-center-phone.png" width="320" alt="Phone layout with a fleet alert, search, filter and connection controls">
 
+## Assign work
+
+Select **+ New task** to save a draft or choose a registered delegate. The queue works independently of device sessions. [Set up a delegate inbox or hand off a task to Microsoft FreeHand](delegation.md).
+
+![New task dialog showing title, instructions and a delegate inbox](images/new-task.png)
+
 ## Publish test results
 
 Upgrade the server first. Older relays may disconnect a reporting agent when they receive the new message. Reporting is optional and works with the default observer profile. Only the local operator chooses the file path. No remote test runner, shell grant or additional listening port is needed.

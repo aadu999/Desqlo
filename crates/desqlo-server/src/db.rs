@@ -133,7 +133,7 @@ pub fn unix_now_secs() -> i64 {
         .unwrap_or(0)
 }
 
-fn generate_token_hex(byte_len: usize) -> Result<String, DbError> {
+pub(crate) fn generate_token_hex(byte_len: usize) -> Result<String, DbError> {
     let mut buf = vec![0u8; byte_len];
     getrandom::fill(&mut buf).map_err(|e| DbError::Entropy(e.to_string()))?;
     let mut out = String::with_capacity(byte_len * 2);
@@ -206,6 +206,14 @@ impl Database {
                 os TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL,
                 last_seen_at INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS delegates (
+                name TEXT PRIMARY KEY, secret_hash BLOB NOT NULL UNIQUE, expires INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS work_items (
+                id TEXT PRIMARY KEY, title TEXT NOT NULL, instructions TEXT NOT NULL,
+                assignee TEXT, status TEXT NOT NULL, result TEXT NOT NULL DEFAULT '',
+                revision INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL
             );
             CREATE TABLE IF NOT EXISTS test_reports (
                 device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,

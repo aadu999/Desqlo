@@ -10,7 +10,7 @@ export class ApiError extends Error {
 
 async function request(method, path, body) {
   const init = { method, credentials: "same-origin", headers: {} };
-  if (path === "/api/devices") {
+  if (path === "/api/devices" || path.startsWith("/api/tasks")) {
     init.cache = "no-store";
     init.signal = AbortSignal.timeout(12000);
   }
@@ -55,5 +55,8 @@ export const api = {
   deletePasskey: (id) => request("DELETE", `/api/passkeys/${encodeURIComponent(id)}`),
   setQuarantine: (id, fingerprint, revision, quarantined) =>
     request("POST", `/api/devices/${encodeURIComponent(id)}/quarantine`, { fingerprint, access_revision: revision, quarantined }),
+  tasks: () => request("GET", "/api/tasks"),
+  createTask: data => request("POST", "/api/tasks", data),
+  editTask: (id,data) => request("POST", "/api/tasks/" + encodeURIComponent(id), data),
   devices: () => request("GET", "/api/devices"),
 };

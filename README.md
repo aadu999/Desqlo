@@ -8,6 +8,8 @@ See which machines need attention, inspect recent test results and jump from an 
 
 ![Desqlo command center in Chromium with synthetic devices and a failing integration suite](docs/images/command-center.png)
 
+Select **+ New task** to create work even with zero devices enrolled. [Delegate tasks, review results and use the Microsoft FreeHand adapter](docs/delegation.md). The optional adapter requires a separately isolated workspace and local review.
+
 > **Full Documentation Portal:** See **[`docs/README.md`](docs/README.md)** for the visual UI tour, architecture deep dive, **[Desqlo Aether Guide](docs/aether.md)**, **[Raspberry Pi Guide](docs/raspberry-pi.md)**, and **[Wire Protocol](docs/protocol.md)**.
 
 It is built for a single owner managing their own machines. It is not a multi-tenant service.

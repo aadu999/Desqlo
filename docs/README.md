@@ -10,6 +10,7 @@ Welcome to the Desqlo & Desqlo Aether technical documentation hub. Desqlo is a s
 
 | Guide | Topics Covered |
 |---|---|
+| **[Task delegation](delegation.md)** | Create work without a device session, scoped inboxes and optional Microsoft FreeHand handoff |
 | **[Fleet command center](command-center.md)** | Device search, alerts, JUnit history, phone layout and rollout review |
 | **[Main README](../README.md)** | Quickstart, Dockerless binaries, Cloudflare Tunnel, YubiKey FIDO2 step-up, Security Model |
 | **[Desqlo Aether Guide](aether.md)** | `aether-mcp` tool reference, Semantic Graph, `observe_region`, Control Leases & Human Takeover, `aether-visual` & `aether-bench` |

@@ -31,6 +31,10 @@ pub enum Commands {
         /// Human-readable label for the device (e.g. "workstation", "macbook").
         label: String,
     },
+    /// Issue or rotate a named delegate's inbox credential, valid for 24 hours.
+    AddDelegate { name: String },
+    /// Immediately disable a delegate and release queued work.
+    RevokeDelegate { name: String },
     /// Start the HTTP/WebSocket gateway server.
     Serve {
         #[arg(long, env = "DESQLO_LISTEN_ADDR", default_value = "127.0.0.1:8090")]
