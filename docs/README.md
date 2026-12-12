@@ -10,6 +10,7 @@ Welcome to the Desqlo & Desqlo Aether technical documentation hub. Desqlo is a s
 
 | Guide | Topics Covered |
 |---|---|
+| **[Fleet command center](command-center.md)** | Device search, alerts, JUnit history, phone layout and rollout review |
 | **[Main README](../README.md)** | Quickstart, Dockerless binaries, Cloudflare Tunnel, YubiKey FIDO2 step-up, Security Model |
 | **[Desqlo Aether Guide](aether.md)** | `aether-mcp` tool reference, Semantic Graph, `observe_region`, Control Leases & Human Takeover, `aether-visual` & `aether-bench` |
 | **[Raspberry Pi Guide](raspberry-pi.md)** | Installing `.deb` and `.tar.gz` bundles on Pi 2/3/4/5/Zero 2 W (`arm64` & `armhf`), `loginctl` lingering, hosting `desqlo-server` on Pi |
@@ -26,10 +27,14 @@ Password authentication uses Argon2id in SQLite with rate limiting and `HttpOnly
 
 ![Desqlo Login Screen](images/ui-login.png)
 
-### 2. Devices Dashboard & Fingerprint Trust (TOFU)
+### 2. Fleet command center and fingerprint trust
 Each enrolled machine displays OS, hostname, capability badges (`desktop`, `shell`, `files`), monitors, live online status, and its Ed25519 public key fingerprint. Browsers pin each device key in `localStorage` and hard-block mismatched identity keys.
 
-![Desqlo Devices Dashboard](images/ui-devices.png)
+[Follow the monitoring guide](command-center.md) to publish test counts and check pinned machines before rollout review. These browser screenshots use synthetic hosts.
+
+![Fleet command center with a failed suite](images/command-center.png)
+
+![Test results by host](images/test-history.png)
 
 ### 3. Multi-Monitor Remote Desktop, Fullscreen HUD & Mobile Dock
 Displays stream over E2EE using `64×64` GPU-composited tiles via `EncoderMode::AetherFovea` (`Channel::VisualCache = 8`), combining up to 4 disjoint verified `CopyRect` motion regions, `WebpLossless` UI/text tiles, fast JPEG during active motion, and automatic settled lossless refinement. On phones and iOS Safari, clicking **Fullscreen** activates an edge-to-edge CSS viewport stage with a virtual trackpad, pinch zoom (`1×–3×`), soft keyboard trigger, and floating shortcut dock.

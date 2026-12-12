@@ -99,6 +99,8 @@ pub struct DeviceRecord {
     pub last_seen_at: Option<i64>,
     pub quarantined: bool,
     pub access_revision: i64,
+    #[serde(skip)]
+    pub summary: Option<String>,
 }
 
 impl<'r> FromRow<'r, SqliteRow> for DeviceRecord {
@@ -114,6 +116,7 @@ impl<'r> FromRow<'r, SqliteRow> for DeviceRecord {
             last_seen_at: row.try_get("last_seen_at")?,
             quarantined: row.try_get("quarantined")?,
             access_revision: row.try_get("access_revision")?,
+            summary: row.try_get("summary")?,
         })
     }
 }
@@ -203,6 +206,10 @@ impl Database {
                 os TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL,
                 last_seen_at INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS test_reports (
+                device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+                summary TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS device_access (
                 fingerprint TEXT PRIMARY KEY,
@@ -555,8 +562,9 @@ impl Database {
         let rows = sqlx::query_as::<_, DeviceRecord>(
             r#"
             SELECT id, label, ed25519_pk_b64, fingerprint, hostname, os, created_at, last_seen_at,
-                   COALESCE(quarantined, 0) AS quarantined, COALESCE(revision, 0) AS access_revision
+                   COALESCE(quarantined, 0) AS quarantined, COALESCE(revision, 0) AS access_revision, summary
             FROM devices LEFT JOIN device_access USING (fingerprint)
+            LEFT JOIN test_reports ON test_reports.device_id = devices.id
             ORDER BY created_at ASC
             "#,
         )
@@ -569,8 +577,9 @@ impl Database {
         let row = sqlx::query_as::<_, DeviceRecord>(
             r#"
             SELECT id, label, ed25519_pk_b64, fingerprint, hostname, os, created_at, last_seen_at,
-                   COALESCE(quarantined, 0) AS quarantined, COALESCE(revision, 0) AS access_revision
+                   COALESCE(quarantined, 0) AS quarantined, COALESCE(revision, 0) AS access_revision, summary
             FROM devices LEFT JOIN device_access USING (fingerprint)
+            LEFT JOIN test_reports ON test_reports.device_id = devices.id
             WHERE id = ?
             "#,
         )

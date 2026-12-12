@@ -1,0 +1,66 @@
+// Real dashboard with deterministic, synthetic API responses. Never use live data in docs.
+import { test, expect } from "@playwright/test";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+
+test("command center search, keyboard controls and responsive layout", async ({ page }) => {
+  const now = Math.floor(Date.now()/1000);
+  const devices = [
+    ["Build runner", "builder-01", "Linux", "Integration", 48, 2],
+    ["Design studio", "studio.local", "macOS", "interface", 75, 0],
+    ["Edge node", "pi-01.local", "Linux", "connectivity", 19, 0],
+    ["QA workstation", "qa-02", "Linux", "regression", 105, 0],
+    ["Office Mac", "office.local", "macOS", "smoke", 24, 0],
+    ["Test bench", "lab-01", "Linux", "protocol", 37, 0],
+  ].map(([label,hostname,os,suite,passed,failed],i) => ({
+    id:"sample-"+i, label, hostname, os, online:true, last_seen_at:now, access_revision:0,
+    ed25519_pk_b64:Buffer.alloc(32,i+1).toString("base64"), capabilities:i%2?["desktop","shell","files"]:["shell","files"],
+    displays:i%2?[{}]:[], alerts:failed?[{failed:suite}]:[],
+    test_runs:[{suite,passed,failed,skipped:0,finished_at:now-i*600}],
+  }));
+  await page.route("http://localhost:3099/**", async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/auth/me") return route.fulfill({json:{username:"admin"}});
+    if (url.pathname === "/api/devices") return route.fulfill({json:devices});
+    if (!/^\/(?:[a-z]+\.(?:js|css|svg))?$/.test(url.pathname)) return route.abort();
+    return route.fulfill({path:path.join(root,"web",url.pathname === "/" ? "index.html" : url.pathname)});
+  });
+  await page.addInitScript(rows => {
+    for (const d of rows) localStorage.setItem("desqlo.pin."+d.id, d.ed25519_pk_b64);
+  }, devices);
+  await page.goto("http://localhost:3099/");
+  const cards = page.locator(".device-card:visible");
+  await expect(cards).toHaveCount(6);
+  await expect(page.locator(".fleet-history")).not.toContainText("false");
+  const search = page.getByRole("searchbox");
+  await search.fill("STUDIO.local");
+  await expect(cards).toHaveCount(1);
+  await page.locator(".fleet-alerts button").focus();
+  await page.keyboard.press("Enter");
+  await expect(cards.first()).toBeFocused();
+  await expect(cards).toHaveCount(6);
+  await page.getByRole("combobox").selectOption("alerts");
+  await expect(cards).toHaveCount(1);
+  await page.getByRole("combobox").selectOption("all");
+  await search.fill("no-match");
+  await page.getByRole("button",{name:"Clear filters"}).click();
+  await expect(search).toBeFocused();
+  await search.blur();
+  await page.mouse.move(1,1);
+  for (const [width,height,name] of [[1360,1030,"command-center"],[390,920,"command-center-phone"],[320,780,null]]) {
+    await page.setViewportSize({width,height});
+    await page.locator(".dashboard").evaluate(el => el.scrollTop = 0);
+    expect((await search.boundingBox()).width).toBeGreaterThan(120);
+    expect(await page.locator(".dashboard").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    if (name && process.env.DESQLO_DOCS_CAPTURE === "1") {
+      await page.screenshot({path:path.join(root,"docs/images",name+".png")});
+      if (name === "command-center") {
+        await page.locator(".fleet-history summary").click();
+        await page.locator(".fleet").screenshot({path:path.join(root,"docs/images/test-history.png")});
+        await page.locator(".fleet-history summary").click();
+      }
+    }
+  }
+});

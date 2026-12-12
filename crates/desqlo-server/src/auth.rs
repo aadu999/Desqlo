@@ -1075,6 +1075,8 @@ async fn enroll_agent(
 
 #[derive(Serialize)]
 struct DeviceListItem {
+    alerts: Vec<desqlo_proto::monitor::Alert>,
+    test_runs: Vec<desqlo_proto::monitor::TestRun>,
     id: String,
     label: String,
     ed25519_pk_b64: String,
@@ -1138,7 +1140,21 @@ async fn list_devices(
                 Some(entry) => (true, entry.capabilities.clone(), entry.displays.clone()),
                 None => (false, Vec::new(), Vec::new()),
             };
+            let test_runs = dev
+                .summary
+                .as_deref()
+                .and_then(desqlo_proto::monitor::parse_runs)
+                .unwrap_or_default();
+            let alerts = desqlo_proto::monitor::evaluate(
+                online,
+                dev.quarantined,
+                dev.last_seen_at,
+                &test_runs,
+                unix_now_secs(),
+            );
             DeviceListItem {
+                alerts,
+                test_runs,
                 id: dev.id,
                 label: dev.label,
                 ed25519_pk_b64: dev.ed25519_pk_b64,

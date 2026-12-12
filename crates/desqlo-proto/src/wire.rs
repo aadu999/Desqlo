@@ -297,6 +297,9 @@ pub enum RelayWireMsg {
         os: String,
         displays: Vec<DisplayInfo>,
     },
+    TestReport {
+        summary: String,
+    },
     AgentStatusUpdate {
         capabilities: Vec<String>,
         displays: Vec<DisplayInfo>,

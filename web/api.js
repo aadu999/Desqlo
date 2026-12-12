@@ -10,6 +10,10 @@ export class ApiError extends Error {
 
 async function request(method, path, body) {
   const init = { method, credentials: "same-origin", headers: {} };
+  if (path === "/api/devices") {
+    init.cache = "no-store";
+    init.signal = AbortSignal.timeout(12000);
+  }
   if (body !== undefined) {
     init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);

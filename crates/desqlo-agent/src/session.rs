@@ -370,6 +370,10 @@ impl AgentRuntime {
 
         let (out_tx, mut out_rx) = mpsc::channel::<RelayWireMsg>(OUTBOUND_CAPACITY);
         let mut active: Option<ActiveSession> = None;
+        let report_path = std::env::var_os("DESQLO_TEST_REPORT").map(std::path::PathBuf::from);
+        let mut reports = tokio::time::interval(Duration::from_secs(10));
+        reports.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut last_summary = None;
         let mut keepalive = tokio::time::interval(KEEPALIVE_INTERVAL);
         keepalive.tick().await;
         let mut reprobe = tokio::time::interval(DESKTOP_REPROBE_INTERVAL);
@@ -453,6 +457,17 @@ impl AgentRuntime {
                     }
                     if let Err(err) = send_wire(&mut ws_tx, &out).await {
                         break Err(err);
+                    }
+                }
+                _ = reports.tick(), if report_path.is_some() => {
+                    let path = report_path.clone().unwrap();
+                    if let Ok(Some(summary)) = tokio::task::spawn_blocking(move || crate::monitor::read_summary(&path)).await
+                        && last_summary.as_ref() != Some(&summary)
+                    {
+                        last_summary = Some(summary.clone());
+                        if let Err(err) = send_wire(&mut ws_tx, &RelayWireMsg::TestReport {summary}).await {
+                            break Err(err);
+                        }
                     }
                 }
                 _ = keepalive.tick() => {

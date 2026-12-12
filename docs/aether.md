@@ -54,6 +54,8 @@ aether-mcp
 
 ### Local fleet policy
 
+See [fleet monitoring and rollout review](command-center.md#agent-workflow-and-rollout-review) for the read-only `fleet_alerts` and `rollout_gate` tools.
+
 Connections require an operator-configured fingerprint or a fleet file. Without either, only discovery is available before a connection. The tool argument `expected_fingerprint` can add a check but cannot establish trust or override configuration. Use HTTPS outside loopback. The MCP HTTP client refuses redirects.
 
 For multiple hosts, omit `DESQLO_EXPECTED_FINGERPRINT` and set `DESQLO_FLEET_POLICY` or pass `--fleet-policy` with an absolute path to a local JSON file. Keep the file outside the agent's editable workspace and restrict writes to the operator. Replace both illustrative values below using enrollment records verified independently of the relay.

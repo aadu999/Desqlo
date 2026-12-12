@@ -49,6 +49,10 @@ Relay messages relevant to the viewer:
 
 `session_id` is a random UUID string chosen by the viewer (≤ 255 bytes).
 
+### Optional fleet metadata
+
+An authenticated agent can send `{"type":"TestReport","summary":"[]"}` to replace the current device snapshot. The string contains a JSON array of up to 20 runs and at most 8192 bytes. See [the schema](../crates/desqlo-proto/src/monitor.rs) and [publishing instructions](command-center.md). This is relay-readable telemetry outside the E2EE session. The server selects the device from the active connection and ignores viewer reports. It ignores further updates for four seconds per connection. The agent polls every ten seconds, resending on change or reconnect. There is no delivery acknowledgement. Inventory responses carry `alerts` and `test_runs`. Upgrade the gateway before enabling agents.
+
 ## 2. E2EE handshake
 
 1. Viewer generates an ephemeral X25519 key pair and a random 16-byte `session_nonce`, sends `OpenSession`.

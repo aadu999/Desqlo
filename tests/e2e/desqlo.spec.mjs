@@ -118,6 +118,12 @@ test("Desqlo full stack: login, E2EE connect, shell, files, pinning, takeover", 
     await expect(card.locator(".status-dot")).toHaveClass(/\bon\b/);
     device = await fetchDevice();
     expect(device?.online).toBe(true);
+    await expect(page.locator(".fleet-alerts")).toContainText("smoke failed", { timeout: 15000 });
+    const snapshot = await fetchDevice();
+    expect(snapshot.test_runs[0]).toMatchObject({ suite: "smoke", passed: 1, failed: 1, skipped: 1 });
+    expect(JSON.stringify(snapshot)).not.toContain("private-marker");
+    await page.locator(".fleet-history summary").click();
+    await expect(page.locator(".fleet-history")).toContainText("1 passed · 1 failed · 1 skipped");
     // The fingerprint is computed client-side (WebCrypto SHA-256) from the device public key.
     await expect(card.locator(".fp")).toHaveAttribute("title", FINGERPRINT);
     await expect(card.locator(".fp")).toContainText(FINGERPRINT.split(":").slice(0, 6).join(":"));

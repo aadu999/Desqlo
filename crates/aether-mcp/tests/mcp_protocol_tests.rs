@@ -107,7 +107,7 @@ async fn exercise_profile(profile: desqlo_agent::session::HostProfile, fleet: bo
         expected_fingerprint: None,
     };
     let mut mcp = if fleet {
-        let data = json!([{"device_id": enroll_out.config.device_id, "fingerprint": enroll_out.fingerprint}]);
+        let data = json!([{"device_id": enroll_out.config.device_id, "fingerprint": enroll_out.fingerprint,"revision":"a".repeat(40),"required_suites":["unit"]}]);
         AetherMcpServer::with_fleet(
             config,
             aether_mcp::FleetPolicy::parse(&data.to_string()).unwrap(),
@@ -141,6 +141,18 @@ async fn exercise_profile(profile: desqlo_agent::session::HostProfile, fleet: bo
     })
     .await
     .expect("agent should appear online in list_devices");
+    let (err, report) = call_tool(&mut mcp, 99, "fleet_alerts", json!({})).await;
+    assert!(!err, "{report}");
+    assert_eq!(report["checked"], 1);
+    assert_eq!(report["affected"], json!([]));
+    let (err, gate) = call_tool(&mut mcp, 100, "rollout_gate", json!({})).await;
+    if fleet {
+        assert!(!err, "{gate}");
+        assert_eq!(gate["ready_for_review"], false);
+        assert_eq!(gate["blockers"][0]["reason"], "missing");
+    } else {
+        assert!(err);
+    }
 
     // 3. Error before connect_device gives self-healing recovery hint
     let (err_no_conn, msg) = call_tool(&mut mcp, 4, "get_environment", json!({})).await;

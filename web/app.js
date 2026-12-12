@@ -3,6 +3,7 @@
 import { ApiError, api } from "./api.js";
 import { base64ToBytes, fingerprintFromBase64 } from "./crypto.js";
 import { DesktopPanel } from "./desktop.js";
+import { commandCenter, deviceFilters, icon } from "./fleet.js";
 import { FilesPanel } from "./files.js";
 import { AetherPanel } from "./aether.js";
 import { clearPin, getPin, pinStatus, setPin } from "./pins.js";
@@ -152,8 +153,8 @@ function appHeader(extra = []) {
     brand(),
     h("div", { class: "header-extra" }, extra),
     h("span", { class: "spacer" }),
-    h("span", { class: "user-chip", title: "Signed in" }, "👤 ", state.me?.username ?? ""),
-    h("button", { class: "btn btn-ghost", type: "button", onclick: () => openSettings() }, "⚙ Settings"),
+    h("span", { class: "user-chip", title: "Signed in" }, state.me?.username ?? ""),
+    h("button", { class: "btn btn-ghost", type: "button", onclick: () => openSettings() }, icon("settings"), "Settings"),
     h("button", { class: "btn btn-ghost", type: "button", onclick: () => logout() }, "Log out"),
   );
 }
@@ -165,26 +166,47 @@ function showDashboard() {
   state.lastDevicesJson = "";
   const banner = h("div", { class: "banner-stack" });
   const grid = h("div", { class: "device-grid" }, h("div", { class: "empty" }, "Loading devices…"));
+  const filters = deviceFilters(grid);
+  const center = commandCenter(filters.reset);
   clear(appRoot).append(
     appHeader(),
     h(
       "main",
       { class: "dashboard" },
-      h("div", { class: "section-head" }, h("h1", {}, "Devices"), h("span", { class: "muted" }, "Auto-refreshes every 5 seconds")),
+      center.root,
       banner,
+      filters.root,
       grid,
     ),
   );
+  let polling = false;
   const refresh = async () => {
+    if (polling) return;
+    polling = true;
     try {
       const devices = await api.devices();
+      if (!grid.isConnected) return;
+      center.freshness(true);
       const json = JSON.stringify(devices) + Math.floor(Date.now() / 30000);
       if (json === state.lastDevicesJson) return;
       state.lastDevicesJson = json;
+      center.update(devices);
+      const focused = document.activeElement;
+      const cardId = focused?.closest(".device-card")?.id;
       await renderDevices(grid, banner, devices);
+      filters.update(devices);
+      if (cardId && document.activeElement === document.body) {
+        const card = document.getElementById(cardId);
+        const button = Array.from(card?.querySelectorAll("button") || []).find(b => b.textContent === focused.textContent && !b.disabled);
+        (button || card)?.focus({ preventScroll: true });
+      }
     } catch (err) {
+      if (!grid.isConnected) return;
       if (isAuthError(err)) return showLogin("Your session expired. Please sign in again.");
+      center.freshness(false);
       toast(`Could not load devices: ${err.message}`);
+    } finally {
+      polling = false;
     }
   };
   state.redrawDevices = () => {
@@ -287,25 +309,26 @@ async function deviceCard(device) {
   const connect = h(
     "button",
     { class: "btn btn-primary", type: "button", disabled: device.quarantined || !device.online || pin === "mismatch", onclick: () => connectDevice(device) },
-    device.quarantined ? "Quarantined" : pin === "mismatch" ? "Blocked" : "Connect",
+    device.quarantined ? "Quarantined" : pin === "mismatch" ? "Blocked" : ["Connect", icon("arrow")],
   );
   return h(
     "article",
-    { class: `device-card ${device.online ? "online" : "offline"}` },
+    { dataset: pin === "mismatch" ? {mismatch:"yes"} : {}, id: "host-" + device.id, tabindex: "-1", class: `device-card ${device.online ? "online" : "offline"}` },
     h(
       "div",
       { class: "card-head" },
+      h("span", { class: "device-icon" }, icon("monitor")),
       h("span", { class: `status-dot ${device.online ? "on" : "off"}`, title: device.online ? "Online" : "Offline" }),
       h("h3", { class: "card-title", title: device.label }, device.label),
       h("span", { class: "badge" }, device.os || "unknown OS"),
     ),
-    h("div", { class: "card-meta" }, h("span", {}, "🖥 ", device.hostname || "—"), h("span", {}, device.online ? `${monitors} monitor${monitors === 1 ? "" : "s"}` : "offline")),
+    h("div", { class: "card-meta" }, h("span", {}, device.hostname || "—"), h("span", {}, device.online ? `${monitors} monitor${monitors === 1 ? "" : "s"}` : "offline")),
     h("div", { class: "card-badges" }, capBadge("desktop", "Desktop"), capBadge("shell", "Shell"), capBadge("files", "Files")),
-    h("div", { class: "card-fp" }, h("span", { class: "fp mono", title: fp || "" }, `🔑 ${shortFp(fp)}`), pinBadge),
+    h("div", { class: "card-fp" }, h("span", { class: "fp mono", title: fp || "" }, icon("key"), shortFp(fp)), pinBadge),
     h(
       "div",
       { class: "card-foot" },
-      h("span", { class: "muted" }, device.online ? "Online now" : `Last seen ${formatRelative(device.last_seen_at)}`),
+      h("span", { class: "muted" }, device.alerts?.includes("heartbeat_overdue") ? "Heartbeat overdue" : device.online ? "Online now" : `Last seen ${formatRelative(device.last_seen_at)}`),
       Number.isSafeInteger(device.access_revision) && fp
         ? h("button", {
             type: "button", class: "btn btn-sm btn-ghost",

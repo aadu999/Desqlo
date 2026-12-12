@@ -1,3 +1,4 @@
+mod watch;
 use std::net::SocketAddr;
 use std::process::ExitCode;
 
@@ -39,6 +40,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .ok_or("invalid serve command")?;
             let listen_addr = config.listen_addr;
             let state = AppState::new(db, config)?;
+            if std::env::var("DESQLO_FLEET_EVENTS").as_deref() == Ok("1") {
+                tokio::spawn(watch::run(state.clone()));
+            }
             let app = build_app_router(state).layer(TraceLayer::new_for_http());
 
             let listener = TcpListener::bind(listen_addr).await?;

@@ -39,6 +39,12 @@ pub struct ClientConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceSummary {
+    #[serde(default)]
+    pub alerts: Option<Vec<desqlo_proto::monitor::Alert>>,
+    #[serde(default)]
+    pub test_runs: Vec<desqlo_proto::monitor::TestRun>,
+    #[serde(default)]
+    pub last_seen_at: Option<i64>,
     pub id: String,
     pub label: String,
     pub ed25519_pk_b64: String,
@@ -190,6 +196,28 @@ impl DesqloClient {
         .await??;
         self.cookie = Some(cookie.clone());
         Ok(cookie)
+    }
+
+    pub(crate) fn missing_targets(&self, devices: &[DeviceSummary]) -> Vec<String> {
+        let observed: BTreeSet<_> = devices.iter().map(|d| &d.id).collect();
+        self.fleet
+            .iter()
+            .flat_map(FleetPolicy::ids)
+            .filter(|id| !observed.contains(id))
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) async fn rollout_gate(&mut self) -> Result<Value> {
+        anyhow::ensure!(self.fleet.is_some(), "local fleet policy required");
+        let devices = self
+            .list_devices()
+            .await
+            .map_err(|_| anyhow!("inventory unavailable"))?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs() as i64;
+        self.fleet.as_ref().unwrap().gate(&devices, now)
     }
 
     pub async fn list_devices(&mut self) -> Result<Vec<DeviceSummary>> {

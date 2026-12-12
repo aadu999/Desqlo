@@ -2,6 +2,12 @@
 
 Desqlo is a self-hosted remote access & agentic computing platform written in Rust. One small server (`desqlo-server`) runs behind a Cloudflare Tunnel or any TLS reverse proxy, serving an embedded browser UI and relaying opaque end-to-end encrypted (`X25519 + Ed25519 + HKDF-SHA256 + AES-256-GCM`) frames. Agents (`desqlo-agent`) on Ubuntu/Linux, macOS, and Raspberry Pi (`arm64` & `armhf`) connect over outbound WebSockets—so both humans in a browser and AI agents via `aether-mcp` can connect to enrolled machines.
 
+## Fleet command center
+
+See which machines need attention, inspect recent test results and jump from an alert to the affected host. [Set up JUnit reporting, unattended alerts and MCP rollout checks](docs/command-center.md). The optional reports are visible to the relay. Rollout checks are advisory.
+
+![Desqlo command center in Chromium with synthetic devices and a failing integration suite](docs/images/command-center.png)
+
 > **Full Documentation Portal:** See **[`docs/README.md`](docs/README.md)** for the visual UI tour, architecture deep dive, **[Desqlo Aether Guide](docs/aether.md)**, **[Raspberry Pi Guide](docs/raspberry-pi.md)**, and **[Wire Protocol](docs/protocol.md)**.
 
 It is built for a single owner managing their own machines. It is not a multi-tenant service.
@@ -353,7 +359,7 @@ WebAuthn requires HTTPS (or `localhost`). `DESQLO_RP_ID` must be the hostname in
 
 | Devices & Pinning | Desktop & Monitor HUD |
 |---|---|
-| ![Desqlo Devices Dashboard](docs/images/ui-devices.png) | ![Desqlo Desktop Viewer](docs/images/ui-desktop.png) |
+| ![Desqlo command center](docs/images/command-center.png) | ![Desqlo Desktop Viewer](docs/images/ui-desktop.png) |
 
 | Interactive PTY Shell | Aether State & Leases |
 |---|---|

@@ -83,7 +83,7 @@ TOKEN="$("$SERVER" --db "$DB" add-device "$LABEL" | tail -n 1 | tr -d '[:space:]
 [[ "$TOKEN" == DESQLO_ENROLL_* ]] || { echo "error: unexpected enrollment token: $TOKEN" >&2; exit 1; }
 
 echo "==> starting desqlo-server on 127.0.0.1:$PORT"
-DESQLO_RP_ID=localhost DESQLO_RP_ORIGIN="http://localhost:$PORT" \
+DESQLO_FLEET_EVENTS=1 DESQLO_RP_ID=localhost DESQLO_RP_ORIGIN="http://localhost:$PORT" \
   "$SERVER" --db "$DB" serve --listen "127.0.0.1:$PORT" >"$T/server.log" 2>&1 &
 SERVER_PID=$!
 for _ in $(seq 100); do
@@ -100,6 +100,9 @@ FINGERPRINT="$(printf '%s\n' "$ENROLL_OUT" | grep -Eo '([0-9a-f]{2}:){31}[0-9a-f
 [[ -n "$FINGERPRINT" ]] || { echo "error: no fingerprint in enroll output" >&2; exit 1; }
 
 echo "==> starting desqlo-agent (headless)"
+export DESQLO_TEST_REPORT="$T/reports.json"
+printf '%s' '<testsuite><testcase/><testcase><failure>private-marker</failure></testcase><testcase><skipped/></testcase></testsuite>' >"$T/junit.xml"
+python3 "$ROOT/scripts/report_tests.py" smoke "$T/junit.xml"
 # Hermetic shell: clean HOME (no user rc files) and a known shell.
 DESQLO_HOST_PROFILE=trusted-operator HOME="$T/home" SHELL=/bin/bash RUST_LOG="${RUST_LOG:-info}" \
   "$AGENT" --config "$T/agent.json" run --headless >"$T/agent.log" 2>&1 &
@@ -120,4 +123,19 @@ STATUS=$?
 set -e
 kill -0 "$AGENT_PID" 2>/dev/null || { echo "error: agent exited during the run" >&2; STATUS=1; }
 kill -0 "$SERVER_PID" 2>/dev/null || { echo "error: server exited during the run" >&2; STATUS=1; }
+if [[ "$STATUS" == 0 ]]; then
+  echo "==> verifying unattended fleet alert and recovery"
+  wait_event() {
+    for _ in $(seq 35); do
+      if grep -F '"failed":"smoke"' "$T/server.log" | grep -F "$1" >/dev/null; then return 0; fi
+      sleep 1
+    done
+    echo "Missing fleet event $1" >&2
+    return 1
+  }
+  wait_event fleet_opened
+  printf '%s' '<testsuite><testcase/></testsuite>' >"$T/junit.xml"
+  python3 "$ROOT/scripts/report_tests.py" smoke "$T/junit.xml"
+  wait_event fleet_cleared
+fi
 exit "$STATUS"

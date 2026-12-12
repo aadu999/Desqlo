@@ -10,6 +10,7 @@ pub mod files;
 pub mod input;
 pub mod keymap;
 pub mod main_thread;
+mod monitor;
 pub mod semantic;
 pub mod service;
 pub mod session;

@@ -636,6 +636,8 @@ async fn handle_agent_socket(state: AppState, socket: WebSocket) {
         .online_devices
         .insert(device_id.clone(), initial_status);
     drop(admission);
+    let mut last_report: Option<std::time::Instant> = None;
+    let mut seen = std::time::Instant::now();
 
     loop {
         tokio::select! {
@@ -671,6 +673,23 @@ async fn handle_agent_socket(state: AppState, socket: WebSocket) {
                             Err(()) => break,
                         };
                         match wire {
+                            RelayWireMsg::TestReport { summary } => {
+                                if last_report.is_some_and(|at| at.elapsed() < Duration::from_secs(4)) {
+                                    continue;
+                                }
+                                last_report = Some(std::time::Instant::now());
+                                let Some(runs) = desqlo_proto::monitor::parse_runs(&summary) else { continue };
+                                if runs.iter().any(|r| r.finished_at > unix_now_secs()+300) { continue; }
+                                let _guard = state.device_admission.lock().await;
+                                if !state.live_agents.get(&device_id).is_some_and(|c| c.conn_id == conn_id) {
+                                    break;
+                                }
+                                if sqlx::query("INSERT INTO test_reports(device_id,summary) VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET summary=excluded.summary")
+                                    .bind(&device_id).bind(summary).execute(state.db.pool()).await.is_err() {
+                                    eprintln!("Failed to save test report");
+                                    break;
+                                }
+                            }
                             RelayWireMsg::AgentStatusUpdate { capabilities, displays } => {
                                 if state
                                     .live_agents
@@ -698,6 +717,10 @@ async fn handle_agent_socket(state: AppState, socket: WebSocket) {
                                 }
                             }
                             RelayWireMsg::Ping => {
+                                if seen.elapsed() >= Duration::from_secs(10) {
+                                    let _ = state.db.touch_device_seen(&device_id,unix_now_secs()).await;
+                                    seen = std::time::Instant::now();
+                                }
                                 if send_wire_msg(&mut ws_tx, &RelayWireMsg::Pong).await.is_err() {
                                     break;
                                 }
@@ -757,6 +780,7 @@ fn handle_viewer_wire(
         RelayWireMsg::Pong
         | RelayWireMsg::AgentAuthChallenge { .. }
         | RelayWireMsg::AgentAuthResponse { .. }
+        | RelayWireMsg::TestReport { .. }
         | RelayWireMsg::AgentStatusUpdate { .. }
         | RelayWireMsg::HandshakeAck { .. }
         | RelayWireMsg::TakeoverNotice { .. } => {}

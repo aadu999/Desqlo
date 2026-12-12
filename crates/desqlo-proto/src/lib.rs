@@ -2,6 +2,7 @@
 
 pub mod crypto;
 pub mod keys;
+pub mod monitor;
 pub mod wire;
 
 pub use crypto::{
