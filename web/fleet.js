@@ -103,7 +103,7 @@ export function icon(name) {
 }
 
 export function deviceFilters(grid) {
-  const input = h("input", { type: "search", placeholder: "Search devices", "aria-label": "Search devices by name, host or OS", oninput: apply });
+  const input = h("input", { type: "search", placeholder: "Search devices", "aria-label": "Search devices by name, host, OS or agent", oninput: apply });
   const select = h("select", { "aria-label": "Filter devices", onchange: apply },
     ...[["all","All devices"],["online","Online"],["offline","Offline"],["alerts","Needs attention"],["quarantined","Quarantined"]]
       .map(([value,label]) => h("option", {value}, label)));
@@ -122,7 +122,7 @@ export function deviceFilters(grid) {
       const show = (status === "all" || (status === "alerts" && (d.alerts?.length || card.dataset.mismatch))
         || (status === "quarantined" && d.quarantined)
         || (status === "online" && d.online) || (status === "offline" && !d.online && !d.quarantined))
-        && [d.label,d.hostname,d.os].some(v => v?.toLowerCase().includes(query));
+        && [d.label,d.hostname,d.os,...(d.capabilities || []).filter(c=>c.startsWith("agent-cli:")).map(c=>c.slice(10))].some(v => v?.toLowerCase().includes(query));
       card.classList.toggle("hidden", !show);
       if (show) visible++;
     }

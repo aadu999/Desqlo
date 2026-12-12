@@ -770,7 +770,61 @@ async fn delegation_without_devices_is_scoped_and_replay_safe() {
         .0,
         409
     );
+    let image = format!("sha256:{}", "a".repeat(64));
+    let job = json!({"title":"Test","instructions":"Offline","image":image});
+    let ping = json!({"image":image});
+    assert_eq!(call("/api/tasks", "owner", job.clone()).await.0, 409);
+    assert_eq!(
+        call("/api/delegate/heartbeat", "owner", ping.clone())
+            .await
+            .0,
+        401
+    );
+    assert_eq!(
+        call("/api/delegate/heartbeat", &first, ping.clone())
+            .await
+            .0,
+        200
+    );
+    let (_, run) = call("/api/tasks", "owner", job.clone()).await;
+    assert_eq!(run["assignee"], "freehand");
+    assert_eq!(run["image"], image);
+    assert_eq!(call("/api/tasks", "owner", job.clone()).await.0, 409);
+    let work = format!("/api/delegate/{}", run["id"].as_str().unwrap());
+    assert_eq!(
+        call(&work, &first, json!({"status":"running","revision":0}))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(
+        call(
+            &work,
+            &first,
+            json!({"status":"running","revision":0,"image":image})
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        call(
+            &work,
+            &first,
+            json!({"status":"completed","revision":1,"result":"ok","image":image})
+        )
+        .await
+        .0,
+        200
+    );
+    sqlx::query("UPDATE worker_presence SET seen=0")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(call("/api/tasks", "owner", job.clone()).await.0, 409);
+    assert_eq!(call("/api/delegate/heartbeat", &first, ping).await.0, 200);
     revoke(&db, "freehand").await.unwrap();
+    assert_eq!(call("/api/tasks", "owner", job).await.0, 409);
     assert_eq!(call("/api/delegate", &first, Value::Null).await.0, 401);
     db.insert_test_passkey("key", "synthetic", "mock", "{}")
         .await

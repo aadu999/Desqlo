@@ -5,6 +5,7 @@ pub mod capture;
 pub mod config;
 #[cfg(all(feature = "desktop", any(target_os = "linux", target_os = "macos")))]
 pub mod desktop;
+mod discovery;
 pub mod enroll;
 pub mod files;
 pub mod input;

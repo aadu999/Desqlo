@@ -4,6 +4,8 @@ Sign in to the web command center. Select **+ New task**, enter a title and inst
 
 ![Creating a task in the command center with the synthetic freehand-lab inbox selected](images/new-task.png)
 
+For unattended fixed checks, see [isolated workers](workers.md). The manual workflow below remains available independently.
+
 Expand **Tasks** to review work. Select a draft to assign it, or select queued work to change its delegate before it is claimed. The board refreshes every five seconds. Reopen a task to see its latest details. If a write times out, check the board before retrying.
 
 | State | What happens next |
@@ -32,7 +34,7 @@ Give the token only to a trusted controller for that delegate through your secre
 desqlo-server --db /path/to/desqlo.db revoke-delegate freehand-lab
 ```
 
-Revocation disables access, returns queued work to draft and marks running claims cancelled. Expiry alone preserves work for rotation. Previously downloaded text cannot be recalled. A delegate token cannot log in as the owner, list devices or create tasks. A stolen token can read and submit results for its own inbox until revoked or expired.
+Revocation disables access, cancels isolated jobs, returns queued manual work to draft and marks running claims cancelled. Expiry alone preserves work for rotation. Previously downloaded text cannot be recalled. A delegate token cannot log in as the owner, list devices or create tasks. A stolen token can read and submit results for its own inbox until revoked or expired.
 
 ## Claim and return work
 

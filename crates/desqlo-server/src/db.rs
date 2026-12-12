@@ -215,6 +215,16 @@ impl Database {
                 assignee TEXT, status TEXT NOT NULL, result TEXT NOT NULL DEFAULT '',
                 revision INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS worker_presence (
+                name TEXT PRIMARY KEY REFERENCES delegates(name) ON DELETE CASCADE,
+                image TEXT NOT NULL, seen INTEGER NOT NULL
+            );
+            CREATE TRIGGER IF NOT EXISTS clear_rotated_worker AFTER UPDATE OF secret_hash ON delegates
+              BEGIN DELETE FROM worker_presence WHERE name=OLD.name; END;
+            CREATE TABLE IF NOT EXISTS isolated_jobs (
+                task_id TEXT PRIMARY KEY REFERENCES work_items(id) ON DELETE CASCADE,
+                image TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS test_reports (
                 device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
                 summary TEXT NOT NULL

@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 
-def request(origin, token, path="", data=None):
+def request(origin, token, path="", data=None, *, timeout=15):
     parsed = urlsplit(origin)
     if (parsed.path not in ("", "/") or not parsed.hostname or parsed.username is not None
             or parsed.query or parsed.fragment or "\\" in origin):
@@ -24,7 +24,7 @@ def request(origin, token, path="", data=None):
         raise ValueError("HTTPS required outside loopback")
     if not re.fullmatch("[a-f0-9]{64}", token):
         raise ValueError("Invalid delegate token")
-    client = transport(parsed.hostname, parsed.port, timeout=15)
+    client = transport(parsed.hostname, parsed.port, timeout=timeout)
     try:
         client.request("GET" if data is None else "POST", "/api/delegate" + path,
                        body=None if data is None else json.dumps(data),

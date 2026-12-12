@@ -57,6 +57,22 @@ test("create and delegate a task without any devices", async ({page}) => {
     await expect(row).toContainText("completed");
     await row.click();
     await expect(dialog).toContainText("Two modules need regression coverage.");
+    if (process.env.DESQLO_E2E_CHECK_IMAGE) {
+      const worker = () => execFileSync("python3",["-B",path.join(root,"scripts/check_worker.py"),
+        "--server",loopback,"--token-file",credential,"--image",process.env.DESQLO_E2E_CHECK_IMAGE,"--once"]);
+      await page.keyboard.press("Escape");
+      worker();
+      await expect(page.locator(".worker-presence")).toContainText("Ready");
+      await page.getByRole("button",{name:"New task"}).click();
+      await dialog.getByLabel("Title").fill("Offline isolation fixture");
+      await dialog.getByLabel("Execution").selectOption("0");
+      await dialog.getByRole("button",{name:"Create task"}).click();
+      await expect(row).toContainText("queued");
+      worker();
+      await expect(row).toContainText("completed");
+      await row.click();
+      await expect(dialog).toContainText("Offline check exited with status 0");
+    }
     expect(sockets).toEqual([]);
   } finally {
     if (gateway && gateway.exitCode === null) {

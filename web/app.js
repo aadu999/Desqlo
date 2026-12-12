@@ -304,6 +304,8 @@ async function deviceCard(device) {
   const fp = await deviceFingerprint(device.ed25519_pk_b64);
   const pin = pinStatus(device);
   const caps = device.capabilities || [];
+  const launchers = {codex:"Codex",claude:"Claude Code",copilot:"Copilot",opencode:"OpenCode",freehand:"FreeHand",antigravity:"Antigravity",gemini:"Gemini"};
+  const detected = Object.entries(launchers).filter(([key])=>caps.includes("agent-cli:" + key)).map(([,name])=>name);
   const capBadge = (cap, label) => h("span", { class: `badge ${caps.includes(cap) ? "badge-on" : "badge-off"}` }, label);
   const pinBadge =
     pin === "match"
@@ -330,6 +332,8 @@ async function deviceCard(device) {
     ),
     h("div", { class: "card-meta" }, h("span", {}, device.hostname || "—"), h("span", {}, device.online ? `${monitors} monitor${monitors === 1 ? "" : "s"}` : "offline")),
     h("div", { class: "card-badges" }, capBadge("desktop", "Desktop"), capBadge("shell", "Shell"), capBadge("files", "Files")),
+    device.online && caps.includes("agent-inventory:v1") && h("div",{class:"agent-inventory"},
+      h("span",{class:"muted"}, "Agent CLIs"), detected.length ? detected.join(" · ") : "None detected"),
     h("div", { class: "card-fp" }, h("span", { class: "fp mono", title: fp || "" }, icon("key"), shortFp(fp)), pinBadge),
     h(
       "div",

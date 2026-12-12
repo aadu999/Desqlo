@@ -1,6 +1,6 @@
 # Fleet command center
 
-Open the Desqlo web app and sign in. The dashboard checks inventory every five seconds. **Needs attention** filters the cards to devices with active alerts or browser key mismatches. Search matches the device label, host name or operating system. Select a host in an alert or test row to clear filters and focus its card. This does not connect to the machine.
+Open the Desqlo web app and sign in. The dashboard checks inventory every five seconds. **Needs attention** filters the cards to devices with active alerts or browser key mismatches. Search matches the device label, host name, operating system or [discovered CLI](workers.md). Select a host in an alert or test row to clear filters and focus its card. This does not connect to the machine.
 
 ![Browser command center with a failed integration suite on Build runner](images/command-center.png)
 

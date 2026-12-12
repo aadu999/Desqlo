@@ -647,3 +647,8 @@ body.mobile-fullscreen .desktop-stage.fullscreen {
   .task-dialog { padding: 16px; }
   .task-form input, .task-form select, .task-form textarea { font-size: 16px; }
 }
+.agent-inventory, .worker-presence { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; }
+.agent-inventory { margin-top: auto; }
+.tasks .worker-presence:not(:empty) { padding: 0 0 14px; }
+.task-form .select { min-width: 0; max-width: 100%; }
+.task-form small:empty { display: none; }

@@ -118,6 +118,7 @@ test("Desqlo full stack: login, E2EE connect, shell, files, pinning, takeover", 
     await expect(card.locator(".status-dot")).toHaveClass(/\bon\b/);
     device = await fetchDevice();
     expect(device?.online).toBe(true);
+    await expect(card.locator(".agent-inventory")).toContainText("FreeHand");
     await expect(page.locator(".fleet-alerts")).toContainText("smoke failed", { timeout: 15000 });
     const snapshot = await fetchDevice();
     expect(snapshot.test_runs[0]).toMatchObject({ suite: "smoke", passed: 1, failed: 1, skipped: 1 });

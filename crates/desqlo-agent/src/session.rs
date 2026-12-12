@@ -353,7 +353,9 @@ impl AgentRuntime {
         .await
         .map_err(|_| anyhow!("timed out waiting for auth challenge"))??;
 
-        let (caps, displays) = status_of(&self.desktop, self.profile);
+        let mut inventory = tokio::task::spawn_blocking(crate::discovery::inventory).await?;
+        let (mut caps, displays) = status_of(&self.desktop, self.profile);
+        caps.extend(inventory.clone());
         send_wire(
             &mut ws_tx,
             &RelayWireMsg::AgentAuthResponse {
@@ -374,6 +376,8 @@ impl AgentRuntime {
         let mut reports = tokio::time::interval(Duration::from_secs(10));
         reports.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut last_summary = None;
+        let mut discovery = tokio::time::interval(Duration::from_secs(60));
+        discovery.tick().await;
         let mut keepalive = tokio::time::interval(KEEPALIVE_INTERVAL);
         keepalive.tick().await;
         let mut reprobe = tokio::time::interval(DESKTOP_REPROBE_INTERVAL);
@@ -470,6 +474,17 @@ impl AgentRuntime {
                         }
                     }
                 }
+                _ = discovery.tick(), if !inventory.is_empty() => {
+                    if let Ok(next) = tokio::task::spawn_blocking(crate::discovery::inventory).await
+                        && next != inventory {
+                        inventory = next;
+                        let (mut capabilities, displays) = status_of(&self.desktop, self.profile);
+                        capabilities.extend(inventory.clone());
+                        if let Err(err) = send_wire(&mut ws_tx, &RelayWireMsg::AgentStatusUpdate { capabilities, displays }).await {
+                            break Err(err);
+                        }
+                    }
+                }
                 _ = keepalive.tick() => {
                     if let Err(err) = send_wire(&mut ws_tx, &RelayWireMsg::Ping).await {
                         break Err(err);
@@ -479,7 +494,8 @@ impl AgentRuntime {
                     if event == RuntimeEvent::DesktopLost {
                         self.maybe_spawn_reprobe();
                     }
-                    let (capabilities, displays) = status_of(&self.desktop, self.profile);
+                    let (mut capabilities, displays) = status_of(&self.desktop, self.profile);
+                    capabilities.extend(inventory.clone());
                     let update = RelayWireMsg::AgentStatusUpdate { capabilities, displays };
                     if let Err(err) = send_wire(&mut ws_tx, &update).await {
                         break Err(err);

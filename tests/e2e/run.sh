@@ -104,7 +104,10 @@ export DESQLO_TEST_REPORT="$T/reports.json"
 printf '%s' '<testsuite><testcase/><testcase><failure>private-marker</failure></testcase><testcase><skipped/></testcase></testsuite>' >"$T/junit.xml"
 python3 "$ROOT/scripts/report_tests.py" smoke "$T/junit.xml"
 # Hermetic shell: clean HOME (no user rc files) and a known shell.
-DESQLO_HOST_PROFILE=trusted-operator HOME="$T/home" SHELL=/bin/bash RUST_LOG="${RUST_LOG:-info}" \
+mkdir -p "$T/launchers"
+printf '#!/bin/sh\nexit 1\n' >"$T/launchers/freehand"
+chmod 700 "$T/launchers/freehand"
+DESQLO_DISCOVER_AGENTS=1 PATH="$T/launchers:$PATH" DESQLO_HOST_PROFILE=trusted-operator HOME="$T/home" SHELL=/bin/bash RUST_LOG="${RUST_LOG:-info}" \
   "$AGENT" --config "$T/agent.json" run --headless >"$T/agent.log" 2>&1 &
 AGENT_PID=$!
 
