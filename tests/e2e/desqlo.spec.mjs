@@ -559,6 +559,19 @@ test("Desqlo full stack: login, E2EE connect, shell, files, pinning, takeover", 
     await mobile.close();
   });
 
+  await test.step("logout in another tab clears the live viewer", async () => {
+    const viewer = await context.newPage();
+    observe(viewer, "revocation");
+    await viewer.goto("/");
+    await deviceCard(viewer).getByRole("button", { name: "Connect" }).click();
+    await expectEncrypted(viewer);
+    const status = await page.evaluate(async () => (await fetch("/api/auth/logout", { method: "POST" })).status);
+    expect(status).toBe(200);
+    await expect(viewer.locator(".form-error")).toHaveText("Your session ended. Please sign in again.");
+    await expect(viewer.locator(".workspace")).toHaveCount(0);
+    await viewer.close();
+  });
+
   // ---- (1) + (9) global invariants ---------------------------------------------------------
   await test.step("zero requests to any other origin", async () => {
     const external = requests.filter((u) => {

@@ -41,6 +41,8 @@ const ACTIVE_BURST_WINDOW: Duration = Duration::from_millis(400);
 const REFINE_BATCH_TILES: usize = 12;
 const MAX_FRAMES_IN_FLIGHT: usize = 3;
 const ACK_TIMEOUT: Duration = Duration::from_secs(3);
+const MAX_PENDING_PACKETS: usize = 128;
+const MAX_VIEWER_PACKET_BYTES: usize = 512 * 1024;
 const MAX_TYPED_TEXT: usize = 64 * 1024;
 const DESKTOP_REPROBE_INTERVAL: Duration = Duration::from_secs(15);
 const DESKTOP_HEALTH_INTERVAL: Duration = Duration::from_secs(5);
@@ -234,7 +236,9 @@ impl AgentRuntime {
             tracing::info!("desktop backend ready: {}", b.kind);
             *self.desktop.lock().unwrap_or_else(|e| e.into_inner()) = Some(b.into());
         } else {
-            tracing::info!("no desktop session available; serving shell + files only");
+            tracing::info!(
+                "no desktop session available; retaining profile-limited headless access"
+            );
         }
         available
     }
@@ -400,7 +404,7 @@ impl AgentRuntime {
                     if let Some(desktop) = current_desktop(&self.desktop)
                         && !desktop.capture.lock().map(|c| c.is_alive()).unwrap_or(false)
                     {
-                        tracing::warn!("desktop capture session ended; advertising shell + files");
+                        tracing::warn!("desktop capture session ended; reverting to profile-limited headless access");
                         report_desktop_lost(&desktop, &self.desktop, &self.status_tx);
                     }
                 }
@@ -442,7 +446,7 @@ impl AgentRuntime {
         let (send, recv) = cipher.split();
 
         let sender = SessionSender::new(session_id, send, out);
-        let (inbound_tx, inbound_rx) = mpsc::unbounded_channel();
+        let (inbound_tx, inbound_rx) = mpsc::channel(MAX_PENDING_PACKETS);
         let ctx = SessionContext {
             profile: self.profile,
             sender: sender.clone(),
@@ -573,7 +577,7 @@ impl SessionSender {
 struct ActiveSession {
     session_id: Arc<str>,
     recv: RecvCipher,
-    inbound: Option<mpsc::UnboundedSender<FramePacket>>,
+    inbound: Option<mpsc::Sender<FramePacket>>,
     sender: SessionSender,
     dispatcher: Option<JoinHandle<()>>,
 }
@@ -581,9 +585,14 @@ struct ActiveSession {
 impl ActiveSession {
     fn deliver(&mut self, envelope: &EncryptedEnvelope) -> Result<()> {
         let plaintext = self.recv.decrypt(envelope)?;
+        if plaintext.len() > MAX_VIEWER_PACKET_BYTES {
+            bail!("viewer packet exceeds size limit");
+        }
         let packet = FramePacket::decode_packet(&plaintext)?;
         if let Some(tx) = &self.inbound {
-            let _ = tx.send(packet);
+            // Disconnect on overload instead of dropping ordered input or blocking revocation.
+            tx.try_send(packet)
+                .map_err(|_| anyhow!("session queue full or closed"))?;
         }
         Ok(())
     }
@@ -708,7 +717,7 @@ struct FrameAckMeta {
     frame_id: u64,
 }
 
-async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::UnboundedReceiver<FramePacket>) {
+async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::Receiver<FramePacket>) {
     let (shell_tx, mut shell_rx) = mpsc::unbounded_channel();
     let desktop = current_desktop(&ctx.desktop);
     let visual: SharedVisualCaps = Arc::new(Mutex::new(None));
@@ -765,11 +774,21 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::UnboundedReceive
         )
         .await;
 
+    let mut closed = ctx.sender.closed.subscribe();
+    if ctx.sender.is_closed() {
+        return;
+    }
     loop {
         tokio::select! {
+            biased;
+            _ = closed.changed() => break,
             packet = inbound.recv() => {
                 let Some(packet) = packet else { break };
-                handle_packet(&ctx, &mut res, &files, &mut aether, desktop.as_ref(), &screen_tx, packet).await;
+                tokio::select! {
+                    biased;
+                    _ = closed.changed() => break,
+                    _ = handle_packet(&ctx, &mut res, &files, &mut aether, desktop.as_ref(), &screen_tx, packet) => {}
+                }
             }
             Some(event) = shell_rx.recv() => {
                 let packet = match event {
@@ -1927,7 +1946,7 @@ mod tests {
             hostname: "test".into(),
             status_tx,
         };
-        let (inbound_tx, inbound_rx) = mpsc::unbounded_channel();
+        let (inbound_tx, inbound_rx) = mpsc::channel(MAX_PENDING_PACKETS);
         let dispatcher = tokio::spawn(run_dispatcher(ctx, inbound_rx));
 
         let info = next_packet(&mut rx, &mut recv).await.expect("SESSION_INFO");
@@ -1944,20 +1963,20 @@ mod tests {
             .unwrap()
         };
         inbound_tx
-            .send(shell(packet_kind::SHELL_OPEN, b""))
+            .try_send(shell(packet_kind::SHELL_OPEN, b""))
             .unwrap();
         inbound_tx
-            .send(shell(packet_kind::SHELL_DATA, b"echo DESQLO_PID=$$\n"))
+            .try_send(shell(packet_kind::SHELL_DATA, b"echo DESQLO_PID=$$\n"))
             .unwrap();
         // Streaming, and a held key.
         inbound_tx
-            .send(screen_packet(
+            .try_send(screen_packet(
                 packet_kind::SELECT_DISPLAY,
                 json!({ "display_idx": 0 }),
             ))
             .unwrap();
         inbound_tx
-            .send(
+            .try_send(
                 FramePacket::with_json(
                     Channel::Input,
                     packet_kind::KEY_EVENT,
@@ -2020,18 +2039,43 @@ mod tests {
         );
     }
 
-    fn cmd_ack(inbound: &mpsc::UnboundedSender<FramePacket>, frame_end: &FramePacket) {
+    fn cmd_ack(inbound: &mpsc::Sender<FramePacket>, frame_end: &FramePacket) {
         let id = meta(frame_end)["frame_id"].clone();
-        let _ = inbound.send(screen_packet(
+        let _ = inbound.try_send(screen_packet(
             packet_kind::FRAME_ACK,
             json!({ "frame_id": id }),
         ));
     }
 
     #[tokio::test]
+    async fn inbound_limits_reject_overload_without_waiting() {
+        let (sender, _rx, recv) = test_sender(4);
+        let (tx, mut packets) = mpsc::channel(1);
+        let (mut cipher, _) =
+            SessionCipher::from_shared_secret(&[7; 32], &[9; 16], SessionRole::Responder)
+                .unwrap()
+                .split();
+        let mut session = ActiveSession {
+            session_id: Arc::from("s"),
+            recv,
+            inbound: Some(tx),
+            sender,
+            dispatcher: None,
+        };
+        let data = screen_packet(packet_kind::FRAME_ACK, json!({})).encode_packet();
+        session.deliver(&cipher.encrypt(&data).unwrap()).unwrap();
+        assert!(session.deliver(&cipher.encrypt(&data).unwrap()).is_err());
+        assert!(packets.try_recv().is_ok());
+        let mut large = data;
+        large.resize(MAX_VIEWER_PACKET_BYTES + 1, 0);
+        assert!(session.deliver(&cipher.encrypt(&large).unwrap()).is_err());
+        assert!(packets.try_recv().is_err());
+    }
+
+    #[tokio::test]
     async fn test_dropping_active_session_closes_sender() {
         let (sender, _rx, _) = test_sender(4);
-        let (inbound_tx, mut inbound_rx) = mpsc::unbounded_channel::<FramePacket>();
+        let (inbound_tx, mut inbound_rx) = mpsc::channel::<FramePacket>(MAX_PENDING_PACKETS);
         let dispatcher = tokio::spawn(async move { while inbound_rx.recv().await.is_some() {} });
         let (_, recv) =
             SessionCipher::from_shared_secret(&[1; 32], &[2; 16], SessionRole::Responder)

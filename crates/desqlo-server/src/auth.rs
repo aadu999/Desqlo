@@ -214,6 +214,7 @@ pub struct AppState {
     pub online_devices: Arc<DashMap<String, OnlineDeviceState>>,
     pub live_agents: Arc<DashMap<String, Arc<AgentConnection>>>,
     pub limits: RuntimeLimits,
+    pub(crate) logouts: tokio::sync::broadcast::Sender<String>,
     pub login_limiter: Arc<LoginRateLimiter>,
 }
 
@@ -236,6 +237,7 @@ impl AppState {
             online_devices: Arc::new(DashMap::new()),
             live_agents: Arc::new(DashMap::new()),
             limits: RuntimeLimits::default(),
+            logouts: tokio::sync::broadcast::channel(128).0,
             login_limiter: Arc::new(LoginRateLimiter::default()),
         })
     }
@@ -406,7 +408,9 @@ pub async fn verify_stepup_grant(state: &AppState, session_id: &str) -> bool {
 pub(crate) async fn refresh_stepup_grant(state: &AppState, session_id: &str) {
     let now = unix_now_secs();
     if let Ok(Some(session)) = state.db.get_valid_session(session_id, now).await
-        && session.stepup_verified_at.is_some()
+        && session
+            .stepup_verified_at
+            .is_some_and(|ts| now >= ts && now.saturating_sub(ts) <= STEPUP_WINDOW_SECS)
     {
         let _ = state.db.set_session_stepup_at(session_id, Some(now)).await;
     }
@@ -515,6 +519,35 @@ fn build_session_cookie(
         .map_err(|e| AuthError::Internal(format!("invalid cookie header: {e}")))
 }
 
+/// Browser requests must use the configured public origin. Native clients do
+/// not send Origin or Fetch Metadata and still need normal authentication.
+pub(crate) async fn check_origin(
+    State(state): State<AppState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Result<Response, AuthError> {
+    let headers = request.headers();
+    let mut origins = headers.get_all(axum::http::header::ORIGIN).iter();
+    let allowed = match origins.next() {
+        Some(value) => {
+            origins.next().is_none()
+                && Url::parse(&state.config.rp_origin).is_ok_and(|url| {
+                    value.as_bytes() == url.origin().ascii_serialization().as_bytes()
+                })
+        }
+        None => {
+            !headers.contains_key("sec-fetch-site")
+                || (request.method() == axum::http::Method::GET
+                    && request.uri().path().starts_with("/api/")
+                    && headers["sec-fetch-site"] == "same-origin")
+        }
+    };
+    if !allowed {
+        return Err(AuthError::Forbidden("request origin denied".into()));
+    }
+    Ok(next.run(request).await)
+}
+
 pub fn build_auth_router(state: AppState) -> Router {
     Router::new()
         .route("/api/auth/login/password", post(login_password))
@@ -539,6 +572,10 @@ pub fn build_auth_router(state: AppState) -> Router {
         .route("/api/passkeys/{id}", delete(delete_passkey))
         .route("/api/agent/enroll", post(enroll_agent))
         .route("/api/devices", get(list_devices))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            check_origin,
+        ))
         .with_state(state)
 }
 
@@ -940,8 +977,10 @@ async fn auth_me(
 }
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, AuthError> {
-    if let Some(session_id) = extract_cookie(&headers, SESSION_COOKIE_NAME) {
-        state.db.delete_session(&session_id).await?;
+    if let Some(session_id) = extract_cookie(&headers, SESSION_COOKIE_NAME)
+        && state.db.delete_session(&session_id).await?
+    {
+        let _ = state.logouts.send(session_id);
     }
     let cookie = build_session_cookie(&state.config.rp_origin, "", 0)?;
     let mut response = Json(serde_json::json!({ "ok": true })).into_response();

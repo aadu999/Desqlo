@@ -164,6 +164,11 @@ export class RemoteSession extends EventTarget {
       this.cleanupSocket();
       if (wasLive) this.emit("lost");
       if (this.stopped || this.state === "takeover" || this.state === "fatal") return;
+      if (event.code === 1008 && event.reason === "session ended") {
+        this.stopped = true;
+        this.emit("revoked");
+        return;
+      }
       if (wasLive) this.attempt = 0;
       this.scheduleReconnect(event.reason || (wasLive ? "Connection lost" : "Unable to connect"));
     });

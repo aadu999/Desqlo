@@ -357,12 +357,12 @@ impl Database {
         Ok(())
     }
 
-    pub async fn delete_session(&self, session_id: &str) -> Result<(), DbError> {
-        sqlx::query("DELETE FROM sessions WHERE id = ?")
+    pub async fn delete_session(&self, session_id: &str) -> Result<bool, DbError> {
+        let result = sqlx::query("DELETE FROM sessions WHERE id = ?")
             .bind(session_id)
             .execute(&self.pool)
             .await?;
-        Ok(())
+        Ok(result.rows_affected() != 0)
     }
 
     pub async fn insert_passkey(

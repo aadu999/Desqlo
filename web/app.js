@@ -465,6 +465,9 @@ class Workspace {
     s.addEventListener("ready", () => {
       for (const panel of Object.values(this.panels)) panel.onSessionReady();
     });
+    s.addEventListener("revoked", () => {
+      if (state.workspace === this) showLogin("Your session ended. Please sign in again.");
+    });
     s.addEventListener("lost", () => {
       for (const panel of Object.values(this.panels)) panel.onSessionLost();
       this.latency.textContent = "";

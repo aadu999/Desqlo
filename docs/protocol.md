@@ -11,6 +11,14 @@ Endpoints:
 - Viewer: `GET /ws/viewer/{device_id}` (requires the `desqlo_session` cookie; `401` without it,
   `403` when step-up is required, `503` when the agent is offline).
 
+### Browser and session controls
+
+Set `DESQLO_RP_ORIGIN` to the public HTTP(S) origin, including the port if nonstandard. The relay and API reject mismatched or duplicate Origin headers. Native clients can omit Origin and Fetch Metadata. They still need their normal credentials. Preserve these headers through reverse proxies.
+
+Logout signals all viewer sockets sharing the deleted login session on this server. Active viewers also check SQLite every second for expiry or external deletion. Database validation has a one-second timeout. On invalidation the relay detaches the viewer, notifies the agent if a session was open and attempts WebSocket close code `1008` with reason `session ended`. The web app clears the workspace on this notice. If delivery fails, normal connection loss and authentication checks apply. Step-up remains an admission check. Disconnect cannot renew an already expired grant.
+
+The viewer WebSocket accepts messages up to 1 MiB. The agent accepts decrypted viewer packets up to 512 KiB and queues at most 128 pending packets per session. Overload closes the session to preserve ordered input. The dispatcher stops accepting queued work on closure. File operations already executing in blocking workers and other completed effects cannot be rolled back. These limits do not cover all internal queues or decoder memory.
+
 Two frame encodings are used on both sockets:
 
 1. **JSON text frames** — `RelayWireMsg` serialized with `serde` (`{"type": "...", ...}`).

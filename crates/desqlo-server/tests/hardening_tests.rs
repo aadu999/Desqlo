@@ -684,3 +684,102 @@ async fn viewer_overrunning_a_stalled_agent_is_closed_instead_of_blocking() {
     drop(agent);
     h.server.abort();
 }
+
+#[tokio::test]
+async fn browser_origin_and_live_logout() {
+    let (dir, db, state) = fresh_state(false).await;
+    let app = build_app_router(state.clone());
+    let key = random_signing_key();
+    let (_, info, _) = enroll(&app, &db, key.verifying_key().to_bytes()).await;
+    let device = info["device_id"].as_str().unwrap();
+    let cookie = login_cookie(&app).await;
+    let other = login_cookie(&app).await;
+    let (addr, server) = spawn_server(state).await;
+    let mut agent = connect_agent(addr, device, &key).await;
+    let upgrade = |origin: &str| {
+        let mut req = format!("ws://{addr}/ws/viewer/{device}")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut()
+            .insert(header::COOKIE, cookie.parse().unwrap());
+        req.headers_mut()
+            .insert(header::ORIGIN, origin.parse().unwrap());
+        req
+    };
+    for origin in [
+        "null",
+        "https://localhost:8090",
+        "http://localhost:8091",
+        "http://localhost.example:8090",
+    ] {
+        assert!(
+            matches!(connect_async(upgrade(origin)).await, Err(WsError::Http(r)) if r.status() == StatusCode::FORBIDDEN)
+        );
+    }
+    let mut viewer = connect_async(upgrade("http://localhost:8090"))
+        .await
+        .unwrap()
+        .0;
+    viewer.send(open_session("live")).await.unwrap();
+    assert!(matches!(
+        next_wire(&mut agent).await,
+        RelayWireMsg::OpenSession { .. }
+    ));
+    let logout = |cookie: &str| post_json("/api/auth/logout", Some(cookie), json!({}));
+    let mut cross = logout(&cookie);
+    cross
+        .headers_mut()
+        .insert(header::ORIGIN, "https://other.example".parse().unwrap());
+    assert_eq!(send(&app, cross).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(send(&app, logout(&other)).await.0, StatusCode::OK);
+    viewer.send(json_frame(&RelayWireMsg::Ping)).await.unwrap();
+    assert_eq!(next_wire(&mut viewer).await, RelayWireMsg::Pong);
+    assert_eq!(send(&app, logout(&cookie)).await.0, StatusCode::OK);
+    assert_eq!(expect_closed(&mut viewer).await, Some(1008));
+    assert!(
+        matches!(next_wire(&mut agent).await, RelayWireMsg::SessionClosed {session_id, ..} if session_id == "live")
+    );
+    server.abort();
+    drop(dir);
+}
+
+#[tokio::test]
+async fn idle_viewer_observes_external_revocation() {
+    let h = harness(false, |_| {}).await;
+    let _agent = connect_agent(h.addr, &h.device_id, &h.agent_sk).await;
+    let mut viewer = connect_viewer(h.addr, &h.device_id, &h.cookie)
+        .await
+        .unwrap();
+    viewer.send(json_frame(&RelayWireMsg::Ping)).await.unwrap();
+    assert_eq!(next_wire(&mut viewer).await, RelayWireMsg::Pong);
+    h.db.delete_session(&session_id_of(&h.cookie))
+        .await
+        .unwrap();
+    assert_eq!(expect_closed(&mut viewer).await, Some(1008));
+    h.server.abort();
+}
+
+#[tokio::test]
+async fn client_security_headers_cover_spa_routes() {
+    let (_dir, _db, state) = fresh_state(false).await;
+    let app = build_app_router(state);
+    for path in ["/", "/workspace", "/app.js"] {
+        let res = app
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let headers = res.headers();
+        assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+        for directive in [
+            "script-src 'self'",
+            "frame-ancestors 'none'",
+            "require-trusted-types-for 'script'",
+        ] {
+            assert!(csp.contains(directive));
+        }
+        assert!(!csp.contains("unsafe-"));
+    }
+}

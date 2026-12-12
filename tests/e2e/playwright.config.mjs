@@ -15,7 +15,9 @@ export default defineConfig({
   use: {
     baseURL: process.env.DESQLO_E2E_URL || "http://localhost:8091",
     headless: true,
-    ...(channel ? { channel } : {}),
+    ...(process.env.DESQLO_E2E_BROWSER_PATH
+      ? { launchOptions: { executablePath: process.env.DESQLO_E2E_BROWSER_PATH } }
+      : channel ? { channel } : {}),
     viewport: { width: 1280, height: 800 },
     acceptDownloads: true,
     trace: "retain-on-failure",

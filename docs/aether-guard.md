@@ -22,6 +22,10 @@ For a supervised, isolated test machine where all clients are trusted, run `DESQ
 
 Task state, leases, audit entries and approvals live in one session. A separate browser session cannot supervise an MCP session yet. Approval resumes task bookkeeping only. It never executes the held operation. A new gated action requires another decision. MCP exposes pending requests through `list_approvals` and has no decision tool. The trusted-operator wire protocol still accepts decisions without independent proof of a human approver. Approval IDs remain reserved for the session. When the bounded approval store fills, gated requests fail closed.
 
+## Relay and browser protections
+
+See [session controls](protocol.md#browser-and-session-controls) for origin configuration, live logout, expiry and packet limits. The embedded client restricts scripts and connections to the same origin, forbids framing and enforces Trusted Types in supporting browsers. These headers are served by the gateway. A malicious gateway could replace both headers and application code.
+
 ## Next agent assignment
 
 **P0 — Separate operators and agents at the destination.** Start with the handshake in `crates/desqlo-agent/src/session.rs`, local configuration, and the dispatcher. Document the authenticated client identity and device binding using an independently reviewed standard construction. Keep older sessions at observer permissions until verified. Obtain review before enabling new authority.
@@ -30,4 +34,4 @@ Task state, leases, audit entries and approvals live in one session. A separate 
 - Move task ownership into a host service shared across authorized sessions. Require a verified operator for decisions. Bind a short-lived, one-use approval to the exact task, operation, arguments, target and revision. Show a trusted review surface and test substitutions, cancellation, disconnect and replay.
 - Add an isolated worker with a dedicated OS identity or VM, restricted mounts, filtered environment, denied network by default and process-group cancellation. Require task accounting on every worker route. Test isolation with synthetic data. Preserve raw owner channels only for verified operators.
 
-**Release gates still open.** Independently distributed signed client, protected signing and update verification, cryptographic review, browser origin and revocation tests, bounded queues and decoder fuzzing, dependency and secret scans, ARM64 and recovery tests, and independent security assessment. Record evidence for each before making production claims.
+**Release gates still open.** Independently distributed signed client, protected signing and update verification, cryptographic review, multi-instance and reverse proxy tests, remaining queue bounds and decoder fuzzing, dependency and secret scans, ARM64 and recovery tests, and independent security assessment. Record evidence for each before making production claims.
