@@ -1117,12 +1117,26 @@ async fn run_screen_streamer(
                 Duration::from_millis(100)
             };
             match tokio::time::timeout(wait, cmds.recv()).await {
-                Ok(Some(cmd)) => state.apply(cmd, &desktop),
+                Ok(Some(cmd)) => {
+                    if matches!(cmd, ScreenCmd::Keyframe | ScreenCmd::Select(_))
+                        && let Ok(mut vg) = visual.lock()
+                        && let Some((_, ve)) = vg.as_mut()
+                    {
+                        ve.reset();
+                    }
+                    state.apply(cmd, &desktop);
+                }
                 Ok(None) => return,
                 Err(_) => {}
             }
         }
         while let Ok(cmd) = cmds.try_recv() {
+            if matches!(cmd, ScreenCmd::Keyframe | ScreenCmd::Select(_))
+                && let Ok(mut vg) = visual.lock()
+                && let Some((_, ve)) = vg.as_mut()
+            {
+                ve.reset();
+            }
             state.apply(cmd, &desktop);
         }
         if state
@@ -1219,6 +1233,9 @@ async fn run_screen_streamer(
                 let (_, encoder) = guard.as_mut()?;
                 let aframe = aether_visual::Frame::from_rgba(w, h, rgba).ok()?;
                 let ef = encoder.encode(&aframe).ok()?;
+                if ef.ops.is_empty() {
+                    return Some(Vec::new());
+                }
                 let info = crate::visual::BatchInfo {
                     frame_id: fid,
                     display_idx,
@@ -1229,15 +1246,16 @@ async fn run_screen_streamer(
                 crate::visual::batch_packets(&ef, info).ok()
             })
             .await;
-            if let Ok(Some(pkts)) = result {
-                if !pkts.is_empty() {
-                    next_frame_id += 1;
-                }
+            if let Ok(Some(pkts)) = result
+                && !pkts.is_empty()
+            {
+                next_frame_id += 1;
                 for p in pkts {
                     if !sender.send(&p).await {
                         return;
                     }
                 }
+                state.in_flight.push_back((fid, Instant::now()));
             }
         } else {
             // Baseline Screen channel path.

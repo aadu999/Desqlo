@@ -206,10 +206,11 @@ function decodeTileCodec(codec, w, h, payload) {
 
 /** Manages VisualCache batch decoding on the viewer side. */
 export class VisualCacheClient {
-  constructor(session, ctx, enqueueRender) {
+  constructor(session, ctx, enqueueRender, opts = {}) {
     this.session = session;
     this.ctx = ctx;
     this.enqueueRender = enqueueRender;
+    this.opts = opts;
     this.cache = new TileLRU();
     this.negotiated = false;
     this.offscreen = null;
@@ -239,106 +240,84 @@ export class VisualCacheClient {
       return;
     }
     if (kind === Kind.TILE_OP_BATCH) {
+      if (typeof meta?.display_idx === "number" && this.opts.isDisplayActive && !this.opts.isDisplayActive(meta.display_idx)) {
+        return;
+      }
       const frame = decodeVisualFrame(payload);
       if (!frame) {
         console.warn("desqlo: visual frame decode failed, requesting repair");
         this.sendRepairRequest([], true);
         return;
       }
-      this._applyFrame(frame);
+      this._applyFrame(frame, meta || {});
     }
   }
 
-  _applyFrame(frame) {
-    const repairs = [];
-
-    // Snapshot the canvas for CopyRect (reads pre-frame state)
+  _applyFrame(frame, meta) {
+    // Kick off any WebP/codec decodes eagerly in parallel, then apply the entire frame
+    // sequentially inside one enqueueRender step so DefineTile->RefTile and CopyRect
+    // snapshots never race with async decode promises or earlier frames.
+    const decodedOps = frame.ops.map((op) => {
+      if (op.tag !== TAG_PUT && op.tag !== TAG_DEFINE) return null;
+      return decodeTileCodec(op.codec, op.w, op.h, op.payload);
+    });
     const hasCopy = frame.ops.some((op) => op.tag === TAG_COPY);
-    if (hasCopy) this._ensureOffscreen();
 
-    for (let i = 0; i < frame.ops.length; i++) {
-      const op = frame.ops[i];
-      switch (op.tag) {
-        case TAG_PUT:
-          this._drawTileOp(op, repairs, i);
-          break;
-        case TAG_DEFINE:
-          this._drawDefineOp(op, repairs, i);
-          break;
-        case TAG_REF:
-          this._drawRefOp(op, repairs);
-          break;
-        case TAG_COPY:
-          this._drawCopyOp(op, repairs);
-          break;
-        case TAG_EVICT:
-          this.cache.remove(op.id);
-          break;
-      }
-    }
+    this.enqueueRender(async () => {
+      if (meta.width && meta.height) this.opts.ensureCanvasSize?.(meta.width, meta.height);
+      const resolved = await Promise.all(decodedOps.map((d) => (d instanceof Promise ? d : Promise.resolve(d))));
+      if (hasCopy) this._ensureOffscreen();
 
-    if (repairs.length > 0) {
-      this.sendRepairRequest(repairs);
-    }
-  }
-
-  _drawTileOp(op, repairs, _idx) {
-    const decoded = decodeTileCodec(op.codec, op.w, op.h, op.payload);
-    if (decoded === null) {
-      repairs.push({ type: "region", x: op.x, y: op.y, w: op.w, h: op.h });
-      return;
-    }
-    if (decoded instanceof Promise) {
-      this.enqueueRender(async () => {
-        const rgba = await decoded;
-        if (rgba) this._blitRGBA(op.x, op.y, op.w, op.h, rgba);
-        else repairs.push({ type: "region", x: op.x, y: op.y, w: op.w, h: op.h });
-      });
-    } else {
-      this.enqueueRender(() => this._blitRGBA(op.x, op.y, op.w, op.h, decoded));
-    }
-  }
-
-  _drawDefineOp(op, repairs, _idx) {
-    const decoded = decodeTileCodec(op.codec, op.w, op.h, op.payload);
-    if (decoded === null) {
-      repairs.push({ type: "region", x: op.x, y: op.y, w: op.w, h: op.h });
-      return;
-    }
-    if (decoded instanceof Promise) {
-      this.enqueueRender(async () => {
-        const rgba = await decoded;
-        if (rgba) {
-          this.cache.set(op.id, op.w, op.h, rgba);
-          this._blitRGBA(op.x, op.y, op.w, op.h, rgba);
-        } else {
-          repairs.push({ type: "region", x: op.x, y: op.y, w: op.w, h: op.h });
+      const repairs = [];
+      for (let i = 0; i < frame.ops.length; i++) {
+        const op = frame.ops[i];
+        switch (op.tag) {
+          case TAG_PUT: {
+            const rgba = resolved[i];
+            if (rgba) this._blitRGBA(op.x, op.y, op.w, op.h, rgba);
+            else repairs.push({ type: "region", x: op.x, y: op.y, w: op.w, h: op.h });
+            break;
+          }
+          case TAG_DEFINE: {
+            const rgba = resolved[i];
+            if (rgba) {
+              this.cache.set(op.id, op.w, op.h, rgba);
+              this._blitRGBA(op.x, op.y, op.w, op.h, rgba);
+            } else {
+              repairs.push({ type: "region", x: op.x, y: op.y, w: op.w, h: op.h });
+            }
+            break;
+          }
+          case TAG_REF: {
+            const entry = this.cache.get(op.id);
+            if (entry) this._blitRGBA(op.x, op.y, entry.w, entry.h, entry.rgba);
+            else repairs.push({ type: "missing_object", id: op.id, x: op.x, y: op.y });
+            break;
+          }
+          case TAG_COPY: {
+            try {
+              const src = this.offCtx
+                ? this.offCtx.getImageData(op.srcX, op.srcY, op.w, op.h)
+                : this.ctx.getImageData(op.srcX, op.srcY, op.w, op.h);
+              this.ctx.putImageData(src, op.dstX, op.dstY);
+            } catch {
+              repairs.push({ type: "region", x: op.dstX, y: op.dstY, w: op.w, h: op.h });
+            }
+            break;
+          }
+          case TAG_EVICT:
+            this.cache.remove(op.id);
+            break;
         }
-      });
-    } else {
-      this.cache.set(op.id, op.w, op.h, decoded);
-      this.enqueueRender(() => this._blitRGBA(op.x, op.y, op.w, op.h, decoded));
-    }
-  }
+      }
 
-  _drawRefOp(op, repairs) {
-    const entry = this.cache.get(op.id);
-    if (!entry) {
-      repairs.push({ type: "missing_object", id: op.id, x: op.x, y: op.y });
-      return;
-    }
-    this.enqueueRender(() => this._blitRGBA(op.x, op.y, entry.w, entry.h, entry.rgba));
-  }
-
-  _drawCopyOp(op, repairs) {
-    this.enqueueRender(() => {
-      try {
-        const src = this.offCtx
-          ? this.offCtx.getImageData(op.srcX, op.srcY, op.w, op.h)
-          : this.ctx.getImageData(op.srcX, op.srcY, op.w, op.h);
-        this.ctx.putImageData(src, op.dstX, op.dstY);
-      } catch {
-        repairs.push({ type: "region", x: op.dstX, y: op.dstY, w: op.w, h: op.h });
+      if (repairs.length > 0) {
+        this.sendRepairRequest(repairs);
+      }
+      const part = typeof meta.part === "number" ? meta.part : 0;
+      const parts = typeof meta.parts === "number" ? meta.parts : 1;
+      if (part + 1 >= parts) {
+        this.opts.onFramePainted?.(meta);
       }
     });
   }
@@ -350,6 +329,11 @@ export class VisualCacheClient {
 
   _ensureOffscreen() {
     const { width, height } = this.ctx.canvas;
+    if (typeof OffscreenCanvas === "undefined") {
+      this.offscreen = null;
+      this.offCtx = null;
+      return;
+    }
     if (!this.offscreen || this.offscreen.width !== width || this.offscreen.height !== height) {
       this.offscreen = new OffscreenCanvas(width, height);
       this.offCtx = this.offscreen.getContext("2d");
@@ -385,7 +369,20 @@ export class DesktopPanel {
     this.hudTimer = 0;
     this.visualCache = null; // initialized after canvas build
     this.build(container);
-    this.visualCache = new VisualCacheClient(session, this.ctx, (step) => this.enqueue(step));
+    this.visualCache = new VisualCacheClient(session, this.ctx, (step) => this.enqueue(step), {
+      isDisplayActive: (idx) => idx === this.activeIdx,
+      ensureCanvasSize: (w, h) => this.resizeCanvas(w, h),
+      onFramePainted: (meta) => {
+        this.stats.frames++;
+        if (!this.gotFrame) {
+          this.gotFrame = true;
+          this.overlay.classList.add("hidden");
+        }
+        if (typeof meta?.frame_id === "number") {
+          this.session.send(Channel.Screen, Kind.FRAME_ACK, `{"frame_id":${meta.frame_id}}`);
+        }
+      },
+    });
     this.statsTimer = setInterval(() => this.updateStats(), 1000);
   }
 
@@ -641,11 +638,10 @@ export class DesktopPanel {
   /** Called for channel 8 (VisualCache) packets routed from app.js. */
   handleVisualCachePacket(packet) {
     if (!this.visualCache) return;
-    this.visualCache.handlePacket(packet);
-    if (!this.gotFrame && this.visualCache.negotiated) {
-      this.gotFrame = true;
-      this.overlay.classList.add("hidden");
+    if (packet.kind === Kind.TILE_OP_BATCH) {
+      this.stats.bytes += packet.payload.byteLength;
     }
+    this.visualCache.handlePacket(packet);
   }
 
   /** Notify the desktop panel of session extensions so it can negotiate CACHE_CAPS. */
