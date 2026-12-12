@@ -1,0 +1,12 @@
+generated/
+.gradle/
+.idea/
+build/
+local.properties
+*.xcodeproj/
+*.xcworkspace/
+*.xcframework/
+*.jks
+*.keystore
+*.p12
+*.mobileprovision

@@ -1,0 +1,25 @@
+name: Desqlo
+targets:
+  Desqlo:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - Sources
+      - ../generated/swift/DesqloCore.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.desqlo.mobile
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect to your Desqlo server on this network.
+    dependencies:
+      - framework: ../generated/DesqloCoreFFI.xcframework
+        embed: false
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
+      - sdk: libresolv.tbd
+      - sdk: libiconv.tbd
+      - sdk: libz.tbd

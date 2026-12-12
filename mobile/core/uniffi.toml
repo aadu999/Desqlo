@@ -1,0 +1,8 @@
+[bindings.kotlin]
+android = true
+package_name = "io.desqlo.core"
+cdylib_name = "desqlo_mobile"
+
+[bindings.swift]
+module_name = "DesqloCore"
+ffi_module_name = "DesqloCoreFFI"

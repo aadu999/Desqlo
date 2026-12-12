@@ -1,0 +1,26 @@
+[workspace]
+
+[package]
+name = "desqlo-mobile"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[[bin]]
+name = "bindings"
+path = "src/bindings.rs"
+required-features = ["bindings"]
+
+[features]
+bindings = ["uniffi/cli"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uniffi = "0.31"
+ureq = { version = "3", features = ["json"] }
+url = "2"
