@@ -212,7 +212,47 @@ async fn test_mcp_e2ee_roundtrip_tools_and_error_recovery() {
         "output={sh_res}"
     );
 
-    let (err_close, _) = call_tool(&mut mcp, 12, "close_session", json!({})).await;
+    // 8. create_task: create a budget-bounded task on the agent
+    let (err_task, task_res) = call_tool(
+        &mut mcp,
+        12,
+        "create_task",
+        json!({
+            "task_id": "mcp-task-1",
+            "principal_id": "mcp-test",
+            "description": "automated test task",
+            "max_actions": 10,
+            "timeout_ms": 60000,
+        }),
+    )
+    .await;
+    assert!(!err_task, "create_task error: {task_res}");
+    assert_eq!(task_res["task_id"], json!("mcp-task-1"));
+    assert_eq!(task_res["state"], json!("queued"));
+
+    // 9. get_task_status: query the task we just created
+    let (err_status, status_res) = call_tool(
+        &mut mcp,
+        13,
+        "get_task_status",
+        json!({ "task_id": "mcp-task-1" }),
+    )
+    .await;
+    assert!(!err_status, "get_task_status error: {status_res}");
+    assert_eq!(status_res["task_id"], json!("mcp-task-1"));
+    assert_eq!(status_res["state"], json!("queued"));
+
+    // 10. subscribe_events + poll_events: subscribe then poll with short timeout
+    let (err_sub, sub_res) = call_tool(&mut mcp, 14, "subscribe_events", json!({})).await;
+    assert!(!err_sub, "subscribe_events error: {sub_res}");
+    assert_eq!(sub_res["subscribed"], json!(true));
+
+    let (err_poll, poll_res) =
+        call_tool(&mut mcp, 15, "poll_events", json!({ "timeout_ms": 100 })).await;
+    assert!(!err_poll, "poll_events error: {poll_res}");
+    assert!(poll_res["count"].as_u64().is_some());
+
+    let (err_close, _) = call_tool(&mut mcp, 16, "close_session", json!({})).await;
     assert!(!err_close);
 
     agent_handle.abort();

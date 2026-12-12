@@ -16,6 +16,8 @@ export class AetherPanel {
     this.nodes = [];
     this.lease = null;
     this.auditLog = [];
+    this.pendingApprovals = [];
+    this.semanticSubscribed = false;
     this.filterTimer = 0;
     this.build(container);
   }
@@ -62,6 +64,7 @@ export class AetherPanel {
     this.windowsList = h("div", { class: "aether-section-body" });
     this.nodesBody = h("tbody");
     this.auditList = h("div", { class: "aether-section-body" });
+    this.approvalsBody = h("div", { class: "aether-section-body" });
 
     const body = h(
       "div",
@@ -72,6 +75,7 @@ export class AetherPanel {
         { class: "aether-grid" },
         h("section", { class: "aether-card" }, h("h3", { class: "aether-card-title" }, "Observed Windows"), this.windowsList),
         h("section", { class: "aether-card" }, h("h3", { class: "aether-card-title" }, "Action Audit Trail"), this.auditList),
+        h("section", { class: "aether-card" }, h("h3", { class: "aether-card-title" }, "Pending Approvals"), this.approvalsBody),
       ),
       h(
         "section",
@@ -101,7 +105,10 @@ export class AetherPanel {
 
   show() {
     this.visible = true;
-    if (this.session.ready) this.refresh();
+    if (this.session.ready) {
+      this.ensureSubscribed();
+      this.refresh();
+    }
   }
 
   hide() {
@@ -109,12 +116,22 @@ export class AetherPanel {
   }
 
   onSessionReady() {
-    if (this.visible) this.refresh();
+    if (this.visible) {
+      this.ensureSubscribed();
+      this.refresh();
+    }
   }
 
   onSessionLost() {
     this.leaseBadge.className = "badge";
     this.leaseBadge.textContent = "Disconnected";
+    this.semanticSubscribed = false;
+  }
+
+  ensureSubscribed() {
+    if (this.semanticSubscribed || !this.session.ready) return;
+    this.session.send(Channel.Semantic, Kind.SEMANTIC_SUBSCRIBE, { subscribe: true });
+    this.semanticSubscribed = true;
   }
 
   onFilterInput() {
@@ -163,6 +180,33 @@ export class AetherPanel {
       }
     } else if (channel === Channel.Action && kind === Kind.ACTION_RESULT) {
       if (this.visible && this.session.ready) this.refresh();
+    } else if (channel === Channel.Semantic && kind === Kind.SEMANTIC_DELTA) {
+      if (this.snapshot && meta.to_revision != null) {
+        this.snapshot.revision = meta.to_revision;
+        if (meta.active_app != null) this.snapshot.active_app = meta.active_app;
+        if (meta.focused_window_changed != null) this.snapshot.focused_window_id = meta.focused_window_changed;
+        if (Array.isArray(meta.windows_upsert)) {
+          for (const w of meta.windows_upsert) {
+            const idx = this.snapshot.windows?.findIndex(e => e.id === w.id) ?? -1;
+            if (idx >= 0) this.snapshot.windows[idx] = w; else this.snapshot.windows?.push(w);
+          }
+        }
+        if (Array.isArray(meta.windows_removed)) {
+          this.snapshot.windows = this.snapshot.windows?.filter(w => !meta.windows_removed.includes(w.id)) ?? [];
+        }
+        this.render();
+      }
+    } else if (channel === Channel.Semantic && kind === Kind.SEMANTIC_EVENT) {
+      if (this.visible && this.session.ready) this.refresh();
+    } else if (channel === Channel.Action && kind === Kind.TASK_UPDATE) {
+      if (this.visible && this.session.ready) this.refresh();
+    } else if (channel === Channel.Action && kind === Kind.APPROVAL_REQUEST) {
+      const req = meta;
+      if (req && req.approval_id && req.decision == null) {
+        this.pendingApprovals = this.pendingApprovals.filter(a => a.approval_id !== req.approval_id);
+        this.pendingApprovals.push(req);
+        this.renderApprovals();
+      }
     }
   }
 
@@ -234,6 +278,38 @@ export class AetherPanel {
         ),
       ),
     );
+
+    this.renderApprovals();
+  }
+
+  renderApprovals() {
+    const pending = this.pendingApprovals.filter(a => a.decision == null);
+    if (!pending.length) {
+      this.approvalsBody.replaceChildren(h("div", { class: "muted small" }, "No pending approvals."));
+      return;
+    }
+    this.approvalsBody.replaceChildren(
+      ...pending.map((a) =>
+        h(
+          "div",
+          { class: "aether-row" },
+          h("div", { class: "aether-row-main" },
+            h("strong", {}, a.summary || a.action_id),
+            h("span", { class: "muted small mono" }, `task: ${a.task_id}`),
+          ),
+          h("button", { class: "btn btn-sm btn-ok", type: "button", onclick: () => this.sendApprovalDecision(a.approval_id, true) }, "✅ Approve"),
+          h("button", { class: "btn btn-sm btn-danger", type: "button", onclick: () => this.sendApprovalDecision(a.approval_id, false) }, "❌ Deny"),
+        ),
+      ),
+    );
+  }
+
+  sendApprovalDecision(approvalId, approved) {
+    if (!this.session.ready) return;
+    this.session.send(Channel.Action, Kind.APPROVAL_DECISION, { approval_id: approvalId, approved });
+    this.pendingApprovals = this.pendingApprovals.filter(a => a.approval_id !== approvalId);
+    this.renderApprovals();
+    this.toast(approved ? "Approval granted." : "Approval denied.", approved ? "success" : "warn");
   }
 
   renderLease() {

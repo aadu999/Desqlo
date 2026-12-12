@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use aether_state::{
     ActionRequest, ActionResult, ControlLease, ControlMode, EnvironmentSnapshot, SemanticNode,
-    SemanticQuery,
+    SemanticQuery, TaskBudget, TaskRecord, TaskState,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine as _;
@@ -388,6 +388,144 @@ impl DesqloClient {
         })
         .await?;
         Ok(pkt.parse_meta()?)
+    }
+
+    pub async fn create_task(
+        &mut self,
+        task_id: &str,
+        principal_id: &str,
+        description: &str,
+        budget: TaskBudget,
+        require_approval: bool,
+    ) -> Result<TaskRecord> {
+        let s = self.require_session()?;
+        send_json(
+            s,
+            Channel::Action,
+            packet_kind::TASK_UPDATE,
+            json!({
+                "task_id": task_id,
+                "principal_id": principal_id,
+                "description": description,
+                "budget": budget,
+                "require_approval": require_approval,
+            }),
+        )
+        .await?;
+        let pkt = wait_for_packet(s, |p| {
+            p.channel == Channel::Action
+                && p.kind == packet_kind::TASK_UPDATE
+                && p.parse_meta::<Value>()
+                    .is_ok_and(|v| v["task"]["task_id"].as_str() == Some(task_id))
+        })
+        .await?;
+        let meta: Value = pkt.parse_meta()?;
+        if meta["ok"].as_bool() != Some(true) {
+            bail!(
+                "create_task failed: {}",
+                meta["error"].as_str().unwrap_or("unknown error")
+            );
+        }
+        Ok(serde_json::from_value(meta["task"].clone())?)
+    }
+
+    /// Query task status by sending a TASK_UPDATE with `query: true`.
+    /// The agent echoes back the current task record without mutation.
+    pub async fn get_task_status(&mut self, task_id: &str) -> Result<TaskRecord> {
+        let s = self.require_session()?;
+        send_json(
+            s,
+            Channel::Action,
+            packet_kind::TASK_UPDATE,
+            json!({
+                "task_id": task_id,
+                "query": true,
+            }),
+        )
+        .await?;
+        let pkt = wait_for_packet(s, |p| {
+            p.channel == Channel::Action && p.kind == packet_kind::TASK_UPDATE
+        })
+        .await?;
+        let meta: Value = pkt.parse_meta()?;
+        if meta["ok"].as_bool() != Some(true) {
+            bail!(
+                "get_task_status failed: {}",
+                meta["error"].as_str().unwrap_or("task not found")
+            );
+        }
+        Ok(serde_json::from_value(meta["task"].clone())?)
+    }
+
+    pub async fn transition_task(
+        &mut self,
+        task_id: &str,
+        new_state: TaskState,
+    ) -> Result<TaskRecord> {
+        let s = self.require_session()?;
+        send_json(
+            s,
+            Channel::Action,
+            packet_kind::TASK_UPDATE,
+            json!({
+                "task_id": task_id,
+                "new_state": new_state,
+            }),
+        )
+        .await?;
+        let pkt = wait_for_packet(s, |p| {
+            p.channel == Channel::Action
+                && p.kind == packet_kind::TASK_UPDATE
+                && p.parse_meta::<Value>().is_ok_and(|v| {
+                    v["task"]["task_id"].as_str() == Some(task_id) || v["ok"] == json!(false)
+                })
+        })
+        .await?;
+        let meta: Value = pkt.parse_meta()?;
+        if meta["ok"].as_bool() != Some(true) {
+            bail!(
+                "transition_task failed: {}",
+                meta["error"].as_str().unwrap_or("unknown error")
+            );
+        }
+        Ok(serde_json::from_value(meta["task"].clone())?)
+    }
+
+    pub async fn subscribe_events(&mut self) -> Result<()> {
+        let s = self.require_session()?;
+        send_json(
+            s,
+            Channel::Semantic,
+            packet_kind::SEMANTIC_SUBSCRIBE,
+            json!({ "subscribe": true }),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn poll_events(&mut self, timeout: Duration) -> Result<Vec<Value>> {
+        let s = self.require_session()?;
+        let mut events = Vec::new();
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            match tokio::time::timeout(remaining, recv_packet(s)).await {
+                Ok(Ok(pkt)) => {
+                    let meta: Value = pkt.parse_meta().unwrap_or(Value::Null);
+                    let event = json!({
+                        "channel": pkt.channel as u8,
+                        "kind": pkt.kind,
+                        "meta": meta,
+                    });
+                    events.push(event);
+                }
+                _ => break,
+            }
+        }
+        Ok(events)
     }
 
     pub async fn list_files(&mut self, path: Option<&str>) -> Result<Value> {
