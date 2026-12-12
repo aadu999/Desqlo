@@ -216,7 +216,7 @@ async fn assert_agent_quiet_and_alive(agent: &mut Ws) {
     assert_eq!(next_wire(agent).await, RelayWireMsg::Pong);
 }
 
-async fn connect_agent(addr: SocketAddr, device_id: &str, sk: &SigningKey) -> Ws {
+async fn authenticate_socket(addr: SocketAddr, device_id: &str, sk: &SigningKey) -> Ws {
     let (mut ws, _) = connect_async(format!("ws://{addr}/ws/agent"))
         .await
         .unwrap();
@@ -233,6 +233,11 @@ async fn connect_agent(addr: SocketAddr, device_id: &str, sk: &SigningKey) -> Ws
     }))
     .await
     .unwrap();
+    ws
+}
+
+async fn connect_agent(addr: SocketAddr, device_id: &str, sk: &SigningKey) -> Ws {
+    let mut ws = authenticate_socket(addr, device_id, sk).await;
     // Ping/Pong round trip guarantees the agent is registered before viewers connect.
     ws.send(json_frame(&RelayWireMsg::Ping)).await.unwrap();
     assert_eq!(next_wire(&mut ws).await, RelayWireMsg::Pong);
@@ -782,4 +787,82 @@ async fn client_security_headers_cover_spa_routes() {
         }
         assert!(!csp.contains("unsafe-"));
     }
+}
+
+#[tokio::test]
+async fn quarantine_is_key_scoped_durable_and_revision_checked() {
+    let (_dir, db, state) = fresh_state(true).await;
+    let path = state.config.db_path.clone();
+    let app = build_app_router(state.clone());
+    let key = random_signing_key();
+    let (_, info, _) = enroll(&app, &db, key.verifying_key().to_bytes()).await;
+    let (_, alias, _) = enroll(&app, &db, key.verifying_key().to_bytes()).await;
+    let other = random_signing_key();
+    let (_, separate, _) = enroll(&app, &db, other.verifying_key().to_bytes()).await;
+    let id = info["device_id"].as_str().unwrap();
+    let cookie = login_cookie(&app).await;
+    let (addr, server) = spawn_server(state).await;
+    let mut agent = connect_agent(addr, id, &key).await;
+    let mut independent =
+        connect_agent(addr, separate["device_id"].as_str().unwrap(), &other).await;
+    let mut viewer = connect_viewer(addr, id, &cookie).await.unwrap();
+    viewer.send(open_session("quarantine")).await.unwrap();
+    assert!(matches!(
+        next_wire(&mut agent).await,
+        RelayWireMsg::OpenSession { .. }
+    ));
+    let endpoint = format!("/api/devices/{id}/quarantine");
+    let change = |rev: i64, blocked: bool| {
+        post_json(
+            &endpoint,
+            Some(&cookie),
+            json!({
+                "fingerprint":info["fingerprint"], "access_revision":rev, "quarantined": blocked
+            }),
+        )
+    };
+    assert_eq!(
+        send(&app, post_json(&endpoint, None, json!({}))).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    db.insert_test_passkey("pk", "Key", "cred", "{}")
+        .await
+        .unwrap();
+    assert_eq!(send(&app, change(0, true)).await.0, StatusCode::FORBIDDEN);
+    db.set_session_stepup_at(&session_id_of(&cookie), Some(now_secs()))
+        .await
+        .unwrap();
+    assert_eq!(
+        send(
+            &app,
+            post_json(
+                &endpoint,
+                Some(&cookie),
+                json!({
+                    "fingerprint":separate["fingerprint"],"access_revision":0,"quarantined":true
+                })
+            )
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(send(&app, change(0, true)).await.0, StatusCode::NO_CONTENT);
+    expect_closed(&mut viewer).await;
+    expect_closed(&mut agent).await;
+    assert_agent_quiet_and_alive(&mut independent).await;
+    let reopened = Database::open(&path).await.unwrap();
+    assert!(reopened.get_device(id).await.unwrap().unwrap().quarantined);
+    let alias_id = alias["device_id"].as_str().unwrap();
+    let mut blocked = authenticate_socket(addr, alias_id, &key).await;
+    assert_eq!(expect_closed(&mut blocked).await, Some(1008));
+    assert!(
+        matches!(connect_viewer(addr,id,&cookie).await,Err(WsError::Http(r)) if r.status()==StatusCode::FORBIDDEN)
+    );
+    assert_eq!(send(&app, change(0, false)).await.0, StatusCode::CONFLICT);
+    assert_eq!(send(&app, change(1, false)).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(send(&app, change(0, true)).await.0, StatusCode::CONFLICT);
+    let _restored = connect_agent(addr, id, &key).await;
+    let _viewer = connect_viewer(addr, id, &cookie).await.unwrap();
+    server.abort();
 }

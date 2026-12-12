@@ -116,16 +116,18 @@ fn wire_session_id(msg: &RelayWireMsg) -> Option<&str> {
 /// All methods are non-blocking: relay loops never wait on another peer's queue.
 pub struct AgentConnection {
     pub conn_id: Uuid,
+    fingerprint: String,
     pub to_agent: mpsc::Sender<RelayWireMsg>,
     active_viewer: Mutex<Option<ActiveViewer>>,
     shutdown_tx: watch::Sender<bool>,
 }
 
 impl AgentConnection {
-    fn new(conn_id: Uuid, to_agent: mpsc::Sender<RelayWireMsg>) -> Self {
+    fn new(conn_id: Uuid, fingerprint: String, to_agent: mpsc::Sender<RelayWireMsg>) -> Self {
         let (shutdown_tx, _) = watch::channel(false);
         Self {
             conn_id,
+            fingerprint,
             to_agent,
             active_viewer: Mutex::new(None),
             shutdown_tx,
@@ -151,7 +153,11 @@ impl AgentConnection {
         tx: mpsc::Sender<RelayWireMsg>,
         evict_tx: oneshot::Sender<ViewerEviction>,
     ) -> Option<ActiveViewer> {
-        self.lock_viewer().replace(ActiveViewer {
+        let mut current = self.lock_viewer();
+        if *self.shutdown_tx.borrow() {
+            return None; // dropping evict_tx also terminates a racing upgrade
+        }
+        current.replace(ActiveViewer {
             viewer_id,
             tx,
             evict_tx,
@@ -354,8 +360,12 @@ async fn ws_viewer_handler(
         return Err(stepup_required());
     }
 
-    if state.db.get_device(&device_id).await?.is_none() {
-        return Err(AuthError::NotFound("device not found".to_string()));
+    match state.db.get_device(&device_id).await? {
+        None => return Err(AuthError::NotFound("device not found".into())),
+        Some(device) if device.quarantined => {
+            return Err(AuthError::Forbidden("device quarantined".into()));
+        }
+        _ => {}
     }
 
     let agent_conn = state
@@ -574,6 +584,22 @@ async fn authenticate_agent(
     ))
 }
 
+pub(crate) fn quarantine_key(state: &AppState, fingerprint: &str) {
+    let ids: Vec<_> = state
+        .live_agents
+        .iter()
+        .filter(|entry| entry.fingerprint == fingerprint)
+        .map(|entry| entry.key().clone())
+        .collect();
+    for id in ids {
+        if let Some((_, conn)) = state.live_agents.remove(&id) {
+            conn.signal_shutdown();
+            conn.close_active_viewer("device quarantined");
+            state.online_devices.remove(&id);
+        }
+    }
+}
+
 async fn handle_agent_socket(state: AppState, socket: WebSocket) {
     let (mut ws_tx, mut ws_rx) = socket.split();
 
@@ -586,7 +612,20 @@ async fn handle_agent_socket(state: AppState, socket: WebSocket) {
     let conn_id = Uuid::new_v4();
     let (to_agent_tx, mut to_agent_rx) =
         mpsc::channel::<RelayWireMsg>(state.limits.agent_queue_capacity);
-    let conn = Arc::new(AgentConnection::new(conn_id, to_agent_tx));
+    let admission = state.device_admission.lock().await;
+    let Ok(Some(device)) = state.db.get_device(&device_id).await else {
+        return;
+    };
+    if device.quarantined {
+        drop(admission);
+        close_with_reason(&mut ws_tx, CLOSE_POLICY, "device quarantined").await;
+        return;
+    }
+    let conn = Arc::new(AgentConnection::new(
+        conn_id,
+        device.fingerprint,
+        to_agent_tx,
+    ));
     let mut shutdown_rx = conn.subscribe_shutdown();
 
     if let Some(old_conn) = state.live_agents.insert(device_id.clone(), conn.clone()) {
@@ -596,13 +635,14 @@ async fn handle_agent_socket(state: AppState, socket: WebSocket) {
     state
         .online_devices
         .insert(device_id.clone(), initial_status);
+    drop(admission);
 
     loop {
         tokio::select! {
             biased;
             changed = shutdown_rx.changed() => {
                 if changed.is_err() || *shutdown_rx.borrow() {
-                    close_with_reason(&mut ws_tx, 4000, "superseded by newer agent connection").await;
+                    close_with_reason(&mut ws_tx, 4000, "device access ended").await;
                     break;
                 }
             }
@@ -610,8 +650,10 @@ async fn handle_agent_socket(state: AppState, socket: WebSocket) {
                 let Some(msg) = outbound else {
                     break;
                 };
-                if send_wire_msg(&mut ws_tx, &msg).await.is_err() {
-                    break;
+                tokio::select! {
+                    biased;
+                    _ = shutdown_rx.changed() => break,
+                    result = send_wire_msg(&mut ws_tx, &msg) => if result.is_err() {break;}
                 }
             }
             inbound = ws_rx.next() => {
@@ -675,6 +717,7 @@ async fn handle_agent_socket(state: AppState, socket: WebSocket) {
         }
     }
 
+    let _admission = state.device_admission.lock().await;
     let removed = state
         .live_agents
         .remove_if(&device_id, |_, current| current.conn_id == conn_id);

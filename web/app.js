@@ -242,6 +242,36 @@ async function resetPin(device) {
   state.redrawDevices?.();
 }
 
+async function changeQuarantine(device, fingerprint) {
+  const block = !device.quarantined;
+  const action = block ? "Quarantine" : "Restore access";
+  const body = h("div", { class: "fp-confirm" },
+    h("p", {}, block
+      ? `Disconnect “${device.label}” and block every enrollment using this key on this relay. The host and its local processes may keep running.`
+      : `Allow “${device.label}” and other enrollments with this key to reconnect. Verify the fingerprint independently before restoring access.`),
+    h("div", { class: "fp-big mono" }, [0, 8, 16, 24].map(i =>
+      h("div", {}, fingerprint.split(":").slice(i, i + 8).join(":")))),
+  );
+  const confirmed = await modal({
+    title: block ? "Quarantine device key?" : "Restore device access?",
+    body,
+    actions: [
+      { label: "Cancel", value: false },
+      { label: action, value: true, kind: block ? "danger" : "primary" },
+    ],
+  });
+  if (!confirmed) return;
+  try {
+    await ensureStepUp();
+    await api.setQuarantine(device.id, fingerprint, device.access_revision, block);
+    toast(block ? "Device key quarantined." : "Device access restored.", "success");
+  } catch (err) {
+    if (isAuthError(err)) return showLogin("Your session expired. Please sign in again.");
+    toast(`Access change failed. ${err.message}`);
+  }
+  state.redrawDevices?.();
+}
+
 async function deviceCard(device) {
   const fp = await deviceFingerprint(device.ed25519_pk_b64);
   const pin = pinStatus(device);
@@ -256,8 +286,8 @@ async function deviceCard(device) {
   const monitors = device.displays?.length ?? 0;
   const connect = h(
     "button",
-    { class: "btn btn-primary", type: "button", disabled: !device.online || pin === "mismatch", onclick: () => connectDevice(device) },
-    pin === "mismatch" ? "Blocked" : "Connect",
+    { class: "btn btn-primary", type: "button", disabled: device.quarantined || !device.online || pin === "mismatch", onclick: () => connectDevice(device) },
+    device.quarantined ? "Quarantined" : pin === "mismatch" ? "Blocked" : "Connect",
   );
   return h(
     "article",
@@ -276,6 +306,13 @@ async function deviceCard(device) {
       "div",
       { class: "card-foot" },
       h("span", { class: "muted" }, device.online ? "Online now" : `Last seen ${formatRelative(device.last_seen_at)}`),
+      Number.isSafeInteger(device.access_revision) && fp
+        ? h("button", {
+            type: "button", class: "btn btn-sm btn-ghost",
+            disabled: device.quarantined && pin === "mismatch",
+            onclick: () => changeQuarantine(device, fp),
+          }, device.quarantined ? "Restore access" : "Quarantine")
+        : null,
       connect,
     ),
   );
@@ -465,6 +502,12 @@ class Workspace {
     s.addEventListener("ready", () => {
       for (const panel of Object.values(this.panels)) panel.onSessionReady();
     });
+    s.addEventListener("quarantined", () => {
+      if (state.workspace === this) {
+        showDashboard();
+        toast("Device key quarantined. Connection closed.", "warn");
+      }
+    });
     s.addEventListener("revoked", () => {
       if (state.workspace === this) showLogin("Your session ended. Please sign in again.");
     });
@@ -495,6 +538,7 @@ class Workspace {
   }
 
   onInfo(info) {
+    this.operatorUntil = Number.isSafeInteger(info.operator_until) ? new Date(info.operator_until * 1000) : null;
     if (Array.isArray(info.capabilities)) this.capabilities = info.capabilities;
     if (Array.isArray(info.displays)) this.device = { ...this.device, displays: info.displays };
     this.syncPanels();
@@ -508,7 +552,9 @@ class Workspace {
     const ready = this.session.state === "ready";
     this.e2eeBadge.className = `e2ee-badge ${ready ? "ok" : "pending"}`;
     this.e2eeBadge.title = this.fp ? `Pinned device fingerprint\n${this.fp}` : "";
-    this.e2eeBadge.textContent = ready ? `🔒 End-to-end encrypted${this.has("observer") ? " · View only" : ""} · fp ${shortFp(this.fp)}` : "Not connected";
+    const access = this.has("observer") ? "View only"
+      : this.operatorUntil ? `Operator until ${this.operatorUntil.toLocaleString()}` : "Operator";
+    this.e2eeBadge.textContent = ready ? `🔒 End-to-end encrypted · ${access} · fp ${shortFp(this.fp)}` : "Not connected";
   }
 
   showBanner(kind, message, actions = []) {

@@ -214,6 +214,8 @@ pub struct AppState {
     pub online_devices: Arc<DashMap<String, OnlineDeviceState>>,
     pub live_agents: Arc<DashMap<String, Arc<AgentConnection>>>,
     pub limits: RuntimeLimits,
+    // Serialize publication of authenticated sockets with suspension and restoration.
+    pub(crate) device_admission: Arc<tokio::sync::Mutex<()>>,
     pub(crate) logouts: tokio::sync::broadcast::Sender<String>,
     pub login_limiter: Arc<LoginRateLimiter>,
 }
@@ -237,6 +239,7 @@ impl AppState {
             online_devices: Arc::new(DashMap::new()),
             live_agents: Arc::new(DashMap::new()),
             limits: RuntimeLimits::default(),
+            device_admission: Default::default(),
             logouts: tokio::sync::broadcast::channel(128).0,
             login_limiter: Arc::new(LoginRateLimiter::default()),
         })
@@ -572,6 +575,7 @@ pub fn build_auth_router(state: AppState) -> Router {
         .route("/api/passkeys/{id}", delete(delete_passkey))
         .route("/api/agent/enroll", post(enroll_agent))
         .route("/api/devices", get(list_devices))
+        .route("/api/devices/{id}/quarantine", post(set_quarantine))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             check_origin,
@@ -1079,9 +1083,46 @@ struct DeviceListItem {
     os: String,
     created_at: i64,
     last_seen_at: Option<i64>,
+    quarantined: bool,
+    access_revision: i64,
     online: bool,
     capabilities: Vec<String>,
     displays: Vec<DisplayInfo>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QuarantineChange {
+    fingerprint: String,
+    access_revision: i64,
+    quarantined: bool,
+}
+
+async fn set_quarantine(
+    State(state): State<AppState>,
+    _owner: SteppedUpSession,
+    AxumPath(id): AxumPath<String>,
+    Json(change): Json<QuarantineChange>,
+) -> Result<StatusCode, AuthError> {
+    let _admission = state.device_admission.lock().await;
+    if !state
+        .db
+        .set_quarantine(
+            &id,
+            &change.fingerprint,
+            change.access_revision,
+            change.quarantined,
+        )
+        .await?
+    {
+        return Err(AuthError::Conflict(
+            "Device key or access changed. Refresh and verify again.".into(),
+        ));
+    }
+    if change.quarantined {
+        crate::relay::quarantine_key(&state, &change.fingerprint);
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn list_devices(
@@ -1106,7 +1147,9 @@ async fn list_devices(
                 os: dev.os,
                 created_at: dev.created_at,
                 last_seen_at: dev.last_seen_at,
-                online,
+                quarantined: dev.quarantined,
+                access_revision: dev.access_revision,
+                online: online && !dev.quarantined,
                 capabilities,
                 displays,
             }

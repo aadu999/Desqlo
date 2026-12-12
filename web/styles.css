@@ -161,7 +161,7 @@ h1, h2, h3 { margin: 0; font-weight: 650; letter-spacing: -0.01em; }
 .card-badges, .card-fp { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .card-fp { justify-content: space-between; }
 .fp { font-size: 12px; color: var(--text-muted); }
-.card-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13px; }
+.card-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13px; }
 
 .status-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
 .status-dot.on { background: var(--ok); box-shadow: 0 0 0 3px rgb(52 211 153 / 0.18); }

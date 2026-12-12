@@ -29,7 +29,7 @@ Read [Aether Guard](aether-guard.md) before upgrading. Observer is the default. 
 1. **Human precedence (`HUMAN_TAKEOVER`)**: any direct human keyboard/mouse activity on `Channel::Input` or an explicit takeover frame immediately revokes an `AgentOnly` lease, sends `ReleaseAll`, and rejects subsequent agent desktop actions with `LeaseDenied`.
 2. **Execution Governance (`ExecutionPolicy`)**: evaluates every `ActionRequest` before budget/execution—enforcing operation-specific capabilities, `blocked_command_prefixes`, and automatic `RequireApproval` gates for destructive operations.
 3. **Precondition gating**: interactive actions require `expected_revision`. Optional focus and element checks reduce stale input risk. Observation and OS input are separate operations.
-4. **Bounded idempotency**: `ACTION_REQUEST` carries an `idempotency_key`; retries within the bounded 512-entry FIFO `IdempotencyJournal` replay the prior `ActionResult` without re-executing side effects.
+4. **Bounded idempotency**: `ACTION_REQUEST` carries an `idempotency_key`; retries within the bounded 512-entry FIFO `IdempotencyJournal` require an identical request apart from its action ID. See [retry behavior and memory limits](protocol.md#retrying-an-action).
 5. **Degraded mode**: on headless Linux (`--no-default-features`), Raspberry Pi CLI nodes, or macOS (where AT-SPI is absent), `SemanticObserver` returns `Provenance::Degraded` within 350 ms and in trusted-operator mode `terminal_execute`, `list_files`, `read_file`, and `write_file` keep working normally.
 
 ## Using `aether-mcp` with AI Agents

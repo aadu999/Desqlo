@@ -19,6 +19,12 @@ Logout signals all viewer sockets sharing the deleted login session on this serv
 
 The viewer WebSocket accepts messages up to 1 MiB. The agent accepts decrypted viewer packets up to 512 KiB and queues at most 128 pending packets per session. Overload closes the session to preserve ordered input. The dispatcher stops accepting queued work on closure. File operations already executing in blocking workers and other completed effects cannot be rolled back. These limits do not cover all internal queues or decoder memory.
 
+### Device access
+
+`GET /api/devices` includes `quarantined` and `access_revision`. To change access, send `POST /api/devices/{id}/quarantine` with JSON fields `fingerprint` (full colon-separated SHA-256), `access_revision` (last observed integer), and `quarantined` (boolean). This uses the configured owner step-up policy. A successful change returns 204. A stale revision or a key mismatch returns 409. Refresh before retrying. The revision and block are shared by enrollments of that fingerprint. Viewer admission for a blocked key returns 403.
+
+The host bounds the screen command queue to 64 and the PTY output queue to 64 events of at most 32 KiB of data each. Full queues apply backpressure. Session shutdown interrupts the dispatcher even when waiting to forward a command.
+
 Two frame encodings are used on both sockets:
 
 1. **JSON text frames** — `RelayWireMsg` serialized with `serde` (`{"type": "...", ...}`).
@@ -82,7 +88,7 @@ Channels: `1 Screen`, `2 Input`, `3 Shell`, `4 Files`, `5 Control`, `6 Semantic`
 |------|----------------|-----|-----------------------------------------------------------------------------------|
 | 1    | KEEPALIVE_PING | ↔   | `{"t": <ms>}` — peer replies with PONG echoing `t`                                |
 | 2    | KEEPALIVE_PONG | ↔   | `{"t": <ms>}`                                                                     |
-| 5    | SESSION_INFO   | a→v | `{"hostname","os","capabilities":["desktop"?, "shell","files"],"displays":[DisplayInfo]}` sent right after the handshake |
+| 5    | SESSION_INFO   | a→v | `{"hostname","os","capabilities":[string],"displays":[DisplayInfo],"operator_until":unix_seconds_or_null}` sent right after the handshake. Observer sessions include `observer` and omit `shell` and `files`. |
 
 `DisplayInfo = {"index": u32, "name": str, "width": u32, "height": u32, "is_primary": bool}`.
 
@@ -165,3 +171,11 @@ Uploads: first chunk `truncate: true, offset: 0`, subsequent chunks `truncate: f
 | 3    | LEASE_REQUEST  | v→a | `{"req_id": u64, "owner_id": str, "mode": ControlMode, "ttl_ms": u64, "release": bool}` |
 | 4    | LEASE_STATE    | a→v | `{"req_id"?: u64, "lease": ControlLease, "ok": bool, "error"?: str}` |
 | 5    | HUMAN_TAKEOVER | v→a | `{"owner_id": str}` — immediately revokes any active agent input lease (`HumanOnly`) |
+
+### Retrying an action
+
+Use a nonempty idempotency key of up to 256 bytes. A retry may use a fresh action ID for correlation. The session journal binds the key to the principal, request session, task, revision, preconditions, capability, operation with arguments and timeout. A different request using a retained key receives `idempotency_conflict`. Results return the current attempt's action ID.
+
+The FIFO retains 512 completed entries per session. Cached result strings share a 16 MiB budget. When a response is discarded under memory pressure the key remains until normal FIFO eviction. A retry then returns `result_expired` without repeating the operation. Reconcile the actual outcome before issuing any new command. No deduplication guarantee applies across sessions or after FIFO eviction.
+
+Task IDs, action IDs and principal IDs are limited to 256 bytes. Task descriptions and manual approval summaries are limited to 4096 bytes. Approval IDs are limited to 512 bytes.

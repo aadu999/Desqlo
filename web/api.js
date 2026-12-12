@@ -49,5 +49,7 @@ export const api = {
   stepupFinish: (ceremony_id, credential) => request("POST", "/api/auth/stepup/finish", { ceremony_id, credential }),
   passkeys: () => request("GET", "/api/passkeys"),
   deletePasskey: (id) => request("DELETE", `/api/passkeys/${encodeURIComponent(id)}`),
+  setQuarantine: (id, fingerprint, revision, quarantined) =>
+    request("POST", `/api/devices/${encodeURIComponent(id)}/quarantine`, { fingerprint, access_revision: revision, quarantined }),
   devices: () => request("GET", "/api/devices"),
 };

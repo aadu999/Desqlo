@@ -46,6 +46,8 @@ pub struct DeviceSummary {
     pub hostname: String,
     pub os: String,
     pub online: bool,
+    #[serde(default)]
+    pub quarantined: bool,
     pub capabilities: Vec<String>,
     pub displays: Vec<DisplayInfo>,
 }
@@ -259,6 +261,9 @@ impl DesqloClient {
             .ok_or_else(|| {
                 anyhow!("device unavailable or fingerprint mismatch; check local policy")
             })?;
+        if dev.quarantined {
+            bail!("device key quarantined by relay policy");
+        }
         if !dev.online {
             bail!("device '{device_id}' ({}) is currently offline", dev.label);
         }

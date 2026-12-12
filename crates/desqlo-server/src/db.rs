@@ -97,6 +97,8 @@ pub struct DeviceRecord {
     pub os: String,
     pub created_at: i64,
     pub last_seen_at: Option<i64>,
+    pub quarantined: bool,
+    pub access_revision: i64,
 }
 
 impl<'r> FromRow<'r, SqliteRow> for DeviceRecord {
@@ -110,6 +112,8 @@ impl<'r> FromRow<'r, SqliteRow> for DeviceRecord {
             os: row.try_get("os")?,
             created_at: row.try_get("created_at")?,
             last_seen_at: row.try_get("last_seen_at")?,
+            quarantined: row.try_get("quarantined")?,
+            access_revision: row.try_get("access_revision")?,
         })
     }
 }
@@ -199,6 +203,11 @@ impl Database {
                 os TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL,
                 last_seen_at INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS device_access (
+                fingerprint TEXT PRIMARY KEY,
+                quarantined INTEGER NOT NULL,
+                revision INTEGER NOT NULL
             );
             CREATE TABLE IF NOT EXISTS enroll_tokens (
                 token TEXT PRIMARY KEY,
@@ -519,23 +528,35 @@ impl Database {
 
         tx.commit().await?;
 
-        Ok(Some(DeviceRecord {
-            id: device_id,
-            label,
-            ed25519_pk_b64: ed25519_pk_b64.to_string(),
-            fingerprint: fingerprint.to_string(),
-            hostname: hostname.to_string(),
-            os: os.to_string(),
-            created_at: now,
-            last_seen_at: None,
-        }))
+        self.get_device(&device_id).await
+    }
+
+    /// Compare-and-set by enrollment and key. All aliases of the same key share the block.
+    pub(crate) async fn set_quarantine(
+        &self,
+        id: &str,
+        fingerprint: &str,
+        revision: i64,
+        blocked: bool,
+    ) -> Result<bool, DbError> {
+        let result = sqlx::query(r#"
+            INSERT INTO device_access (fingerprint, quarantined, revision)
+            SELECT fingerprint, ?, ? + 1 FROM devices
+            WHERE id = ? AND fingerprint = ?
+              AND COALESCE((SELECT revision FROM device_access WHERE fingerprint = devices.fingerprint), 0) = ?
+            ON CONFLICT(fingerprint) DO UPDATE SET
+              quarantined = excluded.quarantined, revision = excluded.revision
+        "#).bind(blocked).bind(revision).bind(id).bind(fingerprint).bind(revision)
+            .execute(&self.pool).await?;
+        Ok(result.rows_affected() == 1)
     }
 
     pub async fn list_devices(&self) -> Result<Vec<DeviceRecord>, DbError> {
         let rows = sqlx::query_as::<_, DeviceRecord>(
             r#"
-            SELECT id, label, ed25519_pk_b64, fingerprint, hostname, os, created_at, last_seen_at
-            FROM devices
+            SELECT id, label, ed25519_pk_b64, fingerprint, hostname, os, created_at, last_seen_at,
+                   COALESCE(quarantined, 0) AS quarantined, COALESCE(revision, 0) AS access_revision
+            FROM devices LEFT JOIN device_access USING (fingerprint)
             ORDER BY created_at ASC
             "#,
         )
@@ -547,8 +568,9 @@ impl Database {
     pub async fn get_device(&self, device_id: &str) -> Result<Option<DeviceRecord>, DbError> {
         let row = sqlx::query_as::<_, DeviceRecord>(
             r#"
-            SELECT id, label, ed25519_pk_b64, fingerprint, hostname, os, created_at, last_seen_at
-            FROM devices
+            SELECT id, label, ed25519_pk_b64, fingerprint, hostname, os, created_at, last_seen_at,
+                   COALESCE(quarantined, 0) AS quarantined, COALESCE(revision, 0) AS access_revision
+            FROM devices LEFT JOIN device_access USING (fingerprint)
             WHERE id = ?
             "#,
         )
