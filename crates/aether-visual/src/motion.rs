@@ -96,6 +96,15 @@ pub struct MotionPlan {
     pub dirty_without_motion: usize,
 }
 
+/// Multi-region motion outcome allowing up to `K` disjoint verified `CopyRect` operations
+/// when independent UI regions (e.g. scroll pane + floating drag) move simultaneously.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiMotionPlan {
+    pub copies: Vec<(MotionKind, MotionMatch)>,
+    pub residual: Vec<Rect>,
+    pub dirty_without_motion: usize,
+}
+
 /// Exhaustively checks that `m` maps `prev` onto `cur` exactly.
 pub fn verify_match(prev: &Frame, cur: &Frame, m: &MotionMatch) -> bool {
     let src = Rect::new(m.src_x, m.src_y, m.dst.w, m.dst.h);
@@ -122,20 +131,56 @@ pub fn residual_tiles(prev: &Frame, cur: &Frame, copy: Option<&MotionMatch>) -> 
 }
 
 fn residual_in(prev: &Frame, cur: &Frame, bbox: Rect, copy: Option<&MotionMatch>) -> Vec<Rect> {
-    let dst = copy.map(|m| m.dst);
+    let slice = copy.map(std::slice::from_ref).unwrap_or(&[]);
+    residual_in_multi(prev, cur, bbox, slice)
+}
+
+/// Returns dirty tiles inside `bbox` not fully covered by any verified `CopyRect` in `copies`.
+pub fn residual_in_multi(
+    prev: &Frame,
+    cur: &Frame,
+    bbox: Rect,
+    copies: &[MotionMatch],
+) -> Vec<Rect> {
     tile_grid(cur.width(), cur.height())
         .filter(|t| t.intersect(&bbox).is_some())
-        .filter(|t| !dst.is_some_and(|d| d.contains_rect(t)))
+        .filter(|t| !copies.iter().any(|m| m.dst.contains_rect(t)))
         .filter(|t| {
             (t.y..t.bottom()).any(|y| {
-                let segs: [(u32, u32); 2] = match dst {
-                    Some(d) if y >= d.y && y < d.bottom() => [
-                        (t.x, t.right().min(d.x).max(t.x)),
-                        (d.right().clamp(t.x, t.right()), t.right()),
-                    ],
-                    _ => [(t.x, t.right()), (0, 0)],
-                };
-                segs.iter().any(|&(a, b)| {
+                // Collect sub-intervals along `t.x..t.right()` outside every copy's `dst` at row `y`.
+                let mut uncovered = [(t.x, t.right()); 8];
+                let mut count = 1usize;
+                for m in copies {
+                    let d = m.dst;
+                    if y < d.y || y >= d.bottom() {
+                        continue;
+                    }
+                    let mut next = [(0u32, 0u32); 8];
+                    let mut ncount = 0usize;
+                    for &(a, b) in &uncovered[..count] {
+                        if d.right() <= a || d.x >= b {
+                            if ncount < next.len() {
+                                next[ncount] = (a, b);
+                                ncount += 1;
+                            }
+                        } else {
+                            if d.x > a && ncount < next.len() {
+                                next[ncount] = (a, d.x);
+                                ncount += 1;
+                            }
+                            if d.right() < b && ncount < next.len() {
+                                next[ncount] = (d.right(), b);
+                                ncount += 1;
+                            }
+                        }
+                    }
+                    uncovered = next;
+                    count = ncount;
+                    if count == 0 {
+                        return false;
+                    }
+                }
+                uncovered[..count].iter().any(|&(a, b)| {
                     b > a && prev.row_slice(a, y, b - a) != cur.row_slice(a, y, b - a)
                 })
             })
@@ -195,6 +240,141 @@ pub fn plan_motion(prev: &Frame, cur: &Frame, cfg: &MotionConfig) -> MotionPlan 
         residual: baseline,
         dirty_without_motion,
     }
+}
+
+/// Iteratively detects up to `max_copies` disjoint verified `CopyRect` regions so frames
+/// with multiple independently moving panes/windows avoid resending raw tiles.
+pub fn plan_motion_multi(
+    prev: &Frame,
+    cur: &Frame,
+    cfg: &MotionConfig,
+    max_copies: usize,
+) -> MultiMotionPlan {
+    let first = plan_motion(prev, cur, cfg);
+    let mut copies = Vec::new();
+    if let Some(c) = first.copy {
+        copies.push(c);
+    }
+    let mut residual = first.residual;
+    let dirty_without_motion = first.dirty_without_motion;
+
+    if copies.is_empty() || max_copies <= 1 {
+        return MultiMotionPlan {
+            copies,
+            residual,
+            dirty_without_motion,
+        };
+    }
+
+    let full_bbox = prev
+        .same_geometry(cur)
+        .then(|| prev.dirty_bounds(cur))
+        .flatten();
+    let Some(full_bbox) = full_bbox else {
+        return MultiMotionPlan {
+            copies,
+            residual,
+            dirty_without_motion,
+        };
+    };
+
+    while copies.len() < max_copies && residual.len() >= 4 {
+        // Build tight bounding box over remaining uncovered residual tiles.
+        let (mut min_x, mut min_y, mut max_x, mut max_y) = (u32::MAX, u32::MAX, 0u32, 0u32);
+        for t in &residual {
+            min_x = min_x.min(t.x);
+            min_y = min_y.min(t.y);
+            max_x = max_x.max(t.right());
+            max_y = max_y.max(t.bottom());
+        }
+        let sub_bbox = Rect::new(min_x, min_y, max_x - min_x, max_y - min_y);
+        let match_list: Vec<MotionMatch> = copies.iter().map(|&(_, m)| m).collect();
+
+        let candidate = [
+            (
+                MotionKind::VerticalScroll,
+                cfg.vertical,
+                detect_axis(prev, cur, cfg, Axis::Vertical, sub_bbox),
+            ),
+            (
+                MotionKind::HorizontalShift,
+                cfg.horizontal,
+                detect_axis(prev, cur, cfg, Axis::Horizontal, sub_bbox),
+            ),
+            (
+                MotionKind::RegionCopy,
+                cfg.region,
+                region_copy_excluding(prev, cur, cfg, sub_bbox, &match_list),
+            ),
+        ]
+        .into_iter()
+        .find_map(|(k, enabled, m)| {
+            if !enabled {
+                return None;
+            }
+            let m = clip_disjoint(m?, &match_list, cfg.min_area)?;
+            Some((k, m))
+        });
+
+        let Some((kind, m)) = candidate else {
+            break;
+        };
+        let mut combined: Vec<MotionMatch> = copies.iter().map(|&(_, pm)| pm).collect();
+        combined.push(m);
+        let next_residual = residual_in_multi(prev, cur, full_bbox, &combined);
+        if next_residual.len() >= residual.len() {
+            break;
+        }
+        copies.push((kind, m));
+        residual = next_residual;
+    }
+
+    MultiMotionPlan {
+        copies,
+        residual,
+        dirty_without_motion,
+    }
+}
+
+/// Trims any flat-region expansion of `m` that overlaps an existing `CopyRect`, keeping the
+/// largest disjoint sub-rectangle when its area still meets `min_area`.
+fn clip_disjoint(
+    mut m: MotionMatch,
+    exclude: &[MotionMatch],
+    min_area: u64,
+) -> Option<MotionMatch> {
+    for ex in exclude {
+        let Some(_) = m.dst.intersect(&ex.dst) else {
+            continue;
+        };
+        let r = m.dst;
+        let candidates = [
+            Rect::new(r.x, r.y, ex.dst.x.saturating_sub(r.x), r.h),
+            Rect::new(
+                ex.dst.right(),
+                r.y,
+                r.right().saturating_sub(ex.dst.right()),
+                r.h,
+            ),
+            Rect::new(r.x, r.y, r.w, ex.dst.y.saturating_sub(r.y)),
+            Rect::new(
+                r.x,
+                ex.dst.bottom(),
+                r.w,
+                r.bottom().saturating_sub(ex.dst.bottom()),
+            ),
+        ];
+        let best = candidates
+            .into_iter()
+            .filter(|c| !c.is_empty() && c.area() >= min_area)
+            .max_by_key(|c| c.area())?;
+        m = MotionMatch {
+            src_x: m.src_x + (best.x - r.x),
+            src_y: m.src_y + (best.y - r.y),
+            dst: best,
+        };
+    }
+    Some(m)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -380,21 +560,35 @@ pub fn detect_region_copy(prev: &Frame, cur: &Frame, cfg: &MotionConfig) -> Opti
 }
 
 fn region_copy(prev: &Frame, cur: &Frame, cfg: &MotionConfig, bbox: Rect) -> Option<MotionMatch> {
+    region_copy_excluding(prev, cur, cfg, bbox, &[])
+}
+
+fn region_copy_excluding(
+    prev: &Frame,
+    cur: &Frame,
+    cfg: &MotionConfig,
+    bbox: Rect,
+    exclude: &[MotionMatch],
+) -> Option<MotionMatch> {
     if cur.width() < ANCHOR || cur.height() < ANCHOR {
         return None;
     }
     let step = ANCHOR + ANCHOR / 2;
     // (score, block): only changed blocks textured in *both* directions make good anchors;
     // stripes or gradients that are invariant along one axis match at many offsets.
+    // Blocks already covered by earlier CopyRect destinations are excluded so secondary
+    // windows are discovered in `plan_motion_multi`.
     let mut anchors: Vec<(u32, Rect)> = Vec::new();
     let mut ay = bbox.y;
     while ay + ANCHOR <= bbox.bottom().min(cur.height()) {
         let mut ax = bbox.x;
         while ax + ANCHOR <= bbox.right().min(cur.width()) {
             let block = Rect::new(ax, ay, ANCHOR, ANCHOR);
-            let score = block_texture(cur, block);
-            if score >= MIN_ANCHOR_TEXTURE && !prev.rect_equals(cur, block) {
-                anchors.push((score, block));
+            if !exclude.iter().any(|ex| ex.dst.intersect(&block).is_some()) {
+                let score = block_texture(cur, block);
+                if score >= MIN_ANCHOR_TEXTURE && !prev.rect_equals(cur, block) {
+                    anchors.push((score, block));
+                }
             }
             ax += step;
         }

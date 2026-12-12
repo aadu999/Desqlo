@@ -15,7 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use aether_state::{
     ActionCapability, ActionOperation, ActionRequest, ActionResult, ActionStatus, AuditRecord,
     ControlLease, ControlMode, EnvironmentGraph, IdempotencyJournal, Provenance, Rect,
-    SemanticDelta, SemanticQuery, VerificationEvidence, check_preconditions,
+    SemanticDelta, SemanticQuery, TaskBudget, TaskState, TaskStore, VerificationEvidence,
+    check_preconditions,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use desqlo_proto::{Channel, FramePacket, packet_kind};
@@ -64,6 +65,44 @@ struct HumanTakeoverMeta {
     owner_id: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct SemanticSubscribeMeta {
+    #[serde(default)]
+    subscribe: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct TaskUpdateMeta {
+    task_id: String,
+    #[serde(default)]
+    principal_id: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    budget: Option<TaskBudget>,
+    #[serde(default)]
+    require_approval: bool,
+    #[serde(default)]
+    new_state: Option<TaskState>,
+    #[serde(default)]
+    query: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct ApprovalRequestMeta {
+    approval_id: String,
+    task_id: String,
+    action_id: String,
+    principal_id: String,
+    summary: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ApprovalDecisionMeta {
+    approval_id: String,
+    approved: bool,
+}
+
 #[derive(Debug, Serialize)]
 struct LeaseStateMeta<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -75,13 +114,15 @@ struct LeaseStateMeta<'a> {
 }
 
 /// Host-side Aether runtime: manages the versioned environment graph, input leases,
-/// revision preconditions, idempotency journal, and verified action execution.
+/// revision preconditions, idempotency journal, task store, and verified action execution.
 pub struct AetherRuntime {
     graph: EnvironmentGraph,
     lease: ControlLease,
     journal: IdempotencyJournal,
     observer: Arc<dyn SemanticObserver>,
     audit_log: Vec<AuditRecord>,
+    task_store: TaskStore,
+    semantic_subscribed: bool,
 }
 
 impl AetherRuntime {
@@ -92,6 +133,8 @@ impl AetherRuntime {
             journal: IdempotencyJournal::default(),
             observer,
             audit_log: Vec::new(),
+            task_store: TaskStore::default(),
+            semantic_subscribed: false,
         }
     }
 
@@ -101,6 +144,14 @@ impl AetherRuntime {
 
     pub fn lease(&self) -> &ControlLease {
         &self.lease
+    }
+
+    pub fn task_store(&self) -> &TaskStore {
+        &self.task_store
+    }
+
+    pub fn task_store_mut(&mut self) -> &mut TaskStore {
+        &mut self.task_store
     }
 
     pub fn acquire_lease(
@@ -131,6 +182,48 @@ impl AetherRuntime {
         )
     }
 
+    /// Refresh the environment graph and, if a viewer has subscribed via
+    /// `SEMANTIC_SUBSCRIBE`, emit `SEMANTIC_DELTA` and/or `SEMANTIC_EVENT`
+    /// when active_app, focused_window, or window list changed.
+    pub async fn refresh_and_notify(&mut self, sender: &SessionSender) -> SemanticDelta {
+        let delta = self.refresh().await;
+        if self.semantic_subscribed {
+            self.emit_delta(sender, &delta).await;
+        }
+        delta
+    }
+
+    async fn emit_delta(&self, sender: &SessionSender, delta: &SemanticDelta) {
+        let changed = delta.from_revision != delta.to_revision;
+        if changed {
+            let _ = sender
+                .send_json(
+                    Channel::Semantic,
+                    packet_kind::SEMANTIC_DELTA,
+                    serde_json::to_value(delta).unwrap_or_default(),
+                )
+                .await;
+        }
+        let has_event = delta.focused_window_changed.is_some()
+            || !delta.windows_upsert.is_empty()
+            || !delta.windows_removed.is_empty();
+        if has_event {
+            let _ = sender
+                .send_json(
+                    Channel::Semantic,
+                    packet_kind::SEMANTIC_EVENT,
+                    json!({
+                        "revision": delta.to_revision.0,
+                        "active_app": delta.active_app,
+                        "focused_window_changed": delta.focused_window_changed,
+                        "windows_added": delta.windows_upsert.len(),
+                        "windows_removed": delta.windows_removed.len(),
+                    }),
+                )
+                .await;
+        }
+    }
+
     pub async fn handle_packet(
         &mut self,
         sender: &SessionSender,
@@ -139,31 +232,37 @@ impl AetherRuntime {
         packet: FramePacket,
     ) {
         match packet.channel {
-            Channel::Semantic => {
-                if packet.kind == packet_kind::SEMANTIC_QUERY
-                    && let Ok(req) = packet.parse_meta::<SemanticQueryReq>()
-                {
-                    let _ = self.refresh().await;
-                    let snapshot = self.graph.snapshot();
-                    let nodes = self.graph.query(&req.query);
-                    let audit_tail: Vec<AuditRecord> =
-                        self.audit_log.iter().rev().take(25).cloned().collect();
-                    let _ = sender
-                        .send_json(
-                            Channel::Semantic,
-                            packet_kind::SEMANTIC_QUERY_RESULT,
-                            json!({
-                                "req_id": req.req_id,
-                                "revision": snapshot.revision.0,
-                                "snapshot": snapshot,
-                                "nodes": nodes,
-                                "lease": &self.lease,
-                                "audit_log": audit_tail,
-                            }),
-                        )
-                        .await;
+            Channel::Semantic => match packet.kind {
+                packet_kind::SEMANTIC_QUERY => {
+                    if let Ok(req) = packet.parse_meta::<SemanticQueryReq>() {
+                        let _ = self.refresh().await;
+                        let snapshot = self.graph.snapshot();
+                        let nodes = self.graph.query(&req.query);
+                        let audit_tail: Vec<AuditRecord> =
+                            self.audit_log.iter().rev().take(25).cloned().collect();
+                        let _ = sender
+                            .send_json(
+                                Channel::Semantic,
+                                packet_kind::SEMANTIC_QUERY_RESULT,
+                                json!({
+                                    "req_id": req.req_id,
+                                    "revision": snapshot.revision.0,
+                                    "snapshot": snapshot,
+                                    "nodes": nodes,
+                                    "lease": &self.lease,
+                                    "audit_log": audit_tail,
+                                }),
+                            )
+                            .await;
+                    }
                 }
-            }
+                packet_kind::SEMANTIC_SUBSCRIBE => {
+                    if let Ok(meta) = packet.parse_meta::<SemanticSubscribeMeta>() {
+                        self.semantic_subscribed = meta.subscribe;
+                    }
+                }
+                _ => {}
+            },
             Channel::Action => match packet.kind {
                 packet_kind::LEASE_REQUEST => {
                     if let Ok(req) = packet.parse_meta::<LeaseRequestMeta>() {
@@ -227,6 +326,116 @@ impl AetherRuntime {
                             .await;
                     }
                 }
+                packet_kind::TASK_UPDATE => {
+                    if let Ok(meta) = packet.parse_meta::<TaskUpdateMeta>() {
+                        let ts = now_ms();
+                        let (ok, error, task_json) = if meta.query {
+                            match self.task_store.get_task(&meta.task_id) {
+                                Some(task) => {
+                                    (true, None, serde_json::to_value(task).unwrap_or_default())
+                                }
+                                None => (
+                                    false,
+                                    Some(format!("task '{}' not found", meta.task_id)),
+                                    json!(null),
+                                ),
+                            }
+                        } else if let Some(new_state) = meta.new_state {
+                            match self.task_store.transition(&meta.task_id, new_state, ts) {
+                                Ok(task) => {
+                                    (true, None, serde_json::to_value(task).unwrap_or_default())
+                                }
+                                Err(e) => (false, Some(e.to_string()), json!(null)),
+                            }
+                        } else {
+                            let budget = meta.budget.unwrap_or_default();
+                            let task = self.task_store.create_task(
+                                meta.task_id,
+                                meta.principal_id,
+                                meta.description,
+                                budget,
+                                ts,
+                                meta.require_approval,
+                            );
+                            (true, None, serde_json::to_value(task).unwrap_or_default())
+                        };
+                        let _ = sender
+                            .send_json(
+                                Channel::Action,
+                                packet_kind::TASK_UPDATE,
+                                json!({ "ok": ok, "error": error, "task": task_json }),
+                            )
+                            .await;
+                    }
+                }
+                packet_kind::APPROVAL_REQUEST => {
+                    if let Ok(meta) = packet.parse_meta::<ApprovalRequestMeta>() {
+                        let ts = now_ms();
+                        match self.task_store.request_approval(
+                            meta.approval_id,
+                            meta.task_id,
+                            meta.action_id,
+                            meta.principal_id,
+                            meta.summary,
+                            ts,
+                        ) {
+                            Ok(approval) => {
+                                let _ = sender
+                                    .send_json(
+                                        Channel::Action,
+                                        packet_kind::APPROVAL_REQUEST,
+                                        serde_json::to_value(approval).unwrap_or_default(),
+                                    )
+                                    .await;
+                            }
+                            Err(e) => {
+                                let _ = sender
+                                    .send_json(
+                                        Channel::Action,
+                                        packet_kind::APPROVAL_REQUEST,
+                                        json!({ "ok": false, "error": e.to_string() }),
+                                    )
+                                    .await;
+                            }
+                        }
+                    }
+                }
+                packet_kind::APPROVAL_DECISION => {
+                    if let Ok(meta) = packet.parse_meta::<ApprovalDecisionMeta>() {
+                        let ts = now_ms();
+                        match self
+                            .task_store
+                            .decide_approval(&meta.approval_id, meta.approved, ts)
+                        {
+                            Ok((approval, task)) => {
+                                let _ = sender
+                                    .send_json(
+                                        Channel::Action,
+                                        packet_kind::APPROVAL_DECISION,
+                                        json!({
+                                            "ok": true,
+                                            "approval": approval,
+                                            "task": task,
+                                        }),
+                                    )
+                                    .await;
+                            }
+                            Err(e) => {
+                                let _ = sender
+                                    .send_json(
+                                        Channel::Action,
+                                        packet_kind::APPROVAL_DECISION,
+                                        json!({
+                                            "ok": false,
+                                            "error": e.to_string(),
+                                            "approval_id": meta.approval_id,
+                                        }),
+                                    )
+                                    .await;
+                            }
+                        }
+                    }
+                }
                 _ => {}
             },
             _ => {}
@@ -257,6 +466,71 @@ impl AetherRuntime {
         let _ = self.refresh().await;
         let snapshot = self.graph.snapshot();
         let ts = now_ms();
+
+        if let Some(ref task_id) = req.task_id {
+            let is_observation = matches!(
+                req.operation,
+                ActionOperation::ObserveRegion { .. } | ActionOperation::ObserveSnapshot
+            );
+            if let Err(err) = self
+                .task_store
+                .check_and_consume_budget(task_id, is_observation, ts)
+            {
+                let res = ActionResult {
+                    action_id: req.action_id.clone(),
+                    status: ActionStatus::Rejected,
+                    outcome_revision: snapshot.revision.0,
+                    error_code: Some("budget_exceeded".to_string()),
+                    message: Some(err.to_string()),
+                    verification: VerificationEvidence {
+                        verified: false,
+                        provenance: Provenance::HostNative,
+                        detail: err.to_string(),
+                    },
+                    observed_effects: Vec::new(),
+                    artifact_webp_b64: None,
+                    artifact_bounds: None,
+                };
+                self.record_audit(&req, false, &res, ts);
+                return res;
+            }
+            if self
+                .task_store
+                .get_task(task_id)
+                .is_some_and(|t| t.require_approval)
+            {
+                let approval_id = format!("auto-{}", req.action_id);
+                if let Ok(approval) = self.task_store.request_approval(
+                    approval_id,
+                    task_id.clone(),
+                    req.action_id.clone(),
+                    req.principal_id.clone(),
+                    format!("{:?}", req.operation),
+                    ts,
+                ) {
+                    let res = ActionResult {
+                        action_id: req.action_id.clone(),
+                        status: ActionStatus::Rejected,
+                        outcome_revision: snapshot.revision.0,
+                        error_code: Some("waiting_approval".to_string()),
+                        message: Some(format!(
+                            "action requires approval (approval_id='{}')",
+                            approval.approval_id
+                        )),
+                        verification: VerificationEvidence {
+                            verified: false,
+                            provenance: Provenance::HostNative,
+                            detail: "action held for human approval".to_string(),
+                        },
+                        observed_effects: Vec::new(),
+                        artifact_webp_b64: None,
+                        artifact_bounds: None,
+                    };
+                    self.record_audit(&req, false, &res, ts);
+                    return res;
+                }
+            }
+        }
 
         if req.capability == ActionCapability::DesktopInput
             && !self.lease.can_inject_agent_input(&req.principal_id, ts)

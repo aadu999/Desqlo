@@ -9,13 +9,13 @@ It is built for a single owner managing their own machines. It is not a multi-te
 ## Features
 
 - **Multiple machines** on one dashboard, showing online/offline status, OS, hostname, capabilities, and each device's key fingerprint.
-- **Desktop**: dirty-tile streaming (64×64 tiles, WebP/JPEG), switching between monitors, full keyboard (named keys, function keys, modifiers, shortcuts) and mouse/wheel input, fullscreen with keyboard lock where the browser supports it, and "paste text" (types text into the remote window).
-- **Shell**: an interactive PTY running your login shell (`$SHELL`), with resize, colours, copy/paste, and Ctrl shortcuts. The terminal emulator is built in, so no external scripts are loaded.
+- **Desktop**: Aether-Fovea GPU-composited dirty-tile streaming (`64×64` tiles, multi-region verified `CopyRect` motion reuse, lossless WebP for UI/text tiles + fast JPEG during rich motion with automatic lossless settlement, foveated cursor prioritization, and 60 fps input-woken bursts), zero-readback `ImageBitmap` rendering, monitor switching (including inside fullscreen HUD), full keyboard & mouse/wheel input, and **mobile/iPhone support** (iOS Safari CSS fullscreen fallback, Trackpad vs Direct touch toggle, pinch zoom `1×–3×`, long-press right-click, on-screen keyboard trigger, sticky modifiers, and floating shortcut dock).
+- **Shell**: an interactive PTY running your login shell (`$SHELL`), with resize, colours, copy/paste, Ctrl shortcuts, and a touch quick-key strip on mobile. The terminal emulator is built in, so no external scripts are loaded.
 - **Files**: a breadcrumb file browser with chunked upload and download (≤ 256 KiB chunks, drag and drop supported), new folder, rename, and delete. Everything runs with the agent user's OS permissions.
 - **Headless fallback**: if no desktop is available (headless host, locked or logged-out session, consent declined, or a headless build), the agent stays online with **Shell + Files** only.
 - **Auth**: an Argon2id owner password, plus optional YubiKey / FIDO2 security keys (WebAuthn) that can be required as a step-up before opening sessions.
 - **Single port, outbound only**: the server only needs to be reachable over HTTPS/WSS (port 443 through a tunnel). Agents need no open ports.
-- **Aether Semantic & Action Plane (`aether-mcp` + Browser Aether Tab)**: expose active windows, Linux AT-SPI accessibility trees, targeted lossless WebP crops (`observe_region`), and leased `execute_action` / `terminal_execute` / file tools to AI agents over E2EE—with instant **Take Over Control** (`HUMAN_TAKEOVER`) in the browser UI.
+- **Aether Semantic, Task & Action Plane (`aether-mcp` + Browser Aether Tab)**: expose active windows, Linux AT-SPI accessibility trees, real-time `SEMANTIC_SUBSCRIBE` / `SEMANTIC_DELTA` streams, targeted lossless WebP crops (`observe_region`), durable `TaskStore` budgets (`TaskBudget`), human approval gates (`APPROVAL_REQUEST` / `APPROVAL_DECISION`), and leased execution tools to AI agents over E2EE—with instant **Take Over Control** (`HUMAN_TAKEOVER`) and **Approve / Deny** buttons in the browser UI.
 - **No external dependencies at runtime**: the web UI is plain HTML/CSS/ES modules embedded in the server binary. It uses no CDNs, analytics, or third-party calls.
 
 ## Architecture

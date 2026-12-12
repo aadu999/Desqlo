@@ -1,13 +1,63 @@
 # Desqlo Principal Handover
 
-**Last Updated:** 2026-12-11 (session 2)
-**Active Repo:** `/home/adarsh/Work/Desqlo` (worktree `/home/adarsh/Work/Desqlo/.worktrees/mvp`, branch `feat/desqlo-mvp`, remote `git@github.com:aadu999/Desqlo.git`)
-**Spec:** [2026-12-11-desqlo-design.md](docs/superpowers/specs/2026-12-11-desqlo-design.md)
-**Plan:** [2026-12-11-desqlo-mvp.md](docs/superpowers/plans/2026-12-11-desqlo-mvp.md)
-**Wire protocol (source of truth for agent ↔ web):** [docs/protocol.md](docs/protocol.md)
-**SDD Ledger:** `.superpowers/sdd/2026-12-11-desqlo-mvp/progress.md`
+**Last Updated:** 2026-12-12 (session 5 — Desqlo Aether Sprint 2: Aether-Fovea GPU Streaming, iPhone/Mobile UX & Durable Agentic Runtime)
+**Active Repo:** `/home/adarsh/Work/Desqlo` (`feat/aether-sprint2` -> PR to `main`, remote `git@github.com:aadu999/Desqlo.git`)
+**GitHub CLI:** `~/.local/bin/gh` (`v2.107.0`, logged in as `aadu999`)
+**Published Release:** `v0.1.0` (`50bb718`, 25 assets incl. Ubuntu `24.04`/`22.04` `amd64`, Ubuntu `24.04` `arm64`, Raspberry Pi `rpi-arm64` & `rpi-armv7` `.deb` + tarballs, macOS `aarch64` & `x86_64`, `aether-mcp`, `SHA256SUMS`)
 
-## Session 2 outcome (latest)
+## Session 5 outcome (latest)
+- **Aether Sprint 2 (Antigravity Aether-Fovea/Mobile Track + OpenCode Agentic Track):**
+  - **Aether-Fovea Adaptive Streaming & GPU Compositor (`feat/aether-sprint2-fovea`, `21331f2`):**
+    - `crates/aether-visual` (`codec.rs`, `motion.rs`, `encoder.rs`, `lib.rs`): Added `TileCodec::Jpeg = 2` (q80), multi-region disjoint motion planner `plan_motion_multi` + `clip_disjoint` (up to 4 simultaneous `CopyRect`s), and `EncoderMode::AetherFovea` (foveated Manhattan-distance priority around cursor focus, exact lossless WebP for `<=256`-color UI/text tiles, fast JPEG during motion for rich photographic tiles, and 2-frame settled lossless WebP `DefineTile` refinement via `refine_settled`).
+    - `crates/desqlo-agent` (`visual.rs`, `session.rs`): Negotiated `"jpeg"` alongside `"webp_lossless"` in `CACHE_CAPS` to enable `EncoderMode::AetherFovea`, added input-woken `16ms` (~60 fps) active burst pacing (`ACTIVE_FRAME_INTERVAL`) with `MAX_FRAMES_IN_FLIGHT = 3`, pointer focus propagation, and idle lossless refinement emission.
+    - `web/` (`desktop.js`, `terminal.js`, `index.html`, `styles.css`): Replaced `OffscreenCanvas`/`getImageData`/`putImageData` CPU readback with direct GPU `ImageBitmap` `TileLRU` (closing `.bmp` on eviction) + 9-arg GPU `drawImage` `CopyRect`. Crafted iPhone/mobile experience with `viewport-fit=cover`, `100dvh`, CSS fullscreen fallback (`body.mobile-fullscreen`) for iOS Safari, Trackpad/Direct touch toggle, virtual pointer cursor, pinch zoom (`1×–3×`) & pan, 2-finger scroll, long-press right-click, 16px hidden soft-keyboard `<input>` trigger, floating shortcut dock (`⌨ Type`, sticky `Ctrl`/`Alt`/`⌘`/`Shift`, quick chords, `⋯ HUD` toggle), and mobile terminal quick-keys on Shell tab.
+  - **Agentic Tasks, Budgets, Subscriptions & Approvals (`feat/aether-sprint2-agentic`, `9e0daa5`):**
+    - `crates/aether-state/src/task.rs`: Added `TaskState`, `TaskBudget`, `TaskRecord`, `ApprovalRequest`, and bounded FIFO `TaskStore`.
+    - `crates/desqlo-proto/src/wire.rs` + `web/protocol.js`: Added `APPROVAL_REQUEST = 6`, `APPROVAL_DECISION = 7`, `TASK_UPDATE = 8` under `Channel::Action`.
+    - `crates/desqlo-agent/src/aether.rs`: Wired `SEMANTIC_SUBSCRIBE` live `SEMANTIC_DELTA` / `SEMANTIC_EVENT` emissions, per-task budget enforcement, and `WaitingApproval` gating.
+    - `crates/aether-mcp` + `web/aether.js`: Added MCP tools (`create_task`, `get_task_status`, `subscribe_events`, `poll_events`) and live browser semantic subscriptions + Approve/Deny UI cards.
+- **Verification on combined `feat/aether-sprint2`:**
+  - `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo check -p desqlo-agent --no-default-features --all-targets`, and `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` passed (`0`).
+  - **114/114 Rust tests** passed (`aether-bench` 5, `aether-mcp` 1, `aether-state` 9, `aether-visual` 29, `desqlo-agent` 38, `desqlo-proto` 14, `desqlo-server` 18).
+  - **42/42 Web Node tests** passed (`node --test tests/web/*.test.mjs`).
+  - **Playwright Chrome E2E** (`DESQLO_E2E_CHANNEL=chrome tests/e2e/run.sh`) passed (`1 passed (29.4s)` incl. `mobile/iPhone UI: CSS fullscreen fallback & shortcut dock at 390x844`, 0 foreign requests, 0 unexpected console errors).
+
+## Session 4 outcome
+- **Merged PRs & `v0.1.0` Release:**
+  - Merged PR #4 (`d278e41`, Sprint 0 Track A+B + apt-get CI hardening), PR #5 (`50bb718`, Rustdoc/rationale comments + `docs/aether.md` + `docs/raspberry-pi.md` + Raspberry Pi & `aether-mcp` release builds), and PR #6 (`fb211a6`, Aether Sprint 1).
+  - Tagged & published **`v0.1.0`** (`Release` run `48874565536`: all 8 jobs passed — `ubuntu-24.04`, `ubuntu-22.04`, `ubuntu-24.04-arm`, `rpi-arm64`, `rpi-armv7`, `macos-aarch64`, `macos-x86_64`, `GitHub Release`).
+- **Aether Sprint 1 (OpenCode Track 1 + Antigravity Track 2, merged `33adc98` -> `fb211a6`):**
+  - **OpenCode (`feat/sprint1-visual-live`, `4c56a0a`):** Wired `Channel::VisualCache = 8` (`aether.visual_cache.v1`) across `desqlo-proto` (`wire.rs`/`lib.rs`), `desqlo-agent` (`visual.rs`, `session.rs` negotiation + `TILE_OP_BATCH` + `VISUAL_REPAIR_REQUEST` + `Channel::Screen` fallback), `web/protocol.js`, `web/desktop.js` (`TileLRU` cache + `decodeVisualFrame` + `VisualCacheClient` + repair), and `tests/web/visual_cache.test.mjs`.
+  - **Antigravity (`feat/sprint1-docs-ui`, `65a433c`):** Added `ActionOperation::ObserveRegion` + lossless WebP crop (`aether-state`, `desqlo-agent/src/aether.rs`) + `observe_region` MCP tool (`aether-mcp/src/tools.rs`), **Aether** supervision UI tab (`web/aether.js`, `web/app.js`, `web/styles.css`, `HUMAN_TAKEOVER` button, window/element/audit inspector), `docs/README.md` documentation portal, `docs/images/{architecture,aether-ablation}.svg`, and 6 Playwright-captured UI PNGs (`docs/images/ui-*.png`), updating `README.md` & `docs/aether.md`.
+- **Verification on combined `feat/aether-sprint1` (`33adc98`):**
+  - `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo check -p desqlo-agent --no-default-features --all-targets`, and `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` passed (`0`).
+  - **104/104 Rust tests** passed (`aether-bench` 5, `aether-mcp` 1, `aether-state` 4, `aether-visual` 27, `desqlo-agent` 35, `desqlo-proto` 14, `desqlo_server` 18).
+  - **40/40 Web Node tests** passed (`node --test tests/web/*.test.mjs`).
+  - **Playwright Chrome E2E** (`tests/e2e/run.sh`) passed (`1 passed (28.6s)`, 0 foreign requests, covers Aether tab + fullscreen HUD).
+  - PR #6 GitHub CI (`Rust & Playwright (Linux)` 2m49s, `Agent Build Check (macOS)` 1m7s) passed before merge.
+
+## Session 3 outcome
+- **Live Server & Cloudflare Tunnel Stack:**
+  - `desqlo-server` running on `127.0.0.1:8090` (`/tmp/opencode/live/desqlo.db`, `DESQLO_RP_ID=localhost DESQLO_RP_ORIGIN=http://localhost:8090`).
+  - `desqlo-agent` running on `PCBLR4204` (`ff0c1be4-561b-41c5-a677-f691bc025f33`), `online: true`, 2x `1920x1080` displays (`DP-6`, `DP-5`), `wayland-mutter` backend, fingerprint `41:4c:12:c4:63:b3:7c:52:29:e9:7e:a1:6d:a3:3b:60:0f:f5:35:1e:60:47:87:c4:6e:e9:84:b0:17:c1:53:78`.
+  - User's `cloudflared tunnel --url http://127.0.0.1:8090` forwards directly to the live server.
+  - Verified live password login (`POST /api/auth/login/password` -> 200): username `admin`, password in `/tmp/opencode/live/admin-pw` (`qoWRbh9OZFtKoj64tG20kesX`).
+- **TokenEconomizer Installed & Active:**
+  - Cloned `~/.local/share/TokenEconomizer`.
+  - Antigravity plugin validated + installed (`~/.gemini/config/plugins/tokeneconomizer`, enabled v0.1.0).
+  - OpenCode plugin symlinked (`~/.config/opencode/plugins/tokeneconomizer.ts`) and `opencode-cli service restart` completed.
+  - `microskills=envfacts` enabled for both hosts (`antigravity`, `opencode`) on `/home/adarsh/Work/Desqlo`.
+- **Combined Sprint 0 Verification (`feat/aether-sprint0`):**
+  - `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace --no-fail-fast` passed: **96 Rust tests passed (0 failed)** across all 7 crates (`desqlo-proto` 13, `desqlo-server` 18, `desqlo-agent` 28, `aether-state` 4, `aether-mcp` 1, `aether-visual` 27, `aether-bench` 5) + **20/20 Web Node tests** passed (`node --test tests/web/*.test.mjs`).
+  - Also verified `cargo check -p desqlo-agent --no-default-features --all-targets` on `feat/aether-semantic-mcp`.
+- **Ablation Highlights (`research/results/sprint0-ablation.md`, 1920x1080, 60 frames, lossless WebP):**
+  - `idle_desktop`: `102.6%` of baseline bytes (no motion; small tile-hash overhead when static).
+  - `terminal_typing`: `36.2%` of baseline bytes with cache+motion (`35.0 KiB` vs `96.5 KiB`).
+  - `code_editor_scroll`: `5.1%` of baseline bytes with cache+motion (`184.6 KiB` vs `3614.6 KiB`; 75.1% with cache alone).
+  - `window_drag`: `22.9%` of baseline bytes with cache+motion (`394.0 KiB` vs `1719.2 KiB`).
+  - Overall synthetic steady-state: **11.3% of baseline bytes** (`616.0 KiB` vs `5432.8 KiB`), 60/60 bit-exact frames reconstructed even under 50‰ random op drops via selective repair.
+
+## Session 2 outcome
 - Everything through Task 6 is committed and green: `cargo fmt`, `clippy -D warnings`, 27 Rust tests (incl. in-process server↔agent↔viewer E2EE test), 20 web Node tests, Playwright browser E2E (`tests/e2e/run.sh`, real server + headless agent + Chrome, 0 external requests).
 - **Live desktop verified** on this host (GNOME 50 Wayland, 2 monitors) via `tests/e2e/live_desktop_check.mjs` against server `127.0.0.1:8090` + agent (`/tmp/opencode/live/`, admin pw `desqlo-test-pw`).
 - **GNOME portal bug:** `xdg-desktop-portal-gnome 50.0-0ubuntu1` SEGVs after RemoteDesktop consent (reproduced with a pure Python client, `/tmp/opencode/portal_test.py`; crash in `/var/crash`). Workaround committed (`fbafe66`): on GNOME the agent uses Mutter's `org.gnome.Mutter.RemoteDesktop`/`ScreenCast` D-Bus API directly (no consent dialog, unattended); portal remains fallback (`DESQLO_WAYLAND_BACKEND=portal`).

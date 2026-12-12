@@ -509,6 +509,56 @@ test("Desqlo full stack: login, E2EE connect, shell, files, pinning, takeover", 
     await page3.close();
   });
 
+  await test.step("mobile/iPhone UI: CSS fullscreen fallback & shortcut dock at 390x844", async () => {
+    const mobile = await context.newPage();
+    await mobile.setViewportSize({ width: 390, height: 844 });
+    await mobile.goto("/");
+    await mobile.evaluate(async () => {
+      const { DesktopPanel } = await import("/desktop.js");
+      const { Channel, Kind } = await import("/protocol.js");
+      // Simulate iOS Safari where requestFullscreen on a <div> rejects / is unsupported.
+      Element.prototype.requestFullscreen = () => Promise.reject(new Error("iOS unsupported"));
+      document.body.replaceChildren();
+      const host = document.createElement("div");
+      host.style.cssText = "display:flex;flex-direction:column;width:390px;height:780px";
+      document.body.append(host);
+      const sent = [];
+      const session = { ready: true, send: (channel, kind, meta) => sent.push({ channel, kind, meta: typeof meta === "string" ? JSON.parse(meta) : meta }) };
+      const panel = new DesktopPanel({ container: host, session, toast: () => {} });
+      panel.show();
+      panel.handlePacket({
+        kind: Kind.DISPLAY_LIST,
+        meta: { displays: [{ index: 0, name: "M1", width: 1920, height: 1080, is_primary: true }], active: 0 },
+        payload: new Uint8Array(),
+        metaJson: "",
+      });
+      window.__mob = { panel, sent, Channel, Kind };
+    });
+
+    const dock = mobile.locator(".desktop-dock");
+    await expect(dock).toBeVisible();
+    await dock.getByRole("button", { name: "Ctrl+C" }).click();
+    const sent = await mobile.evaluate(() => window.__mob.sent);
+    const keyEvents = sent.filter((m) => m.meta?.key !== undefined).map((m) => m.meta);
+    expect(keyEvents).toEqual([
+      { key: "Control", down: true },
+      { key: { Char: "c" }, down: true },
+      { key: { Char: "c" }, down: false },
+      { key: "Control", down: false },
+    ]);
+
+    // Fullscreen button uses CSS viewport fallback smoothly on iOS Safari.
+    await mobile.getByRole("button", { name: "⛶ Fullscreen" }).click();
+    await expect(mobile.locator(".desktop-stage")).toHaveClass(/fullscreen/);
+    await expect(mobile.locator("body")).toHaveClass(/mobile-fullscreen/);
+    await dock.getByRole("button", { name: "✕ Exit" }).click();
+    await expect(mobile.locator(".desktop-stage")).not.toHaveClass(/fullscreen/);
+    await expect(mobile.locator("body")).not.toHaveClass(/mobile-fullscreen/);
+
+    await mobile.evaluate(() => window.__mob.panel.destroy());
+    await mobile.close();
+  });
+
   // ---- (1) + (9) global invariants ---------------------------------------------------------
   await test.step("zero requests to any other origin", async () => {
     const external = requests.filter((u) => {

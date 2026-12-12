@@ -265,3 +265,114 @@ fn cache_bounds_and_mirror_sync_under_tile_churn() {
     let (entries, bytes) = client.cache_high_water();
     assert!(entries <= limits.max_entries && bytes <= limits.max_bytes);
 }
+
+fn gradient_patch(w: u32, h: u32) -> Frame {
+    let mut f = Frame::new(w, h, [0, 0, 0, 255]).unwrap();
+    for y in 0..h {
+        for x in 0..w {
+            // >256 unique RGBA colors per 64x64 tile -> exercises rich-photo JPEG path.
+            let r = ((x * 7 + y * 3) & 0xff) as u8;
+            let g = ((x * 5 + y * 11) & 0xff) as u8;
+            let b = (((x ^ y) * 13) & 0xff) as u8;
+            f.set_pixel(x, y, [r, g, b, 255]);
+        }
+    }
+    f
+}
+
+#[test]
+fn jpeg_tile_roundtrips_and_fovea_settles_to_exact() {
+    let w = 256u32;
+    let h = 192u32;
+    let a = Frame::new(w, h, [18, 22, 28, 255]).unwrap();
+    let patch = gradient_patch(w, h);
+
+    let mut enc = VisualEncoder::new(EncoderConfig::new(EncoderMode::AetherFovea));
+    let mut client = ClientFramebuffer::new(w, h, CacheLimits::default()).unwrap();
+    assert!(deliver(&mut client, &enc.encode(&a).unwrap()).is_empty());
+
+    // Place pointer focus on bottom-right tile (192, 128) and introduce rich-color change.
+    enc.set_focus(Some((192 + 16, 128 + 16)));
+    let e = enc.encode(&patch).unwrap();
+    assert!(!e.ops.is_empty());
+    // First PutTile/DefineTile must cover or be nearest to the focal coordinate.
+    let first_rect = e
+        .ops
+        .iter()
+        .find_map(VisualOp::dst_rect)
+        .expect("expected first op rect");
+    assert_eq!((first_rect.x, first_rect.y), (192, 128));
+    // Rich >256-color tiles should initially encode as lossy JPEG PutTile during active change.
+    assert!(
+        e.ops.iter().any(|op| matches!(
+            op,
+            VisualOp::PutTile {
+                codec: TileCodec::Jpeg,
+                ..
+            }
+        )),
+        "expected JPEG PutTile for rich >256-color content"
+    );
+    assert!(deliver(&mut client, &e).is_empty());
+    assert!(enc.has_pending_refinement());
+
+    // Frame 1 (`idle1`) ticks the 2-frame settle countdown without emitting ops yet;
+    // Frame 2 (`idle2`) begins auto-refining settled tiles back to bit-exact lossless WebP.
+    let idle1 = enc.encode(&patch).unwrap();
+    assert!(idle1.ops.is_empty());
+    assert!(enc.has_pending_refinement());
+    let idle2 = enc.encode(&patch).unwrap();
+    assert!(!idle2.ops.is_empty());
+    assert!(deliver(&mut client, &idle2).is_empty());
+
+    // Drain any remaining refinement batches until every tile is bit-exact against `patch`.
+    let mut refined_ops = idle2.ops.len();
+    while enc.has_pending_refinement() {
+        let Some(ref_frame) = enc.refine_settled(4).unwrap() else {
+            break;
+        };
+        assert!(!ref_frame.ops.is_empty());
+        refined_ops += ref_frame.ops.len();
+        assert!(deliver(&mut client, &ref_frame).is_empty());
+    }
+    assert!(refined_ops >= 12);
+    assert_eq!(client.frame(), &patch);
+}
+
+#[test]
+fn multi_motion_plan_reconstructs_two_disjoint_windows() {
+    let w = 384u32;
+    let h = 256u32;
+    let win1 = textured(128, 128, 11);
+    let win2 = textured(128, 128, 29);
+
+    let mut a = Frame::new(w, h, [20, 24, 30, 255]).unwrap();
+    a.copy_from(&win1, Rect::new(0, 0, 128, 128), 16, 16)
+        .unwrap();
+    a.copy_from(&win2, Rect::new(0, 0, 128, 128), 224, 16)
+        .unwrap();
+
+    // Move win1 diagonally (+16, +40) and win2 differently (-16, +64) in one frame.
+    let mut b = Frame::new(w, h, [20, 24, 30, 255]).unwrap();
+    b.copy_from(&win1, Rect::new(0, 0, 128, 128), 32, 56)
+        .unwrap();
+    b.copy_from(&win2, Rect::new(0, 0, 128, 128), 208, 80)
+        .unwrap();
+
+    let mut enc = VisualEncoder::new(EncoderConfig::new(EncoderMode::AetherFovea));
+    let mut client = ClientFramebuffer::new(w, h, CacheLimits::default()).unwrap();
+    assert!(deliver(&mut client, &enc.encode(&a).unwrap()).is_empty());
+
+    let e = enc.encode(&b).unwrap();
+    let copy_count = e
+        .ops
+        .iter()
+        .filter(|op| matches!(op, VisualOp::CopyRect { .. }))
+        .count();
+    assert!(
+        copy_count >= 2,
+        "expected >=2 disjoint CopyRect ops, got {copy_count}"
+    );
+    assert!(deliver(&mut client, &e).is_empty());
+    assert_eq!(client.frame(), &b);
+}

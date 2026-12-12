@@ -1,12 +1,12 @@
 //! Host-side visual encoder: dirty tiles, content-addressed cache mirror, motion reuse and
 //! selective repair.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::cache::InsertOutcome;
 use crate::codec::FRAME_END_LEN;
 use crate::frame::{tile_grid, tiles_covering};
-use crate::motion::{MotionConfig, MotionKind, plan_motion, residual_tiles};
+use crate::motion::{MotionConfig, MotionKind, plan_motion, plan_motion_multi, residual_tiles};
 use crate::{
     CacheLimits, ContentId, Frame, Rect, RepairRequest, TileCodec, VisualError, VisualOp,
     VisualTileCache,
@@ -21,6 +21,8 @@ pub enum EncoderMode {
     TilesPlusCache,
     /// Verified scroll / region copy first, then cached residual tiles.
     TilesCachePlusMotion,
+    /// Foveated multi-region copy + content-adaptive fast JPEG motion + progressive lossless refine.
+    AetherFovea,
 }
 
 impl EncoderMode {
@@ -35,6 +37,7 @@ impl EncoderMode {
             Self::BaselineDirtyTiles => "baseline_dirty_tiles",
             Self::TilesPlusCache => "tiles_plus_cache",
             Self::TilesCachePlusMotion => "tiles_cache_plus_motion",
+            Self::AetherFovea => "aether_fovea",
         }
     }
 
@@ -43,7 +46,11 @@ impl EncoderMode {
     }
 
     pub fn uses_motion(self) -> bool {
-        matches!(self, Self::TilesCachePlusMotion)
+        matches!(self, Self::TilesCachePlusMotion | Self::AetherFovea)
+    }
+
+    pub fn uses_fovea(self) -> bool {
+        matches!(self, Self::AetherFovea)
     }
 }
 
@@ -106,7 +113,17 @@ pub struct VisualEncoder {
     seq: u64,
     /// Destination rect of every op of the last frame, for `LostOps` repair.
     last_rects: Vec<Option<Rect>>,
+    /// Active pointer / caret coordinate in display pixels for foveated damage ordering.
+    focus: Option<(u32, u32)>,
+    /// Tiles recently sent as fast lossy JPEG (`(x, y) -> (rect, settle_countdown)`).
+    /// Once `settle_countdown` reaches `0`, they are upgraded to bit-exact `DefineTile + WebpLossless`.
+    pending_refine: BTreeMap<(u32, u32), (Rect, u8)>,
 }
+
+const FOVEA_MULTI_COPIES: usize = 4;
+const REFINE_SETTLE_FRAMES: u8 = 2;
+const REFINE_BATCH_LIMIT: usize = 12;
+const LOSSLESS_MAX_COLORS: usize = 256;
 
 impl VisualEncoder {
     pub fn new(cfg: EncoderConfig) -> Self {
@@ -116,11 +133,23 @@ impl VisualEncoder {
             mirror: VisualTileCache::new(cfg.cache),
             seq: 0,
             last_rects: Vec::new(),
+            focus: None,
+            pending_refine: BTreeMap::new(),
         }
     }
 
     pub fn config(&self) -> &EncoderConfig {
         &self.cfg
+    }
+
+    /// Updates the foveated priority focal coordinate (e.g. latest mouse cursor position).
+    pub fn set_focus(&mut self, focus: Option<(u32, u32)>) {
+        self.focus = focus;
+    }
+
+    /// True if previously lossy-encoded photographic tiles are awaiting a lossless upgrade pass.
+    pub fn has_pending_refinement(&self) -> bool {
+        !self.pending_refine.is_empty()
     }
 
     /// The host's model of the viewer cache.
@@ -131,45 +160,158 @@ impl VisualEncoder {
     /// Forces the next frame to be a keyframe.
     pub fn reset(&mut self) {
         self.prev = None;
+        self.pending_refine.clear();
     }
 
     /// Encodes `frame` relative to the previously encoded frame.
     pub fn encode(&mut self, frame: &Frame) -> Result<EncodedFrame, VisualError> {
         let mut stats = FrameStats::default();
-        let (copy, residual) = match self.prev.as_ref().filter(|p| p.same_geometry(frame)) {
+        let (copies, mut residual) = match self.prev.as_ref().filter(|p| p.same_geometry(frame)) {
             None => {
                 stats.keyframe = true;
+                self.pending_refine.clear();
                 let all: Vec<Rect> = tile_grid(frame.width(), frame.height()).collect();
                 stats.dirty_tiles = all.len();
-                (None, all)
+                (Vec::new(), all)
+            }
+            Some(prev) if self.cfg.mode.uses_fovea() => {
+                let plan = plan_motion_multi(prev, frame, &self.cfg.motion, FOVEA_MULTI_COPIES);
+                stats.dirty_tiles = plan.dirty_without_motion;
+                (plan.copies, plan.residual)
             }
             Some(prev) if self.cfg.mode.uses_motion() => {
                 let plan = plan_motion(prev, frame, &self.cfg.motion);
                 stats.dirty_tiles = plan.dirty_without_motion;
-                (plan.copy, plan.residual)
+                (plan.copy.into_iter().collect(), plan.residual)
             }
             Some(prev) => {
                 let r = residual_tiles(prev, frame, None);
                 stats.dirty_tiles = r.len();
-                (None, r)
+                (Vec::new(), r)
             }
         };
         stats.residual_tiles = residual.len();
 
+        // Foveated priority ordering: send tiles nearest to cursor / typing locality first.
+        if self.cfg.mode.uses_fovea()
+            && let Some((fx, fy)) = self.focus
+        {
+            residual.sort_by_key(|t| {
+                let cx = t.x + t.w / 2;
+                let cy = t.y + t.h / 2;
+                let dist = cx.abs_diff(fx).max(cy.abs_diff(fy));
+                (dist, t.y, t.x)
+            });
+        }
+
         let mut ops = Vec::new();
         let mut rects = Vec::new();
-        if let Some((kind, m)) = copy {
-            stats.motion = Some(kind);
-            stats.copy_rects = 1;
-            stats.copy_pixels = m.dst.area();
+        let mut touched_coords = BTreeSet::new();
+        for (kind, m) in copies {
+            if stats.motion.is_none() {
+                stats.motion = Some(kind);
+            }
+            stats.copy_rects += 1;
+            stats.copy_pixels += m.dst.area();
             ops.push(m.to_op());
             rects.push(Some(m.dst));
+            // Drop stale refinement markers under moved regions; the destination got exact pixels.
+            self.pending_refine.retain(|&(x, y), (r, _)| {
+                m.dst.intersect(r).is_none() && !(x >= m.dst.x && y >= m.dst.y)
+            });
         }
+
+        let allow_hybrid_jpeg = self.cfg.mode.uses_fovea() && self.cfg.codec != TileCodec::Raw;
         for tile in residual {
-            self.emit_tile(frame, tile, false, &mut ops, &mut rects, &mut stats)?;
+            touched_coords.insert((tile.x, tile.y));
+            self.emit_tile_adaptive(
+                frame,
+                tile,
+                false,
+                allow_hybrid_jpeg,
+                &mut ops,
+                &mut rects,
+                &mut stats,
+            )?;
         }
+
+        // Tick and flush settled JPEG tiles cleanly during idle or low-load frames.
+        if self.cfg.mode.uses_fovea()
+            && !self.pending_refine.is_empty()
+            && stats.residual_tiles <= 4
+        {
+            self.flush_settled_refinements(
+                frame,
+                &touched_coords,
+                REFINE_BATCH_LIMIT,
+                &mut ops,
+                &mut rects,
+                &mut stats,
+            )?;
+        }
+
         self.prev = Some(frame.clone());
         Ok(self.finish(ops, rects, stats))
+    }
+
+    /// Emits a lossless `DefineTile` upgrade pass for lossy tiles that have remained static.
+    pub fn refine_settled(
+        &mut self,
+        max_tiles: usize,
+    ) -> Result<Option<EncodedFrame>, VisualError> {
+        if !self.cfg.mode.uses_fovea() || self.pending_refine.is_empty() {
+            return Ok(None);
+        }
+        let Some(frame) = self.prev.clone() else {
+            return Ok(None);
+        };
+        let mut stats = FrameStats::default();
+        let mut ops = Vec::new();
+        let mut rects = Vec::new();
+        let empty = BTreeSet::new();
+        self.flush_settled_refinements(
+            &frame,
+            &empty,
+            max_tiles.max(1),
+            &mut ops,
+            &mut rects,
+            &mut stats,
+        )?;
+        if ops.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(self.finish(ops, rects, stats)))
+    }
+
+    fn flush_settled_refinements(
+        &mut self,
+        frame: &Frame,
+        skip: &BTreeSet<(u32, u32)>,
+        limit: usize,
+        ops: &mut Vec<VisualOp>,
+        rects: &mut Vec<Option<Rect>>,
+        stats: &mut FrameStats,
+    ) -> Result<(), VisualError> {
+        let mut ready = Vec::new();
+        for (&coord, (rect, count)) in &mut self.pending_refine {
+            if skip.contains(&coord) {
+                continue;
+            }
+            if *count <= 1 {
+                if ready.len() < limit {
+                    ready.push((coord, *rect));
+                }
+            } else {
+                *count -= 1;
+            }
+        }
+        for (coord, rect) in ready {
+            self.pending_refine.remove(&coord);
+            if frame.bounds().contains_rect(&rect) {
+                self.emit_tile_adaptive(frame, rect, false, false, ops, rects, stats)?;
+            }
+        }
+        Ok(())
     }
 
     /// Answers viewer repair requests with fresh pixels of the current frame. Only the
@@ -243,9 +385,23 @@ impl VisualEncoder {
         rects: &mut Vec<Option<Rect>>,
         stats: &mut FrameStats,
     ) -> Result<(), VisualError> {
+        self.emit_tile_adaptive(frame, tile, force_define, false, ops, rects, stats)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_tile_adaptive(
+        &mut self,
+        frame: &Frame,
+        tile: Rect,
+        force_define: bool,
+        allow_hybrid_jpeg: bool,
+        ops: &mut Vec<VisualOp>,
+        rects: &mut Vec<Option<Rect>>,
+        stats: &mut FrameStats,
+    ) -> Result<(), VisualError> {
         let px = frame.extract(tile);
-        let codec = self.cfg.codec;
         if !self.cfg.mode.uses_cache() {
+            let codec = self.cfg.codec;
             stats.tile_encodes += 1;
             stats.put_tiles += 1;
             ops.push(VisualOp::PutTile {
@@ -258,6 +414,7 @@ impl VisualEncoder {
         }
         let id = ContentId::of_tile(tile.w, tile.h, &px);
         if !force_define && self.mirror.touch(&id).is_some() {
+            self.pending_refine.remove(&(tile.x, tile.y));
             stats.ref_tiles += 1;
             ops.push(VisualOp::RefTile {
                 x: tile.x,
@@ -267,6 +424,25 @@ impl VisualEncoder {
             rects.push(Some(tile));
             return Ok(());
         }
+        // In AetherFovea mode, photographic / gradient tiles (>256 unique colors) encode via
+        // fast JPEG PutTile for fluid motion and queue a crisp WebpLossless DefineTile upgrade
+        // once settled—never poisoning the content-addressed cache with lossy pixels.
+        if allow_hybrid_jpeg && !force_define && is_photographic_tile(&px) {
+            stats.tile_encodes += 1;
+            stats.put_tiles += 1;
+            self.pending_refine
+                .insert((tile.x, tile.y), (tile, REFINE_SETTLE_FRAMES));
+            ops.push(VisualOp::PutTile {
+                rect: tile,
+                codec: TileCodec::Jpeg,
+                payload: TileCodec::Jpeg.encode(tile.w, tile.h, &px)?,
+            });
+            rects.push(Some(tile));
+            return Ok(());
+        }
+
+        self.pending_refine.remove(&(tile.x, tile.y));
+        let codec = self.cfg.codec;
         stats.tile_encodes += 1;
         let payload = codec.encode(tile.w, tile.h, &px)?;
         match self.mirror.insert(id, (), px.len()) {
@@ -296,4 +472,19 @@ impl VisualEncoder {
         rects.push(Some(tile));
         Ok(())
     }
+}
+
+/// Returns `true` when sampled pixels contain more than 256 distinct RGB triples,
+/// distinguishing photographic/video/gradient content from sharp UI chrome & text.
+fn is_photographic_tile(rgba: &[u8]) -> bool {
+    let mut seen = HashSet::with_capacity(LOSSLESS_MAX_COLORS + 1);
+    let step = (rgba.len() / 4 / 512).max(1);
+    for px in rgba.as_chunks::<4>().0.iter().step_by(step) {
+        let rgb = ((px[0] as u32) << 16) | ((px[1] as u32) << 8) | (px[2] as u32);
+        seen.insert(rgb);
+        if seen.len() > LOSSLESS_MAX_COLORS {
+            return true;
+        }
+    }
+    false
 }

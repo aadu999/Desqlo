@@ -1,7 +1,8 @@
 use aether_state::{
-    ActionCapability, ActionResult, ActionStatus, ControlLease, ControlMode, EnvironmentGraph,
-    IdempotencyJournal, LeaseError, Precondition, PreconditionFailure, Provenance, Rect,
-    SemanticNode, SemanticQuery, VerificationEvidence, WindowInfo, check_preconditions,
+    ActionCapability, ActionResult, ActionStatus, BudgetExceeded, ControlLease, ControlMode,
+    EnvironmentGraph, IdempotencyJournal, LeaseError, Precondition, PreconditionFailure,
+    Provenance, Rect, SemanticNode, SemanticQuery, TaskBudget, TaskState, TaskStore,
+    TaskStoreError, VerificationEvidence, WindowInfo, check_preconditions,
 };
 
 fn sample_window(id: &str, focused: bool) -> WindowInfo {
@@ -230,4 +231,203 @@ fn test_semantic_query_caps_results_and_provenance_firewall() {
     assert!(Provenance::HostNative.is_trusted_policy_input());
     assert!(!Provenance::Inferred.is_authoritative());
     assert!(Provenance::VisualCapture.is_authoritative());
+}
+
+#[test]
+fn test_task_budget_exhaustion() {
+    let mut budget = TaskBudget {
+        max_actions: 2,
+        max_region_observations: 1,
+        timeout_ms: 5000,
+        ..Default::default()
+    };
+    budget.start(1000);
+
+    assert!(budget.consume_action().is_ok());
+    assert!(budget.consume_action().is_ok());
+    assert_eq!(
+        budget.consume_action(),
+        Err(BudgetExceeded::MaxActions { used: 3, limit: 2 })
+    );
+
+    assert!(budget.consume_observation().is_ok());
+    assert_eq!(
+        budget.consume_observation(),
+        Err(BudgetExceeded::MaxRegionObservations { used: 2, limit: 1 })
+    );
+
+    assert!(budget.check_timeout(5999).is_ok());
+    assert_eq!(
+        budget.check_timeout(6001),
+        Err(BudgetExceeded::Timeout {
+            elapsed_ms: 5001,
+            limit_ms: 5000,
+        })
+    );
+}
+
+#[test]
+fn test_task_store_lifecycle_and_bounded_fifo() {
+    let mut store = TaskStore::new(3);
+
+    store.create_task(
+        "t1".into(),
+        "agent-1".into(),
+        "first task".into(),
+        TaskBudget::default(),
+        100,
+        false,
+    );
+    store.create_task(
+        "t2".into(),
+        "agent-1".into(),
+        "second task".into(),
+        TaskBudget::default(),
+        200,
+        false,
+    );
+    store.create_task(
+        "t3".into(),
+        "agent-1".into(),
+        "third task".into(),
+        TaskBudget::default(),
+        300,
+        false,
+    );
+
+    assert_eq!(store.list_tasks().len(), 3);
+    assert_eq!(store.get_task("t1").unwrap().state, TaskState::Queued);
+
+    // Adding a 4th task evicts the oldest (t1)
+    store.create_task(
+        "t4".into(),
+        "agent-1".into(),
+        "fourth task".into(),
+        TaskBudget::default(),
+        400,
+        false,
+    );
+    assert!(store.get_task("t1").is_none());
+    assert_eq!(store.list_tasks().len(), 3);
+
+    // Transition: Queued -> Running
+    let task = store.transition("t2", TaskState::Running, 500).unwrap();
+    assert_eq!(task.state, TaskState::Running);
+    assert!(task.budget.started_at_ms.is_some());
+
+    // Transition: Running -> Completed
+    let task = store.transition("t2", TaskState::Completed, 600).unwrap();
+    assert_eq!(task.state, TaskState::Completed);
+
+    // Invalid transition: Queued -> Completed
+    let err = store.transition("t3", TaskState::Completed, 700);
+    assert!(matches!(
+        err,
+        Err(TaskStoreError::InvalidTransition {
+            from: TaskState::Queued,
+            to: TaskState::Completed,
+        })
+    ));
+}
+
+#[test]
+fn test_task_store_budget_enforcement() {
+    let mut store = TaskStore::new(16);
+    let budget = TaskBudget {
+        max_actions: 2,
+        max_region_observations: 1,
+        timeout_ms: 60_000,
+        ..Default::default()
+    };
+    store.create_task(
+        "t1".into(),
+        "agent".into(),
+        "budgeted task".into(),
+        budget,
+        100,
+        false,
+    );
+    store.transition("t1", TaskState::Running, 100).unwrap();
+
+    assert!(store.check_and_consume_budget("t1", false, 200).is_ok());
+    assert!(store.check_and_consume_budget("t1", false, 300).is_ok());
+    // Third action exceeds budget; task auto-transitions to Failed
+    let err = store.check_and_consume_budget("t1", false, 400);
+    assert!(matches!(err, Err(TaskStoreError::BudgetExceeded(_))));
+    assert_eq!(store.get_task("t1").unwrap().state, TaskState::Failed);
+}
+
+#[test]
+fn test_approval_request_grant_and_deny() {
+    let mut store = TaskStore::new(16);
+
+    // Task that requires approval
+    store.create_task(
+        "t1".into(),
+        "agent".into(),
+        "dangerous task".into(),
+        TaskBudget::default(),
+        100,
+        true,
+    );
+    store.transition("t1", TaskState::Running, 100).unwrap();
+
+    // Request approval -> task transitions to WaitingApproval
+    let req = store
+        .request_approval(
+            "appr-1".into(),
+            "t1".into(),
+            "act-1".into(),
+            "agent".into(),
+            "Delete production DB".into(),
+            200,
+        )
+        .unwrap();
+    assert_eq!(req.decision, None);
+    assert_eq!(
+        store.get_task("t1").unwrap().state,
+        TaskState::WaitingApproval
+    );
+    assert_eq!(store.list_pending_approvals().len(), 1);
+
+    // Grant approval -> task transitions back to Running
+    let (approval, task) = store.decide_approval("appr-1", true, 300).unwrap();
+    assert_eq!(approval.decision, Some(true));
+    assert_eq!(task.state, TaskState::Running);
+    assert!(store.list_pending_approvals().is_empty());
+
+    // Create another approval and deny it
+    store
+        .request_approval(
+            "appr-2".into(),
+            "t1".into(),
+            "act-2".into(),
+            "agent".into(),
+            "Format disk".into(),
+            400,
+        )
+        .unwrap();
+    let (approval, task) = store.decide_approval("appr-2", false, 500).unwrap();
+    assert_eq!(approval.decision, Some(false));
+    assert_eq!(task.state, TaskState::Failed);
+
+    // Cannot decide an already-decided approval
+    let err = store.decide_approval("appr-2", true, 600);
+    assert!(matches!(
+        err,
+        Err(TaskStoreError::ApprovalAlreadyDecided { .. })
+    ));
+}
+
+#[test]
+fn test_task_not_found_errors() {
+    let mut store = TaskStore::new(16);
+    assert!(matches!(
+        store.transition("missing", TaskState::Running, 100),
+        Err(TaskStoreError::NotFound { .. })
+    ));
+    assert!(matches!(
+        store.check_and_consume_budget("missing", false, 100),
+        Err(TaskStoreError::NotFound { .. })
+    ));
 }
