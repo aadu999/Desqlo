@@ -36,7 +36,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     },
                     "expected_fingerprint": {
                         "type": "string",
-                        "description": "Optional colon-separated SHA-256 hex fingerprint to pin and verify during handshake."
+                        "description": "Optional additional assertion. Cannot override the local device pin."
                     }
                 },
                 "required": ["device_id"],
@@ -343,6 +343,12 @@ impl AetherMcpServer {
         Self {
             client: DesqloClient::new(config),
         }
+    }
+
+    pub fn with_fleet(config: ClientConfig, policy: crate::FleetPolicy) -> anyhow::Result<Self> {
+        Ok(Self {
+            client: DesqloClient::with_fleet(config, policy)?,
+        })
     }
 
     pub async fn handle_rpc(&mut self, msg: Value) -> Option<Value> {

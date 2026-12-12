@@ -1,3 +1,4 @@
+use crate::fleet::{Access, FleetPolicy};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -28,7 +29,7 @@ type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(10);
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ClientConfig {
     pub server_url: String,
     pub username: String,
@@ -49,6 +50,14 @@ pub struct DeviceSummary {
     pub displays: Vec<DisplayInfo>,
 }
 
+impl DeviceSummary {
+    fn public_key(&self) -> Result<[u8; 32]> {
+        B64.decode(self.ed25519_pk_b64.trim())?
+            .try_into()
+            .map_err(|_| anyhow!("invalid device public key length"))
+    }
+}
+
 struct ActiveE2ee {
     device_id: String,
     session_id: String,
@@ -59,11 +68,13 @@ struct ActiveE2ee {
     recv: RecvCipher,
     next_req_id: u64,
     observer: bool,
+    local_observer: bool,
     open_shells: BTreeSet<String>,
 }
 
 pub struct DesqloClient {
     config: ClientConfig,
+    fleet: Option<FleetPolicy>,
     http: ureq::Agent,
     cookie: Option<String>,
     session: Option<ActiveE2ee>,
@@ -73,15 +84,27 @@ impl DesqloClient {
     pub fn new(config: ClientConfig) -> Self {
         let http = ureq::Agent::config_builder()
             .http_status_as_error(false)
+            .max_redirects(0)
             .timeout_global(Some(Duration::from_secs(10)))
             .build()
             .into();
         Self {
             config,
+            fleet: None,
             http,
             cookie: None,
             session: None,
         }
+    }
+
+    pub fn with_fleet(config: ClientConfig, fleet: FleetPolicy) -> Result<Self> {
+        anyhow::ensure!(
+            config.expected_fingerprint.is_none(),
+            "choose either a fleet policy or a single device fingerprint"
+        );
+        let mut client = Self::new(config);
+        client.fleet = Some(fleet);
+        Ok(client)
     }
 
     pub fn active_device(&self) -> Option<(&str, &str, &[String])> {
@@ -95,8 +118,11 @@ impl DesqloClient {
     }
 
     fn base_http_url(&self) -> Result<String> {
-        let parsed = Url::parse(self.config.server_url.trim())
-            .with_context(|| format!("invalid server URL '{}'", self.config.server_url))?;
+        let parsed = Url::parse(self.config.server_url.trim()).context("invalid server URL")?;
+        anyhow::ensure!(
+            parsed.username().is_empty() && parsed.password().is_none(),
+            "server URL must not contain credentials"
+        );
         let scheme = match parsed.scheme() {
             "https" | "wss" => "https",
             "http" | "ws" => "http",
@@ -105,6 +131,13 @@ impl DesqloClient {
         let host = parsed
             .host_str()
             .ok_or_else(|| anyhow!("server URL missing host"))?;
+        if scheme == "http"
+            && !matches!(parsed.host(), Some(url::Host::Ipv4(ip)) if ip.is_loopback())
+            && !matches!(parsed.host(), Some(url::Host::Ipv6(ip)) if ip.is_loopback())
+            && host != "localhost"
+        {
+            bail!("HTTPS required outside loopback");
+        }
         let port_part = parsed.port().map(|p| format!(":{p}")).unwrap_or_default();
         Ok(format!("{scheme}://{host}{port_part}"))
     }
@@ -161,7 +194,7 @@ impl DesqloClient {
         let cookie = self.ensure_cookie().await?;
         let base = self.base_http_url()?;
         let http = self.http.clone();
-        tokio::task::spawn_blocking(move || -> Result<Vec<DeviceSummary>> {
+        let mut devices = tokio::task::spawn_blocking(move || -> Result<Vec<DeviceSummary>> {
             let mut res = http
                 .get(format!("{base}/api/devices"))
                 .header("Cookie", &cookie)
@@ -174,7 +207,22 @@ impl DesqloClient {
             }
             Ok(serde_json::from_str(&text)?)
         })
-        .await?
+        .await??;
+        devices.retain_mut(|device| {
+            let pin = match &self.fleet {
+                Some(fleet) => match fleet.get(&device.id) {
+                    Some(entry) => Some(entry.fingerprint.as_str()),
+                    None => return false,
+                },
+                None => self.config.expected_fingerprint.as_deref(),
+            };
+            let Ok(key) = device.public_key() else {
+                return false;
+            };
+            device.fingerprint = ed25519_fingerprint(&key);
+            pin.is_none_or(|expected| device.fingerprint.eq_ignore_ascii_case(expected.trim()))
+        });
+        Ok(devices)
     }
 
     pub async fn connect_device(
@@ -182,32 +230,47 @@ impl DesqloClient {
         device_id: &str,
         expected_fingerprint: Option<&str>,
     ) -> Result<(String, Vec<String>)> {
-        self.close_session().await;
+        let (pin, local_observer) = if let Some(fleet) = &self.fleet {
+            let entry = fleet
+                .get(device_id)
+                .context("device denied by local policy")?;
+            (
+                entry.fingerprint.clone(),
+                matches!(entry.access, Access::Observer),
+            )
+        } else {
+            (
+                self.config
+                    .expected_fingerprint
+                    .clone()
+                    .context("configure a local fingerprint or fleet policy before connecting")?,
+                false,
+            )
+        };
+        if let Some(requested) = expected_fingerprint
+            && !pin.trim().eq_ignore_ascii_case(requested.trim())
+        {
+            bail!("tool fingerprint conflicts with local policy");
+        }
         let devices = self.list_devices().await?;
         let dev = devices
             .into_iter()
             .find(|d| d.id == device_id)
-            .ok_or_else(|| anyhow!("device '{device_id}' not found; call list_devices first"))?;
+            .ok_or_else(|| {
+                anyhow!("device unavailable or fingerprint mismatch; check local policy")
+            })?;
         if !dev.online {
             bail!("device '{device_id}' ({}) is currently offline", dev.label);
         }
 
-        let pk_vec = B64
-            .decode(dev.ed25519_pk_b64.trim())
-            .context("decoding device ed25519 public key")?;
-        let pk_bytes: [u8; 32] = pk_vec
-            .try_into()
-            .map_err(|_| anyhow!("invalid device public key length"))?;
+        let pk_bytes = dev.public_key()?;
         let verifying_key = VerifyingKey::from_bytes(&pk_bytes)?;
         let fp = ed25519_fingerprint(&pk_bytes);
-        if let Some(expected) = expected_fingerprint.or(self.config.expected_fingerprint.as_deref())
-            && !fp.eq_ignore_ascii_case(expected.trim())
-        {
-            bail!(
-                "device fingerprint mismatch! expected '{expected}', server reported '{fp}' (refusing to connect)"
-            );
-        }
-
+        anyhow::ensure!(
+            fp.eq_ignore_ascii_case(pin.trim()),
+            "device fingerprint mismatch"
+        );
+        self.close_session().await;
         let cookie = self.ensure_cookie().await?;
         let ws_url = self.ws_viewer_url(device_id)?;
         let mut req = ws_url.as_str().into_client_request()?;
@@ -268,17 +331,24 @@ impl DesqloClient {
             send,
             recv,
             next_req_id: 1,
-            observer: false,
+            observer: true,
+            local_observer,
             open_shells: BTreeSet::new(),
         };
 
         // Read initial SESSION_INFO from Control channel.
         let pkt = recv_packet(&mut active).await?;
-        if pkt.channel == Channel::Control && pkt.kind == packet_kind::SESSION_INFO {
-            let meta: Value = pkt.parse_meta().unwrap_or(Value::Null);
-            active.observer = meta["capabilities"]
-                .as_array()
-                .is_some_and(|caps| caps.iter().any(|cap| cap == "observer"));
+        anyhow::ensure!(
+            pkt.channel == Channel::Control && pkt.kind == packet_kind::SESSION_INFO,
+            "missing session info"
+        );
+        {
+            let meta: Value = pkt.parse_meta()?;
+            active.observer = local_observer
+                || meta["capabilities"].as_array().is_none_or(|caps| {
+                    caps.iter().any(|cap| cap == "observer")
+                        || !caps.iter().any(|cap| cap == "shell")
+                });
             if let Some(arr) = meta.get("extensions").and_then(|v| v.as_array()) {
                 active.extensions = arr
                     .iter()
@@ -311,7 +381,7 @@ impl DesqloClient {
     fn require_operator(&mut self) -> Result<&mut ActiveE2ee> {
         let session = self.require_session()?;
         if session.observer {
-            bail!("host is in observer mode");
+            bail!("session is in observer mode");
         }
         Ok(session)
     }
@@ -393,6 +463,15 @@ impl DesqloClient {
 
     pub async fn execute_action(&mut self, req: ActionRequest) -> Result<ActionResult> {
         let s = self.require_session()?;
+        if s.local_observer
+            && !matches!(
+                req.operation,
+                aether_state::ActionOperation::ObserveSnapshot
+                    | aether_state::ActionOperation::ObserveRegion { .. }
+            )
+        {
+            bail!("action denied by local observer policy");
+        }
         let action_id = req.action_id.clone();
         send_json(
             s,
@@ -825,5 +904,47 @@ fn decode_relay_msg(msg: Message) -> Result<Option<RelayWireMsg>> {
         Message::Ping(_) | Message::Pong(_) => Ok(None),
         Message::Close(cf) => bail!("WebSocket closed: {cf:?}"),
         _ => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod trust_tests {
+    use super::*;
+
+    fn client(url: &str) -> DesqloClient {
+        DesqloClient::new(ClientConfig {
+            server_url: url.into(),
+            username: "test".into(),
+            password: String::new(),
+            expected_fingerprint: None,
+        })
+    }
+
+    #[test]
+    fn only_loopback_can_use_cleartext() {
+        for url in [
+            "http://localhost:8090",
+            "http://127.0.0.1",
+            "ws://[::1]",
+            "https://relay.example",
+        ] {
+            assert!(client(url).base_http_url().is_ok(), "{url}");
+        }
+        for url in [
+            "http://localhost.example",
+            "ws://relay.example",
+            "https://user@relay.example",
+        ] {
+            assert!(client(url).base_http_url().is_err(), "{url}");
+        }
+    }
+
+    #[tokio::test]
+    async fn tool_pin_alone_cannot_establish_trust() {
+        let error = client("https://relay.invalid")
+            .connect_device("device", Some("tool-pin"))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("local fingerprint"));
     }
 }

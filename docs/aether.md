@@ -47,27 +47,30 @@ Set credentials via flags or environment variables:
 export DESQLO_SERVER_URL="https://dv.adarsh.one"   # or http://127.0.0.1:8090
 export DESQLO_USERNAME="admin"
 export DESQLO_PASSWORD="your-owner-password"
-# Optional strict device key pinning:
-# export DESQLO_EXPECTED_FINGERPRINT="41:4c:12:..."
+# Set this from an independently verified device fingerprint.
+export DESQLO_EXPECTED_FINGERPRINT="<complete colon-separated SHA-256 fingerprint>"
 aether-mcp
 ```
 
-Example MCP client configuration (`mcp_config.json` / `.mcp.json`):
+### Local fleet policy
+
+Connections require an operator-configured fingerprint or a fleet file. Without either, only discovery is available before a connection. The tool argument `expected_fingerprint` can add a check but cannot establish trust or override configuration. Use HTTPS outside loopback. The MCP HTTP client refuses redirects.
+
+For multiple hosts, omit `DESQLO_EXPECTED_FINGERPRINT` and set `DESQLO_FLEET_POLICY` or pass `--fleet-policy` with an absolute path to a local JSON file. Keep the file outside the agent's editable workspace and restrict writes to the operator. Replace both illustrative values below using enrollment records verified independently of the relay.
 
 ```json
-{
-  "mcpServers": {
-    "desqlo-aether": {
-      "command": "/usr/bin/aether-mcp",
-      "env": {
-        "DESQLO_SERVER_URL": "https://dv.adarsh.one",
-        "DESQLO_USERNAME": "admin",
-        "DESQLO_PASSWORD": "<owner-password>"
-      }
-    }
+[
+  {
+    "device_id": "11111111-1111-4111-8111-111111111111",
+    "fingerprint": "00:01:02:03:04:05:06:07:08:09:0a:0b:0c:0d:0e:0f:10:11:12:13:14:15:16:17:18:19:1a:1b:1c:1d:1e:1f",
+    "access": "observer"
   }
-}
+]
 ```
+
+Each device needs a unique UUID and key. The default access is `observer`. Explicit `trusted-operator` permits operator tools only when the destination also allows them. Single-pin mode follows the destination profile. MCP filters the device list using fingerprints recomputed from public keys and verifies the signed handshake. A denied policy check preserves the current connection. Stop the MCP process and restart with an updated file to revoke or rotate a pin.
+
+These restrictions apply to this MCP process. Anyone with owner credentials or control of the process environment could use a different client. Keep destination-side restrictions enabled. Inject the password through your local secret manager and avoid committing MCP credentials.
 
 ### Available MCP Tools
 

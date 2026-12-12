@@ -40,15 +40,20 @@ async fn call_tool(
 
 #[tokio::test]
 async fn test_mcp_e2ee_roundtrip_tools_and_error_recovery() {
-    exercise_profile(desqlo_agent::session::HostProfile::TrustedOperator).await;
+    exercise_profile(desqlo_agent::session::HostProfile::TrustedOperator, false).await;
 }
 
 #[tokio::test]
 async fn observer_permits_observation_and_denies_control() {
-    exercise_profile(desqlo_agent::session::HostProfile::Observer).await;
+    exercise_profile(desqlo_agent::session::HostProfile::Observer, false).await;
 }
 
-async fn exercise_profile(profile: desqlo_agent::session::HostProfile) {
+#[tokio::test]
+async fn local_observer_restricts_a_trusted_operator_host() {
+    exercise_profile(desqlo_agent::session::HostProfile::TrustedOperator, true).await;
+}
+
+async fn exercise_profile(profile: desqlo_agent::session::HostProfile, fleet: bool) {
     let dir = TempDir::new().unwrap();
     let db_path = dir.path().join("desqlo.db");
     let db = Database::open(&db_path).await.unwrap();
@@ -95,12 +100,23 @@ async fn exercise_profile(profile: desqlo_agent::session::HostProfile) {
         let _ = agent.run_forever().await;
     });
 
-    let mut mcp = AetherMcpServer::new(ClientConfig {
+    let mut config = ClientConfig {
         server_url: srv_url,
         username: "admin".into(),
         password: "mcp-test-pass".into(),
-        expected_fingerprint: Some(enroll_out.fingerprint.clone()),
-    });
+        expected_fingerprint: None,
+    };
+    let mut mcp = if fleet {
+        let data = json!([{"device_id": enroll_out.config.device_id, "fingerprint": enroll_out.fingerprint}]);
+        AetherMcpServer::with_fleet(
+            config,
+            aether_mcp::FleetPolicy::parse(&data.to_string()).unwrap(),
+        )
+        .unwrap()
+    } else {
+        config.expected_fingerprint = Some(enroll_out.fingerprint.clone());
+        AetherMcpServer::new(config)
+    };
 
     // 1. initialize & tools/list
     let init = rpc(&mut mcp, 1, "initialize", json!({})).await;
@@ -149,6 +165,30 @@ async fn exercise_profile(profile: desqlo_agent::session::HostProfile) {
             .any(|v| v == "aether.semantic.v1")
     );
 
+    // A denied switch must leave the authenticated session intact.
+    let (denied, _) = call_tool(
+        &mut mcp,
+        40,
+        "connect_device",
+        json!({
+            "device_id": enroll_out.config.device_id, "expected_fingerprint":"untrusted"
+        }),
+    )
+    .await;
+    assert!(denied);
+    if fleet {
+        let (denied, _) = call_tool(
+            &mut mcp,
+            41,
+            "connect_device",
+            json!({
+                "device_id":"unlisted", "expected_fingerprint":enroll_out.fingerprint
+            }),
+        )
+        .await;
+        assert!(denied);
+    }
+
     // 5. get_environment & query_accessibility work over E2EE
     let (err_env, env_res) = call_tool(&mut mcp, 6, "get_environment", json!({})).await;
     assert!(!err_env, "get_environment failed: {env_res}");
@@ -184,6 +224,29 @@ async fn exercise_profile(profile: desqlo_agent::session::HostProfile) {
     assert!(!err_act_ok);
     assert_eq!(ok_res["status"], json!("succeeded"));
 
+    if fleet {
+        assert_eq!(conn_res["observer"], true);
+        for (name, args) in [
+            ("list_files", json!({})),
+            (
+                "focus_window",
+                json!({"window_id":"example", "expected_revision":rev}),
+            ),
+            (
+                "execute_action",
+                json!({"principal_id":"test","operation":"type_text","text":"example","expected_revision":rev}),
+            ),
+        ] {
+            let (err, result) = call_tool(&mut mcp, 42, name, args).await;
+            assert!(
+                err && result.as_str().unwrap().contains("observer"),
+                "{name} {result}"
+            );
+        }
+        agent_handle.abort();
+        server_handle.abort();
+        return;
+    }
     if profile == desqlo_agent::session::HostProfile::Observer {
         let (err, result) = call_tool(
             &mut mcp,
