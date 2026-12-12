@@ -33,6 +33,7 @@ pub const MAX_CACHE_BYTES: usize = 128 * 1024 * 1024;
 pub const MAX_REPAIR_ITEMS: usize = 4096;
 
 const CODEC_WEBP_LOSSLESS: &str = "webp_lossless";
+const CODEC_JPEG: &str = "jpeg";
 const CODEC_RAW: &str = "raw";
 
 #[derive(Debug, Deserialize)]
@@ -54,6 +55,9 @@ fn default_version() -> u32 {
 pub struct VisualCaps {
     pub limits: CacheLimits,
     pub codec: TileCodec,
+    /// When the viewer accepts both `webp_lossless` and `jpeg`, enable [`EncoderMode::AetherFovea`]
+    /// for hybrid motion JPEG + settled lossless WebP refinement.
+    pub hybrid_jpeg: bool,
 }
 
 impl VisualCaps {
@@ -64,10 +68,14 @@ impl VisualCaps {
         if meta.version != CACHE_CAPS_VERSION {
             return None;
         }
-        let codec = match meta.codecs {
-            None => TileCodec::WebpLossless,
-            Some(list) if list.iter().any(|c| c == CODEC_WEBP_LOSSLESS) => TileCodec::WebpLossless,
-            Some(list) if list.iter().any(|c| c == CODEC_RAW) => TileCodec::Raw,
+        let (codec, hybrid_jpeg) = match meta.codecs {
+            None => (TileCodec::WebpLossless, false),
+            Some(list) if list.iter().any(|c| c == CODEC_WEBP_LOSSLESS) => {
+                let has_jpeg = list.iter().any(|c| c == CODEC_JPEG);
+                (TileCodec::WebpLossless, has_jpeg)
+            }
+            Some(list) if list.iter().any(|c| c == CODEC_JPEG) => (TileCodec::Jpeg, false),
+            Some(list) if list.iter().any(|c| c == CODEC_RAW) => (TileCodec::Raw, false),
             Some(_) => return None,
         };
         Some(Self {
@@ -76,6 +84,7 @@ impl VisualCaps {
                 max_bytes: meta.max_bytes.min(MAX_CACHE_BYTES),
             },
             codec,
+            hybrid_jpeg,
         })
     }
 
@@ -83,6 +92,7 @@ impl VisualCaps {
     pub fn ack_packet(&self) -> Option<FramePacket> {
         let codec = match self.codec {
             TileCodec::WebpLossless => CODEC_WEBP_LOSSLESS,
+            TileCodec::Jpeg => CODEC_JPEG,
             TileCodec::Raw => CODEC_RAW,
         };
         FramePacket::with_json(
@@ -93,6 +103,7 @@ impl VisualCaps {
                 "max_entries": self.limits.max_entries,
                 "max_bytes": self.limits.max_bytes,
                 "codec": codec,
+                "fovea": self.hybrid_jpeg,
             }),
             Vec::new(),
         )
@@ -101,10 +112,15 @@ impl VisualCaps {
 
     /// A fresh encoder (empty cache mirror, next frame is a keyframe).
     pub fn encoder(&self) -> VisualEncoder {
+        let mode = if self.hybrid_jpeg {
+            EncoderMode::AetherFovea
+        } else {
+            EncoderMode::TilesCachePlusMotion
+        };
         VisualEncoder::new(EncoderConfig {
             codec: self.codec,
             cache: self.limits,
-            ..EncoderConfig::new(EncoderMode::TilesCachePlusMotion)
+            ..EncoderConfig::new(mode)
         })
     }
 }
@@ -379,6 +395,7 @@ mod tests {
         let caps = VisualCaps {
             limits: CacheLimits::default(),
             codec: TileCodec::Raw,
+            hybrid_jpeg: false,
         };
         let mut enc = caps.encoder();
         let frame = noisy_frame(640, 384, 7);
@@ -427,6 +444,7 @@ mod tests {
         let caps = VisualCaps {
             limits: CacheLimits::default(),
             codec: TileCodec::WebpLossless,
+            hybrid_jpeg: false,
         };
         let mut enc = caps.encoder();
         let a = noisy_frame(128, 64, 1);
@@ -462,5 +480,26 @@ mod tests {
         let (seq, ops) = decode_frame(&batch_packets(&fixed, info()).unwrap()[0].payload).unwrap();
         assert!(fresh.apply_ops(seq, &ops).repairs.is_empty());
         assert_eq!(fresh.frame(), &a);
+    }
+
+    #[test]
+    fn hybrid_jpeg_negotiates_fovea_mode() {
+        let caps = VisualCaps::from_packet(&caps_packet(json!({
+            "version": 1,
+            "max_entries": 2048,
+            "max_bytes": 16_777_216,
+            "codecs": ["webp_lossless", "jpeg", "raw"]
+        })))
+        .unwrap();
+        assert_eq!(caps.codec, TileCodec::WebpLossless);
+        assert!(caps.hybrid_jpeg);
+        let ack: serde_json::Value = caps.ack_packet().unwrap().parse_meta().unwrap();
+        assert_eq!(ack["fovea"], json!(true));
+        let mut enc = caps.encoder();
+        assert_eq!(enc.config().mode, EncoderMode::AetherFovea);
+        // Quick encode still works cleanly.
+        let frame = noisy_frame(128, 64, 13);
+        let ef = enc.encode(&frame).unwrap();
+        assert!(!ef.ops.is_empty());
     }
 }

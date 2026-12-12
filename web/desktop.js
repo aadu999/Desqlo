@@ -29,13 +29,21 @@ const TAG_FRAME_END = 0xf0;
 // Tile codecs
 const CODEC_RAW = 0;
 const CODEC_WEBP_LOSSLESS = 1;
+const CODEC_JPEG = 2;
 
-/** Bounded LRU cache of decoded RGBA tiles keyed by hex content id. */
+const IS_COARSE_POINTER = typeof window !== "undefined" && Boolean(window.matchMedia?.("(pointer: coarse)")?.matches);
+
+function dataByteSize(w, h, data) {
+  if (data && typeof data.byteLength === "number") return data.byteLength;
+  return w * h * 4;
+}
+
+/** Bounded LRU cache of GPU ImageBitmaps (or RGBA Uint8Array in tests) keyed by hex content id. */
 export class TileLRU {
   constructor(maxEntries = VC_DEFAULT_MAX_ENTRIES, maxBytes = VC_DEFAULT_MAX_BYTES) {
     this.maxEntries = maxEntries;
     this.maxBytes = maxBytes;
-    this.map = new Map(); // id(hex) -> { w, h, rgba, tick }
+    this.map = new Map(); // id(hex) -> { w, h, bmp, rgba, byteSize, tick }
     this.bytes = 0;
     this.tick = 0;
   }
@@ -46,19 +54,26 @@ export class TileLRU {
     return entry ?? null;
   }
 
-  set(id, w, h, rgba) {
-    const size = rgba.byteLength;
+  set(id, w, h, data) {
+    const isBitmap = Boolean(data && data.bmp);
+    const bmp = isBitmap ? data.bmp : null;
+    const rgba = isBitmap ? null : data;
+    const size = dataByteSize(w, h, rgba);
     this.remove(id);
     this._evictUntil(this.maxEntries - 1, this.maxBytes - size);
-    if (size > this.maxBytes) return; // single tile too large
-    this.map.set(id, { w, h, rgba, tick: ++this.tick });
+    if (size > this.maxBytes) {
+      bmp?.close?.();
+      return; // single tile too large
+    }
+    this.map.set(id, { w, h, bmp, rgba, byteSize: size, tick: ++this.tick });
     this.bytes += size;
   }
 
   remove(id) {
     const entry = this.map.get(id);
     if (!entry) return;
-    this.bytes -= entry.rgba.byteLength;
+    this.bytes -= entry.byteSize;
+    entry.bmp?.close?.();
     this.map.delete(id);
   }
 
@@ -73,12 +88,14 @@ export class TileLRU {
         }
       }
       if (!oldestKey) break;
-      this.bytes -= oldest.rgba.byteLength;
+      this.bytes -= oldest.byteSize;
+      oldest.bmp?.close?.();
       this.map.delete(oldestKey);
     }
   }
 
   clear() {
+    for (const entry of this.map.values()) entry.bmp?.close?.();
     this.map.clear();
     this.bytes = 0;
     this.tick = 0;
@@ -182,23 +199,19 @@ export function decodeVisualFrame(buf) {
   return null; // no FRAME_END found
 }
 
-/** Decode a tile codec payload to RGBA Uint8Array (or null). */
+/**
+ * Decode a tile codec payload directly to a GPU-resident `{ bmp }` (zero CPU readback!)
+ * or a `Uint8Array` for raw pixels. Callers must handle sync and Promise returns.
+ */
 function decodeTileCodec(codec, w, h, payload) {
   if (codec === CODEC_RAW) {
     if (payload.byteLength !== w * h * 4) return null;
     return new Uint8Array(payload.buffer ?? payload, payload.byteOffset ?? 0, payload.byteLength);
   }
-  // WebP lossless — decode on main thread via OffscreenCanvas/ImageBitmap is async,
-  // return a Promise. Callers must handle both sync and async returns.
-  if (codec === CODEC_WEBP_LOSSLESS) {
-    return createImageBitmap(new Blob([payload], { type: "image/webp" }))
-      .then((bmp) => {
-        const canvas = new OffscreenCanvas(w, h);
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(bmp, 0, 0);
-        bmp.close();
-        return ctx.getImageData(0, 0, w, h).data;
-      })
+  if (codec === CODEC_WEBP_LOSSLESS || codec === CODEC_JPEG) {
+    const type = codec === CODEC_JPEG ? "image/jpeg" : "image/webp";
+    return createImageBitmap(new Blob([payload], { type }))
+      .then((bmp) => ({ bmp }))
       .catch(() => null);
   }
   return null;
@@ -223,6 +236,7 @@ export class VisualCacheClient {
       version: 1,
       max_entries: this.cache.maxEntries,
       max_bytes: this.cache.maxBytes,
+      codecs: ["webp_lossless", "jpeg", "raw"],
     });
   }
 
@@ -273,16 +287,16 @@ export class VisualCacheClient {
         const op = frame.ops[i];
         switch (op.tag) {
           case TAG_PUT: {
-            const rgba = resolved[i];
-            if (rgba) this._blitRGBA(op.x, op.y, op.w, op.h, rgba);
+            const tile = resolved[i];
+            if (tile) this._blitDecoded(op.x, op.y, op.w, op.h, tile, false);
             else repairs.push({ type: "region", x: op.x, y: op.y, w: op.w, h: op.h });
             break;
           }
           case TAG_DEFINE: {
-            const rgba = resolved[i];
-            if (rgba) {
-              this.cache.set(op.id, op.w, op.h, rgba);
-              this._blitRGBA(op.x, op.y, op.w, op.h, rgba);
+            const tile = resolved[i];
+            if (tile) {
+              this.cache.set(op.id, op.w, op.h, tile);
+              this._blitDecoded(op.x, op.y, op.w, op.h, tile, true);
             } else {
               repairs.push({ type: "region", x: op.x, y: op.y, w: op.w, h: op.h });
             }
@@ -290,16 +304,24 @@ export class VisualCacheClient {
           }
           case TAG_REF: {
             const entry = this.cache.get(op.id);
-            if (entry) this._blitRGBA(op.x, op.y, entry.w, entry.h, entry.rgba);
-            else repairs.push({ type: "missing_object", id: op.id, x: op.x, y: op.y });
+            if (entry) {
+              if (entry.bmp) this.ctx.drawImage(entry.bmp, op.x, op.y);
+              else this._blitRGBA(op.x, op.y, entry.w, entry.h, entry.rgba);
+            } else {
+              repairs.push({ type: "missing_object", id: op.id, x: op.x, y: op.y });
+            }
             break;
           }
           case TAG_COPY: {
             try {
-              const src = this.offCtx
-                ? this.offCtx.getImageData(op.srcX, op.srcY, op.w, op.h)
-                : this.ctx.getImageData(op.srcX, op.srcY, op.w, op.h);
-              this.ctx.putImageData(src, op.dstX, op.dstY);
+              if (this.offscreen && typeof this.ctx.drawImage === "function") {
+                this.ctx.drawImage(this.offscreen, op.srcX, op.srcY, op.w, op.h, op.dstX, op.dstY, op.w, op.h);
+              } else {
+                const src = this.offCtx
+                  ? this.offCtx.getImageData(op.srcX, op.srcY, op.w, op.h)
+                  : this.ctx.getImageData(op.srcX, op.srcY, op.w, op.h);
+                this.ctx.putImageData(src, op.dstX, op.dstY);
+              }
             } catch {
               repairs.push({ type: "region", x: op.dstX, y: op.dstY, w: op.w, h: op.h });
             }
@@ -320,6 +342,15 @@ export class VisualCacheClient {
         this.opts.onFramePainted?.(meta);
       }
     });
+  }
+
+  _blitDecoded(x, y, w, h, decoded, keepBitmap) {
+    if (decoded && decoded.bmp) {
+      this.ctx.drawImage(decoded.bmp, x, y);
+      if (!keepBitmap) decoded.bmp.close?.();
+      return;
+    }
+    this._blitRGBA(x, y, w, h, decoded?.rgba ?? decoded);
   }
 
   _blitRGBA(x, y, w, h, rgba) {
@@ -367,6 +398,18 @@ export class DesktopPanel {
     this.stats = { frames: 0, bytes: 0 };
     this.gotFrame = false;
     this.hudTimer = 0;
+    this.cssFullscreen = false;
+    this.dockVisible = IS_COARSE_POINTER || (typeof window !== "undefined" && window.innerWidth <= 720);
+    this.touchMode = "trackpad"; // "trackpad" | "direct"
+    this.stickyMods = new Set();
+    this.modButtons = new Map();
+    this.zoom = 1;
+    this.panX = 0;
+    this.panY = 0;
+    this.virtualPtr = null;
+    this.touches = new Map();
+    this.touchGesture = null;
+    this.lastTapAt = 0;
     this.visualCache = null; // initialized after canvas build
     this.build(container);
     this.visualCache = new VisualCacheClient(session, this.ctx, (step) => this.enqueue(step), {
@@ -389,36 +432,59 @@ export class DesktopPanel {
   build(container) {
     this.monitorSelect = h("select", { class: "select select-sm", title: "Monitor", onchange: () => this.selectDisplay(Number(this.monitorSelect.value)) });
     this.statsLabel = h("span", { class: "muted mono stats" }, "— fps · — kbps");
-    const button = (label, title, onclick) => h("button", { class: "btn btn-sm", type: "button", title, onclick }, label);
+    const button = (label, title, onclick, extra = {}) =>
+      h("button", { class: "btn btn-sm", type: "button", title, onclick, ...extra }, label);
+    this.dockBtn = button("⌨ Keys", "Toggle touch keyboard & shortcut bar", () => this.toggleDock(), {
+      "aria-pressed": String(this.dockVisible),
+    });
+    this.dockBtn.classList.toggle("is-active", this.dockVisible);
     const toolbar = h(
       "div",
-      { class: "toolbar" },
+      { class: "toolbar desktop-toolbar" },
       h("span", { class: "toolbar-title" }, "Desktop"),
       this.monitorSelect,
       h("span", { class: "spacer" }),
       this.statsLabel,
+      this.dockBtn,
       button("⟳ Keyframe", "Request a full refresh", () => this.requestKeyframe()),
       button("📋 Paste text", "Type text into the remote focused window", () => this.pasteText()),
-      button("⛶ Fullscreen", "Fullscreen (keyboard lock where supported)", () => this.toggleFullscreen()),
+      button("⛶ Fullscreen", "Fullscreen (works on iOS & desktop)", () => this.toggleFullscreen()),
     );
     this.canvas = h("canvas", { class: "desktop-canvas", tabindex: "0", width: 1280, height: 720, "aria-label": "Remote desktop" });
+    this.canvasWrap = h("div", { class: "desktop-canvas-wrap" }, this.canvas);
+    this.vCursor = h("div", { class: "desktop-vcursor hidden", "aria-hidden": "true" });
+    this.touchKbdInput = h("input", {
+      class: "touch-kbd-input",
+      type: "text",
+      autocomplete: "off",
+      autocorrect: "off",
+      autocapitalize: "off",
+      spellcheck: "false",
+      tabindex: "-1",
+      "aria-label": "Mobile keyboard input",
+    });
     this.ctx = this.canvas.getContext("2d", { alpha: false });
     this.overlay = h("div", { class: "desktop-overlay" }, "Waiting for the first frame…");
     this.hud = this.buildHud();
-    this.stage = h("div", { class: "desktop-stage" }, this.canvas, this.overlay, this.hud);
+    this.dock = this.buildDock();
+    this.stage = h(
+      "div",
+      { class: `desktop-stage${this.dockVisible ? " dock-open" : ""}` },
+      this.canvasWrap,
+      this.vCursor,
+      this.overlay,
+      this.hud,
+      this.dock,
+      this.touchKbdInput,
+    );
     this.root = h("div", { class: "panel desktop-panel" }, toolbar, this.stage);
     container.append(this.root);
     this.bindInput();
     this.bindHud();
     this.onFullscreenChange = () => {
-      const active = document.fullscreenElement === this.stage;
-      this.stage.classList.toggle("fullscreen", active);
-      if (active) this.revealHud();
-      else {
-        clearTimeout(this.hudTimer);
-        this.stage.classList.remove("hud-visible");
-        navigator.keyboard?.unlock?.();
-      }
+      const nativeActive = document.fullscreenElement === this.stage;
+      if (!nativeActive) navigator.keyboard?.unlock?.();
+      this.syncFullscreen(nativeActive || this.cssFullscreen);
     };
     document.addEventListener("fullscreenchange", this.onFullscreenChange);
   }
@@ -435,13 +501,106 @@ export class DesktopPanel {
     this.hudPills = h("div", { class: "hud-pills", role: "group", "aria-label": "Monitors" });
     this.hudSelect = h("select", { class: "select select-sm hud-select hidden", title: "Monitor", "aria-label": "Monitor", onchange: () => this.selectDisplay(Number(this.hudSelect.value)) });
     this.hudMonitors = h("div", { class: "hud-monitors hidden" }, this.hudPrev, this.hudPills, this.hudSelect, this.hudNext, h("span", { class: "hud-sep", "aria-hidden": "true" }));
+    this.hudTouchBtn = hudButton("🖱 Track", "Switch Trackpad / Direct touch mode", () => this.toggleTouchMode(), "hud-touch");
+    this.hudKeysBtn = hudButton("⌨", "Toggle shortcut bar", () => this.toggleDock());
     return h(
       "div",
       { class: "desktop-hud", role: "toolbar", "aria-label": "Fullscreen controls" },
       this.hudMonitors,
+      this.hudTouchBtn,
+      this.hudKeysBtn,
       hudButton("⟳", "Request a full refresh", () => this.requestKeyframe()),
       hudButton("✕", "Exit fullscreen", () => this.toggleFullscreen(), "hud-exit"),
     );
+  }
+
+  buildDock() {
+    const mod = (label, key, title) => {
+      const btn = h("button", {
+        class: "dock-pill dock-mod",
+        type: "button",
+        title,
+        "aria-pressed": "false",
+        onclick: () => this.toggleStickyModifier(key),
+      }, label);
+      this.modButtons.set(key, btn);
+      return btn;
+    };
+    const tap = (label, keys, title, extraClass = "") =>
+      h("button", {
+        class: `dock-pill ${extraClass}`.trim(),
+        type: "button",
+        title: title || label,
+        onclick: () => this.sendShortcutKeys(keys),
+      }, label);
+
+    this.zoomResetBtn = h("button", {
+      class: "dock-pill hidden",
+      type: "button",
+      title: "Reset zoom to 1×",
+      onclick: () => this.resetZoom(),
+    }, "1×");
+    this.touchModeDockBtn = h("button", {
+      class: "dock-pill dock-mode",
+      type: "button",
+      title: "Switch Trackpad vs Direct touch input",
+      onclick: () => this.toggleTouchMode(),
+    }, "🖱 Trackpad");
+    this.hudToggleBtn = h("button", {
+      class: "dock-pill dock-hud-btn",
+      type: "button",
+      title: "Show / hide fullscreen bar",
+      onclick: () => (this.stage.classList.contains("hud-visible") ? this.hideHud() : this.revealHud({ sticky: true })),
+    }, "⋯ HUD");
+    this.fsExitDockBtn = h("button", {
+      class: "dock-pill dock-fs-exit",
+      type: "button",
+      title: "Exit fullscreen",
+      onclick: () => this.toggleFullscreen(),
+    }, "✕ Exit");
+
+    const dock = h(
+      "div",
+      { class: "desktop-dock", role: "toolbar", "aria-label": "Mobile keyboard and shortcut dock" },
+      h("button", {
+        class: "dock-pill dock-primary",
+        type: "button",
+        title: "Open on-screen keyboard",
+        onclick: () => this.openTouchKeyboard(),
+      }, "⌨ Type"),
+      mod("Ctrl", "Control", "Sticky Ctrl modifier"),
+      mod("Alt", "Alt", "Sticky Alt modifier"),
+      mod("⌘", "Meta", "Sticky Super / Cmd modifier"),
+      mod("⇧", "Shift", "Sticky Shift modifier"),
+      tap("Esc", ["Escape"], "Escape"),
+      tap("Tab", ["Tab"], "Tab"),
+      tap("Ctrl+C", ["Control", { Char: "c" }], "Copy / Interrupt (Ctrl+C)"),
+      tap("Ctrl+V", ["Control", { Char: "v" }], "Paste (Ctrl+V)"),
+      tap("Ctrl+X", ["Control", { Char: "x" }], "Cut (Ctrl+X)"),
+      tap("Ctrl+Z", ["Control", { Char: "z" }], "Undo (Ctrl+Z)"),
+      tap("Ctrl+A", ["Control", { Char: "a" }], "Select all (Ctrl+A)"),
+      tap("Alt+Tab", ["Alt", "Tab"], "Switch window (Alt+Tab)"),
+      tap("⌘", ["Meta"], "App launcher / Start menu"),
+      tap("↵", ["Return"], "Enter / Return"),
+      tap("⌫", ["Backspace"], "Backspace"),
+      tap("Del", ["Delete"], "Delete"),
+      tap("←", ["LeftArrow"], "Left Arrow"),
+      tap("↑", ["UpArrow"], "Up Arrow"),
+      tap("↓", ["DownArrow"], "Down Arrow"),
+      tap("→", ["RightArrow"], "Right Arrow"),
+      tap("Home", ["Home"], "Home"),
+      tap("End", ["End"], "End"),
+      tap("PgUp", ["PageUp"], "Page Up"),
+      tap("PgDn", ["PageDown"], "Page Down"),
+      this.touchModeDockBtn,
+      this.zoomResetBtn,
+      this.hudToggleBtn,
+      this.fsExitDockBtn,
+    );
+    for (const type of ["pointerdown", "pointerup", "click", "wheel", "contextmenu"]) {
+      dock.addEventListener(type, (e) => e.stopPropagation());
+    }
+    return dock;
   }
 
   bindHud() {
@@ -498,6 +657,117 @@ export class DesktopPanel {
     c.addEventListener("keydown", (e) => this.onKey(e, true));
     c.addEventListener("keyup", (e) => this.onKey(e, false));
     c.addEventListener("blur", () => this.releaseAll());
+    this.bindTouchKeyboard();
+  }
+
+  bindTouchKeyboard() {
+    const el = this.touchKbdInput;
+    el.addEventListener("keydown", (e) => {
+      if (!this.active) return;
+      if (e.isComposing || e.key === "Unidentified" || e.keyCode === 229) return;
+      const key = keyEventToUnifiedKey(e);
+      if (key === null) return;
+      if (key === "Backspace" || key === "Return" || key === "Escape" || key === "Tab" || e.ctrlKey || e.altKey || e.metaKey || this.stickyMods.size > 0) {
+        e.preventDefault();
+        this._sendKeyWithSticky(key);
+      }
+    });
+    el.addEventListener("input", (e) => {
+      if (e.isComposing) return;
+      this._flushTouchKeyboard();
+    });
+    el.addEventListener("compositionend", () => this._flushTouchKeyboard());
+    for (const type of ["pointerdown", "pointerup", "click"]) {
+      el.addEventListener(type, (e) => e.stopPropagation());
+    }
+  }
+
+  _flushTouchKeyboard() {
+    const val = this.touchKbdInput.value;
+    this.touchKbdInput.value = "";
+    if (!val || !this.active) return;
+    if (this.stickyMods.size > 0 && [...val].length === 1) {
+      this._sendKeyWithSticky({ Char: val });
+      return;
+    }
+    this.stickyModsClear();
+    if ([...val].length === 1 && val.charCodeAt(0) < 127) {
+      const k = { Char: val };
+      this.session.send(Channel.Input, Kind.KEY_EVENT, { key: k, down: true });
+      this.session.send(Channel.Input, Kind.KEY_EVENT, { key: k, down: false });
+    } else {
+      this.session.send(Channel.Input, Kind.CLIPBOARD_SET, { text: val });
+    }
+  }
+
+  openTouchKeyboard() {
+    this.touchKbdInput.focus({ preventScroll: true });
+  }
+
+  toggleDock(force) {
+    this.dockVisible = typeof force === "boolean" ? force : !this.dockVisible;
+    this.stage.classList.toggle("dock-open", this.dockVisible);
+    this.dockBtn?.classList.toggle("is-active", this.dockVisible);
+    this.dockBtn?.setAttribute("aria-pressed", String(this.dockVisible));
+  }
+
+  toggleTouchMode() {
+    this.touchMode = this.touchMode === "trackpad" ? "direct" : "trackpad";
+    const track = this.touchMode === "trackpad";
+    if (this.touchModeDockBtn) this.touchModeDockBtn.textContent = track ? "🖱 Trackpad" : "👆 Direct";
+    if (this.hudTouchBtn) this.hudTouchBtn.textContent = track ? "🖱 Track" : "👆 Direct";
+    if (!track) this.vCursor.classList.add("hidden");
+    else if (this.virtualPtr) this._positionVirtualCursor();
+  }
+
+  toggleStickyModifier(modKey) {
+    const active = !this.stickyMods.has(modKey);
+    if (active) {
+      this.stickyMods.add(modKey);
+      if (this.active) this.session.send(Channel.Input, Kind.KEY_EVENT, { key: modKey, down: true });
+    } else {
+      this.stickyMods.delete(modKey);
+      if (this.active) this.session.send(Channel.Input, Kind.KEY_EVENT, { key: modKey, down: false });
+    }
+    const btn = this.modButtons.get(modKey);
+    if (btn) {
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+  }
+
+  stickyModsClear() {
+    if (!this.stickyMods.size) return;
+    for (const modKey of this.stickyMods) {
+      if (this.active) this.session.send(Channel.Input, Kind.KEY_EVENT, { key: modKey, down: false });
+      const btn = this.modButtons.get(modKey);
+      if (btn) {
+        btn.classList.remove("active");
+        btn.setAttribute("aria-pressed", "false");
+      }
+    }
+    this.stickyMods.clear();
+  }
+
+  _sendKeyWithSticky(key) {
+    if (!this.active) return;
+    this.session.send(Channel.Input, Kind.KEY_EVENT, { key, down: true });
+    this.session.send(Channel.Input, Kind.KEY_EVENT, { key, down: false });
+    this.stickyModsClear();
+  }
+
+  sendShortcutKeys(keys) {
+    if (!this.active || !Array.isArray(keys) || !keys.length) return;
+    const heldByDock = keys.filter((k) => !this.stickyMods.has(k));
+    const extraMods = heldByDock.slice(0, -1);
+    const mainKey = heldByDock[heldByDock.length - 1] ?? keys[keys.length - 1];
+    for (const m of extraMods) this.session.send(Channel.Input, Kind.KEY_EVENT, { key: m, down: true });
+    this.session.send(Channel.Input, Kind.KEY_EVENT, { key: mainKey, down: true });
+    this.session.send(Channel.Input, Kind.KEY_EVENT, { key: mainKey, down: false });
+    for (let i = extraMods.length - 1; i >= 0; i--) {
+      this.session.send(Channel.Input, Kind.KEY_EVENT, { key: extraMods[i], down: false });
+    }
+    this.stickyModsClear();
   }
 
   get active() {
@@ -722,6 +992,10 @@ export class DesktopPanel {
 
   onPointerMove(e) {
     if (!this.active) return;
+    if (e.pointerType === "touch") {
+      this.onTouchMove(e);
+      return;
+    }
     this.pendingMove = this.toFramePoint(e);
     if (!this.moveRaf) this.moveRaf = requestAnimationFrame(() => this.flushMove());
   }
@@ -737,6 +1011,11 @@ export class DesktopPanel {
   }
 
   onPointerButton(e, down) {
+    if (e.pointerType === "touch") {
+      if (down) this.onTouchDown(e);
+      else this.onTouchUp(e);
+      return;
+    }
     const button = BUTTON_NAMES[e.button];
     if (!button) return;
     e.preventDefault();
@@ -750,6 +1029,221 @@ export class DesktopPanel {
     if (down) this.heldButtons.add(button);
     else if (!this.heldButtons.delete(button)) return;
     this.session.send(Channel.Input, Kind.MOUSE_BUTTON, { button, down });
+  }
+
+  _ensureVirtualPointer() {
+    if (!this.virtualPtr) {
+      this.virtualPtr = { x: Math.floor(this.canvas.width / 2), y: Math.floor(this.canvas.height / 2) };
+    }
+    return this.virtualPtr;
+  }
+
+  _positionVirtualCursor() {
+    if (!this.virtualPtr || this.touchMode !== "trackpad") {
+      this.vCursor.classList.add("hidden");
+      return;
+    }
+    const cRect = this.canvas.getBoundingClientRect();
+    const sRect = this.stage.getBoundingClientRect();
+    const { width, height } = this.canvas;
+    const scale = Math.min(cRect.width / width, cRect.height / height) || 1;
+    const offsetX = (cRect.width - width * scale) / 2;
+    const offsetY = (cRect.height - height * scale) / 2;
+    const px = cRect.left - sRect.left + offsetX + this.virtualPtr.x * scale;
+    const py = cRect.top - sRect.top + offsetY + this.virtualPtr.y * scale;
+    this.vCursor.style.transform = `translate(${Math.round(px)}px, ${Math.round(py)}px)`;
+    this.vCursor.classList.remove("hidden");
+  }
+
+  _applyZoomTransform() {
+    const z = this.zoom;
+    if (z <= 1.02) {
+      this.zoom = 1;
+      this.panX = 0;
+      this.panY = 0;
+      this.canvasWrap.style.transform = "";
+      this.zoomResetBtn?.classList.add("hidden");
+    } else {
+      const sRect = this.stage.getBoundingClientRect();
+      const maxX = (sRect.width * (z - 1)) / 2;
+      const maxY = (sRect.height * (z - 1)) / 2;
+      this.panX = Math.max(-maxX, Math.min(maxX, this.panX));
+      this.panY = Math.max(-maxY, Math.min(maxY, this.panY));
+      this.canvasWrap.style.transform = `translate(${this.panX}px, ${this.panY}px) scale(${z})`;
+      if (this.zoomResetBtn) {
+        this.zoomResetBtn.textContent = `${z.toFixed(1)}×`;
+        this.zoomResetBtn.classList.remove("hidden");
+      }
+    }
+    this._positionVirtualCursor();
+  }
+
+  resetZoom() {
+    this.zoom = 1;
+    this._applyZoomTransform();
+  }
+
+  _clearLongPress() {
+    if (this.touchGesture?.longPressTimer) {
+      clearTimeout(this.touchGesture.longPressTimer);
+      this.touchGesture.longPressTimer = 0;
+    }
+  }
+
+  onTouchDown(e) {
+    e.preventDefault();
+    this.canvas.setPointerCapture?.(e.pointerId);
+    this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    this._clearLongPress();
+    if (!this.active) return;
+
+    if (this.touches.size === 1) {
+      const now = performance.now();
+      const dragTap = this.touchMode === "trackpad" && now - this.lastTapAt < 280;
+      const ptr = this.touchMode === "trackpad" ? this._ensureVirtualPointer() : this.toFramePoint(e);
+      if (this.touchMode === "trackpad") this._positionVirtualCursor();
+      if (dragTap) {
+        this.lastTapAt = 0;
+        this.heldButtons.add("left");
+        this.session.send(Channel.Input, Kind.MOUSE_BUTTON, { button: "left", down: true });
+      }
+      const lpTimer = setTimeout(() => {
+        if (!this.touchGesture || this.touchGesture.moved || this.touches.size !== 1) return;
+        this.touchGesture.longPressed = true;
+        const p = this.touchMode === "trackpad" ? this._ensureVirtualPointer() : this.toFramePoint(e);
+        this.session.send(Channel.Input, Kind.MOUSE_MOVE, { display_idx: this.activeIdx, x: p.x, y: p.y });
+        this.session.send(Channel.Input, Kind.MOUSE_BUTTON, { button: "right", down: true });
+        this.session.send(Channel.Input, Kind.MOUSE_BUTTON, { button: "right", down: false });
+        this.vCursor.classList.add("pulse");
+        setTimeout(() => this.vCursor.classList.remove("pulse"), 220);
+      }, 460);
+      this.touchGesture = {
+        mode: "one",
+        startX: e.clientX,
+        startY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        startAt: now,
+        moved: false,
+        dragging: dragTap,
+        longPressed: false,
+        longPressTimer: lpTimer,
+        lastFramePt: ptr,
+      };
+    } else if (this.touches.size === 2) {
+      const pts = [...this.touches.values()];
+      const dx = pts[1].x - pts[0].x;
+      const dy = pts[1].y - pts[0].y;
+      const midX = (pts[0].x + pts[1].x) / 2;
+      const midY = (pts[0].y + pts[1].y) / 2;
+      if (this.touchGesture?.dragging) {
+        this.releaseButtons();
+      }
+      this.touchGesture = {
+        mode: "two",
+        prevDist: Math.hypot(dx, dy) || 1,
+        prevMidX: midX,
+        prevMidY: midY,
+        startAt: performance.now(),
+        moved: false,
+        pinchActive: false,
+        longPressTimer: 0,
+      };
+    }
+  }
+
+  onTouchMove(e) {
+    if (!this.touches.has(e.pointerId) || !this.touchGesture) return;
+    this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.touchGesture.mode === "one" && this.touches.size === 1) {
+      const g = this.touchGesture;
+      const dx = e.clientX - g.lastX;
+      const dy = e.clientY - g.lastY;
+      g.lastX = e.clientX;
+      g.lastY = e.clientY;
+      if (!g.moved && Math.hypot(e.clientX - g.startX, e.clientY - g.startY) > 7) {
+        g.moved = true;
+        this._clearLongPress();
+      }
+      if (!g.moved) return;
+      if (this.touchMode === "trackpad") {
+        const ptr = this._ensureVirtualPointer();
+        const rect = this.canvas.getBoundingClientRect();
+        const { width, height } = this.canvas;
+        const scale = Math.min(rect.width / width, rect.height / height) || 1;
+        const gain = 1.45;
+        ptr.x = Math.max(0, Math.min(width - 1, Math.round(ptr.x + (dx / scale) * gain)));
+        ptr.y = Math.max(0, Math.min(height - 1, Math.round(ptr.y + (dy / scale) * gain)));
+        this._positionVirtualCursor();
+        this.pendingMove = { ...ptr };
+        if (!this.moveRaf) this.moveRaf = requestAnimationFrame(() => this.flushMove());
+      } else {
+        const p = this.toFramePoint(e);
+        g.lastFramePt = p;
+        this.pendingMove = p;
+        if (!this.moveRaf) this.moveRaf = requestAnimationFrame(() => this.flushMove());
+      }
+    } else if (this.touches.size === 2) {
+      const g = this.touchGesture;
+      const pts = [...this.touches.values()];
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+      const midX = (pts[0].x + pts[1].x) / 2;
+      const midY = (pts[0].y + pts[1].y) / 2;
+      const distRatio = dist / (g.prevDist || dist);
+      const midDy = midY - g.prevMidY;
+      const midDx = midX - g.prevMidX;
+      if (Math.abs(distRatio - 1) > 0.04 || this.zoom > 1.05) {
+        g.pinchActive = true;
+        g.moved = true;
+        this.zoom = Math.max(1, Math.min(3, this.zoom * distRatio));
+        this.panX += midDx;
+        this.panY += midDy;
+        this._applyZoomTransform();
+      } else if (Math.abs(midDy) >= 4 || Math.abs(midDx) >= 4) {
+        g.moved = true;
+        this.wheel.x -= midDx / 28;
+        this.wheel.y -= midDy / 28;
+        const wx = Math.trunc(this.wheel.x);
+        const wy = Math.trunc(this.wheel.y);
+        if (wx || wy) {
+          this.wheel.x -= wx;
+          this.wheel.y -= wy;
+          this.session.send(Channel.Input, Kind.MOUSE_WHEEL, { dx: wx, dy: wy });
+        }
+      }
+      g.prevDist = dist;
+      g.prevMidX = midX;
+      g.prevMidY = midY;
+    }
+  }
+
+  onTouchUp(e) {
+    this.touches.delete(e.pointerId);
+    const g = this.touchGesture;
+    this._clearLongPress();
+    if (!g) return;
+    if (g.mode === "two") {
+      if (!g.moved && performance.now() - g.startAt < 260 && this.touches.size === 0) {
+        this.session.send(Channel.Input, Kind.MOUSE_BUTTON, { button: "right", down: true });
+        this.session.send(Channel.Input, Kind.MOUSE_BUTTON, { button: "right", down: false });
+      }
+      if (this.touches.size === 0) this.touchGesture = null;
+      return;
+    }
+    if (g.dragging) {
+      this.releaseButtons();
+      this.touchGesture = null;
+      return;
+    }
+    if (!g.moved && !g.longPressed && performance.now() - g.startAt < 250) {
+      const p = this.touchMode === "trackpad" ? this._ensureVirtualPointer() : this.toFramePoint(e);
+      if (this.touchMode === "trackpad") this._positionVirtualCursor();
+      this.session.send(Channel.Input, Kind.MOUSE_MOVE, { display_idx: this.activeIdx, x: p.x, y: p.y });
+      this.session.send(Channel.Input, Kind.MOUSE_BUTTON, { button: "left", down: true });
+      this.session.send(Channel.Input, Kind.MOUSE_BUTTON, { button: "left", down: false });
+      this.lastTapAt = performance.now();
+    }
+    if (this.touches.size === 0) this.touchGesture = null;
   }
 
   onWheel(e) {
@@ -785,6 +1279,8 @@ export class DesktopPanel {
   }
 
   releaseButtons() {
+    this.touches.clear();
+    this._clearLongPress();
     for (const button of this.heldButtons) {
       if (this.session.ready) this.session.send(Channel.Input, Kind.MOUSE_BUTTON, { button, down: false });
     }
@@ -796,45 +1292,56 @@ export class DesktopPanel {
       if (this.session.ready) this.session.send(Channel.Input, Kind.KEY_EVENT, { key, down: false });
     }
     this.heldKeys.clear();
+    this.stickyModsClear();
     this.releaseButtons();
   }
 
-  async pasteText() {
-    let initial = "";
-    try {
-      initial = (await navigator.clipboard?.readText?.()) ?? "";
-    } catch {
-      /* clipboard permission denied: start empty */
+  syncFullscreen(active) {
+    this.stage.classList.toggle("fullscreen", active);
+    document.body.classList.toggle("mobile-fullscreen", active);
+    if (active) {
+      this.revealHud({ sticky: IS_COARSE_POINTER });
+    } else {
+      clearTimeout(this.hudTimer);
+      this.stage.classList.remove("hud-visible");
     }
-    const text = await promptModal("Paste text to remote", {
-      label: "This text will be typed into the focused window on the remote desktop.",
-      value: initial,
-      multiline: true,
-      confirmLabel: "Send",
-    });
-    if (text && this.session.ready) this.session.send(Channel.Input, Kind.CLIPBOARD_SET, { text });
-    else if (text) this.toast("Not connected.");
-    this.canvas.focus({ preventScroll: true });
+    requestAnimationFrame(() => this._positionVirtualCursor());
   }
 
   async toggleFullscreen() {
-    try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      } else {
+    if (document.fullscreenElement === this.stage) {
+      this.cssFullscreen = false;
+      await document.exitFullscreen().catch(() => {});
+      this.syncFullscreen(false);
+      return;
+    }
+    if (this.cssFullscreen) {
+      this.cssFullscreen = false;
+      this.syncFullscreen(false);
+      return;
+    }
+    const supportsNative = Boolean(document.fullscreenEnabled && typeof this.stage.requestFullscreen === "function");
+    if (supportsNative) {
+      try {
         await this.stage.requestFullscreen({ navigationUI: "hide" });
         await navigator.keyboard?.lock?.().catch(() => {});
+        this.syncFullscreen(true);
         this.canvas.focus({ preventScroll: true });
+        return;
+      } catch {
+        // Fall through to viewport CSS fullscreen (iOS Safari / embedded webviews).
       }
-    } catch (err) {
-      this.toast(`Fullscreen failed: ${err.message}`);
     }
+    this.cssFullscreen = true;
+    this.syncFullscreen(true);
   }
 
   destroy() {
     clearInterval(this.statsTimer);
     clearTimeout(this.hudTimer);
+    this._clearLongPress();
     cancelAnimationFrame(this.moveRaf);
+    document.body.classList.remove("mobile-fullscreen");
     document.removeEventListener("fullscreenchange", this.onFullscreenChange);
     if (document.fullscreenElement === this.stage) document.exitFullscreen().catch(() => {});
     if (this.visualCache) this.visualCache.reset();
