@@ -6,6 +6,7 @@ license.workspace = true
 description = "Pure deterministic environment state graph, preconditions, leases, and action verification for Desqlo Aether"
 
 [dependencies]
+dirs = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
