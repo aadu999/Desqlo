@@ -1,10 +1,11 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use aether_state::{
     ActionCapability, ActionOperation, ActionRequest, ActionStatus, ControlMode, Precondition,
-    Provenance, Rect, SemanticNode, WindowInfo,
+    Provenance, Rect, SemanticNode, TaskBudget, TaskState, WindowInfo,
 };
 use desqlo_agent::session::DesktopHandle;
 use desqlo_agent::{
@@ -46,6 +47,13 @@ impl SemanticObserver for MockObserver {
         let obs = self.state.lock().unwrap().clone();
         Box::pin(async move { obs })
     }
+}
+
+fn ts_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 fn env_with_window(win_id: &str, app: &str, btn_enabled: bool) -> ObservedEnvironment {
@@ -323,4 +331,184 @@ async fn test_observe_region_clamps_and_encodes_webp() {
     );
     let b64 = res.artifact_webp_b64.expect("webp base64 artifact");
     assert!(!b64.is_empty());
+}
+
+#[tokio::test]
+async fn test_task_budget_enforcement_in_runtime() {
+    let observer = Arc::new(MockObserver::new(env_with_window("win-1", "Editor", true)));
+    let mut rt = AetherRuntime::new(observer);
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let mut shells = ShellManager::new(tx);
+
+    let _ = rt.refresh().await;
+
+    let ts = ts_now();
+    // ObserveSnapshot counts as an observation, so set observation budget = 2
+    let budget = TaskBudget {
+        max_actions: 10,
+        max_region_observations: 2,
+        timeout_ms: 60_000,
+        ..Default::default()
+    };
+    rt.task_store_mut().create_task(
+        "task-budget".into(),
+        "agent-a".into(),
+        "budgeted task".into(),
+        budget,
+        ts,
+        false,
+    );
+    rt.task_store_mut()
+        .transition("task-budget", TaskState::Running, ts)
+        .unwrap();
+
+    // First two observations succeed under budget
+    for i in 0..2 {
+        let res = rt
+            .execute_action(
+                ActionRequest {
+                    action_id: format!("act-b-{i}"),
+                    principal_id: "agent-a".into(),
+                    session_id: "sess-1".into(),
+                    task_id: Some("task-budget".into()),
+                    expected_revision: None,
+                    preconditions: vec![],
+                    capability: ActionCapability::SemanticObserve,
+                    operation: ActionOperation::ObserveSnapshot,
+                    idempotency_key: format!("idem-b-{i}"),
+                    timeout_ms: 1000,
+                },
+                &mut shells,
+                None,
+            )
+            .await;
+        assert_eq!(
+            res.status,
+            ActionStatus::Succeeded,
+            "observation {i} should succeed"
+        );
+    }
+
+    // Third observation exceeds budget -> Rejected + task auto-fails
+    let res = rt
+        .execute_action(
+            ActionRequest {
+                action_id: "act-b-exceeded".into(),
+                principal_id: "agent-a".into(),
+                session_id: "sess-1".into(),
+                task_id: Some("task-budget".into()),
+                expected_revision: None,
+                preconditions: vec![],
+                capability: ActionCapability::SemanticObserve,
+                operation: ActionOperation::ObserveSnapshot,
+                idempotency_key: "idem-b-exceeded".into(),
+                timeout_ms: 1000,
+            },
+            &mut shells,
+            None,
+        )
+        .await;
+    assert_eq!(res.status, ActionStatus::Rejected);
+    assert_eq!(res.error_code.as_deref(), Some("budget_exceeded"));
+    assert_eq!(
+        rt.task_store().get_task("task-budget").unwrap().state,
+        TaskState::Failed
+    );
+}
+
+#[tokio::test]
+async fn test_approval_gating_in_runtime() {
+    let observer = Arc::new(MockObserver::new(env_with_window("win-1", "Editor", true)));
+    let mut rt = AetherRuntime::new(observer);
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let mut shells = ShellManager::new(tx);
+
+    let _ = rt.refresh().await;
+
+    let ts = ts_now();
+    // Create a task that requires approval with generous budget
+    rt.task_store_mut().create_task(
+        "task-approval".into(),
+        "agent-a".into(),
+        "approval-required task".into(),
+        TaskBudget {
+            max_actions: 100,
+            max_region_observations: 100,
+            timeout_ms: 300_000,
+            ..Default::default()
+        },
+        ts,
+        true,
+    );
+    rt.task_store_mut()
+        .transition("task-approval", TaskState::Running, ts)
+        .unwrap();
+
+    // Action against this task triggers auto-approval gating; budget is consumed first,
+    // then the approval request transitions the task to WaitingApproval.
+    let res = rt
+        .execute_action(
+            ActionRequest {
+                action_id: "act-gated".into(),
+                principal_id: "agent-a".into(),
+                session_id: "sess-1".into(),
+                task_id: Some("task-approval".into()),
+                expected_revision: None,
+                preconditions: vec![],
+                capability: ActionCapability::SemanticObserve,
+                operation: ActionOperation::ObserveSnapshot,
+                idempotency_key: "idem-gated".into(),
+                timeout_ms: 1000,
+            },
+            &mut shells,
+            None,
+        )
+        .await;
+    assert_eq!(res.status, ActionStatus::Rejected);
+    assert_eq!(res.error_code.as_deref(), Some("waiting_approval"));
+    assert!(res.message.as_ref().unwrap().contains("approval_id"));
+
+    // Task should be in WaitingApproval state
+    assert_eq!(
+        rt.task_store().get_task("task-approval").unwrap().state,
+        TaskState::WaitingApproval
+    );
+
+    // Pending approval exists
+    assert_eq!(rt.task_store().list_pending_approvals().len(), 1);
+    let approval_id = rt.task_store().list_pending_approvals()[0]
+        .approval_id
+        .clone();
+
+    // Approve it -> task goes back to Running
+    rt.task_store_mut()
+        .decide_approval(&approval_id, true, ts_now())
+        .unwrap();
+    assert_eq!(
+        rt.task_store().get_task("task-approval").unwrap().state,
+        TaskState::Running
+    );
+
+    // After approval, a new action with a different idempotency key succeeds
+    let res2 = rt
+        .execute_action(
+            ActionRequest {
+                action_id: "act-after-approval".into(),
+                principal_id: "agent-a".into(),
+                session_id: "sess-1".into(),
+                task_id: Some("task-approval".into()),
+                expected_revision: None,
+                preconditions: vec![],
+                capability: ActionCapability::SemanticObserve,
+                operation: ActionOperation::ObserveSnapshot,
+                idempotency_key: "idem-after-approval".into(),
+                timeout_ms: 1000,
+            },
+            &mut shells,
+            None,
+        )
+        .await;
+    // This will also be gated (require_approval is still true), creating another approval
+    assert_eq!(res2.status, ActionStatus::Rejected);
+    assert_eq!(res2.error_code.as_deref(), Some("waiting_approval"));
 }

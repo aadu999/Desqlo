@@ -10,6 +10,7 @@ pub mod action;
 pub mod graph;
 pub mod journal;
 pub mod lease;
+pub mod task;
 
 pub use action::{
     ActionCapability, ActionOperation, ActionRequest, ActionResult, ActionStatus, AuditRecord,
@@ -21,3 +22,6 @@ pub use graph::{
 };
 pub use journal::IdempotencyJournal;
 pub use lease::{ControlLease, ControlMode, LeaseError};
+pub use task::{
+    ApprovalRequest, BudgetExceeded, TaskBudget, TaskRecord, TaskState, TaskStore, TaskStoreError,
+};

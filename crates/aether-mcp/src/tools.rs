@@ -1,8 +1,10 @@
 use std::io::Write as _;
 
+use std::time::Duration;
+
 use aether_state::{
     ActionCapability, ActionOperation, ActionRequest, ControlMode, Precondition, Rect,
-    SemanticQuery,
+    SemanticQuery, TaskBudget,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -212,6 +214,56 @@ pub fn tool_definitions() -> Vec<Value> {
                     "truncate": { "type": "boolean", "description": "Truncate before writing when offset == 0 (default true)." }
                 },
                 "required": ["path", "content"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "create_task",
+            "description": "Create a budget-bounded agent task with optional approval gating on the connected device.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "task_id": { "type": "string", "description": "Unique task identifier." },
+                    "principal_id": { "type": "string", "description": "Agent principal owning this task." },
+                    "description": { "type": "string", "description": "Human-readable task description." },
+                    "max_actions": { "type": "integer", "minimum": 1, "description": "Maximum action budget (default 100)." },
+                    "max_region_observations": { "type": "integer", "minimum": 1, "description": "Maximum observation budget (default 20)." },
+                    "timeout_ms": { "type": "integer", "minimum": 1000, "description": "Task timeout in milliseconds (default 300000)." },
+                    "require_approval": { "type": "boolean", "description": "If true, every action under this task requires human approval before execution." }
+                },
+                "required": ["task_id", "principal_id", "description"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "get_task_status",
+            "description": "Query the current state and budget usage of a previously created task.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "task_id": { "type": "string", "description": "Task identifier to query." }
+                },
+                "required": ["task_id"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "subscribe_events",
+            "description": "Subscribe to live semantic delta and event notifications from the connected device (SEMANTIC_DELTA, SEMANTIC_EVENT).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "poll_events",
+            "description": "Poll for buffered semantic delta/event notifications after subscribe_events. Returns events received within the timeout window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "timeout_ms": { "type": "integer", "minimum": 50, "maximum": 5000, "description": "Milliseconds to wait for events (default 500)." }
+                },
                 "additionalProperties": false
             }
         }),
@@ -615,6 +667,71 @@ impl AetherMcpServer {
                     .write_file_chunk(&path, offset, truncate, content.into_bytes())
                     .await
                     .map_err(|e| format!("write_file('{path}') failed: {e}"))
+            }
+            "create_task" => {
+                let task_id = req_str(&args, "task_id")?;
+                let principal_id = req_str(&args, "principal_id")?;
+                let description = req_str(&args, "description")?;
+                let budget = TaskBudget {
+                    max_actions: args
+                        .get("max_actions")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(100) as u32,
+                    max_region_observations: args
+                        .get("max_region_observations")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(20) as u32,
+                    timeout_ms: args
+                        .get("timeout_ms")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(300_000),
+                    ..Default::default()
+                };
+                let require_approval = args
+                    .get("require_approval")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let task = self
+                    .client
+                    .create_task(
+                        &task_id,
+                        &principal_id,
+                        &description,
+                        budget,
+                        require_approval,
+                    )
+                    .await
+                    .map_err(|e| format!("create_task failed: {e}"))?;
+                Ok(serde_json::to_value(task).unwrap_or(Value::Null))
+            }
+            "get_task_status" => {
+                let task_id = req_str(&args, "task_id")?;
+                let task = self
+                    .client
+                    .get_task_status(&task_id)
+                    .await
+                    .map_err(|e| format!("get_task_status failed: {e}"))?;
+                Ok(serde_json::to_value(task).unwrap_or(Value::Null))
+            }
+            "subscribe_events" => {
+                self.client
+                    .subscribe_events()
+                    .await
+                    .map_err(|e| format!("subscribe_events failed: {e}"))?;
+                Ok(json!({ "subscribed": true }))
+            }
+            "poll_events" => {
+                let timeout_ms = args
+                    .get("timeout_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(500)
+                    .clamp(50, 5_000);
+                let events = self
+                    .client
+                    .poll_events(Duration::from_millis(timeout_ms))
+                    .await
+                    .map_err(|e| format!("poll_events failed: {e}"))?;
+                Ok(json!({ "events": events, "count": events.len() }))
             }
             "close_session" => {
                 self.client.close_session().await;

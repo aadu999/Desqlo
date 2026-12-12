@@ -60,6 +60,9 @@ export const Kind = Object.freeze({
   LEASE_REQUEST: 3,
   LEASE_STATE: 4,
   HUMAN_TAKEOVER: 5,
+  APPROVAL_REQUEST: 6,
+  APPROVAL_DECISION: 7,
+  TASK_UPDATE: 8,
   // VisualCache (8)
   CACHE_CAPS: 1,
   TILE_OP_BATCH: 2,

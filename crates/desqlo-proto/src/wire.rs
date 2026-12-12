@@ -141,6 +141,9 @@ pub mod packet_kind {
     pub const LEASE_REQUEST: u8 = 3;
     pub const LEASE_STATE: u8 = 4;
     pub const HUMAN_TAKEOVER: u8 = 5;
+    pub const APPROVAL_REQUEST: u8 = 6;
+    pub const APPROVAL_DECISION: u8 = 7;
+    pub const TASK_UPDATE: u8 = 8;
 
     // VisualCache channel (8)
     /// Viewer -> agent: cache limits and supported tile codecs
@@ -547,6 +550,9 @@ mod tests {
                 vec![0xF0; 13],
             ),
             (Channel::Control, packet_kind::CAPABILITY_NEGOTIATE, vec![]),
+            (Channel::Action, packet_kind::APPROVAL_REQUEST, vec![4, 5]),
+            (Channel::Action, packet_kind::APPROVAL_DECISION, vec![6]),
+            (Channel::Action, packet_kind::TASK_UPDATE, vec![7, 8, 9]),
         ] {
             let pkt = FramePacket::with_json(
                 channel,
