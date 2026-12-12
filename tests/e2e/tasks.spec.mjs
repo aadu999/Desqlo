@@ -123,7 +123,8 @@ test("create and delegate a task without any devices", async ({page}) => {
       const data = JSON.parse(body.messages[1].content);
       received.push({data,auth:req.headers.authorization,path:req.url,tools:body.tools});
       if (!data.inputs.length) await hold;
-      const content = data.inputs.length ? JSON.stringify({approved:true,summary:"Both inputs agree."}) : data.title + " findings";
+      const content = data.title==="Recovery · Brief" ? JSON.stringify({approved:false,summary:"Restore evidence missing."})
+        : body.messages[0].content.includes("Independently assess") ? JSON.stringify({approved:true,summary:"Both inputs agree."}) : data.title + " findings";
       res.end(JSON.stringify({choices:[{finish_reason:"stop",message:{content}}]}));
     });
     provider.listen(0,"127.0.0.1");
@@ -187,6 +188,57 @@ test("create and delegate a task without any devices", async ({page}) => {
     await expect(reviewRow).toContainText("approved");
     await reviewRow.click();
     await expect(dialog).toContainText("Both inputs agree.");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button",{name:"New task"}).click();
+    await dialog.getByLabel("Title").fill("Release readiness");
+    await dialog.getByLabel("Instructions").fill("Decide whether to release. Integration tests passed on Linux. macOS results are missing.");
+    await dialog.getByLabel("Execution").selectOption({label:"Mission · Parallel challenge + review"});
+    await expect(dialog).toContainText("3 worker claims maximum");
+    await dialog.getByLabel("Propose a plan").selectOption("first");
+    await dialog.getByLabel("Challenge assumptions").selectOption("first");
+    await dialog.getByRole("button",{name:"Launch mission"}).click();
+    await expect(dialog).toContainText("Choose two different analysts");
+    await dialog.getByLabel("Challenge assumptions").selectOption("second");
+    await dialog.getByLabel("Title").fill("Release readiness");
+    if (process.env.DESQLO_DOCS_CAPTURE==="1") {
+      await page.setViewportSize({width:1280,height:1300});
+      await expect(dialog.locator(".form-error")).toBeEmpty();
+      await dialog.screenshot({path:path.join(root,"docs/images/mission.png")});
+    }
+    await dialog.getByRole("button",{name:"Launch mission"}).click();
+    await expect(page.locator(".task-row").filter({hasText:"Release readiness"})).toHaveCount(3);
+    await run("auditor");
+    expect(received).toHaveLength(3);
+    await Promise.all([run("first"),run("second")]);
+    await run("auditor");
+    expect(received).toHaveLength(6);
+    expect(received[5].data.inputs.map(i=>i.title).sort()).toEqual(["Release readiness · Challenge","Release readiness · Plan"]);
+    const brief=page.locator(".task-row").filter({hasText:"Release readiness · Brief"});
+    await expect(brief).toContainText("approved");
+    await brief.click();
+    await expect(dialog.locator(".mission-steps")).toContainText("Release readiness · Plan · completed");
+    await expect(dialog.locator(".task-output")).toHaveText("Both inputs agree.");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button",{name:"New task"}).click();
+    await dialog.getByLabel("Title").fill("Recovery");
+    await dialog.getByLabel("Instructions").fill("Propose a safe release after a failed backup check.");
+    await dialog.getByLabel("Execution").selectOption({label:"Mission · Critique + revision"});
+    await dialog.getByLabel("Propose a plan").selectOption("first");
+    await dialog.getByLabel("Critique the plan").selectOption("second");
+    await dialog.getByLabel("Acceptance criteria").fill("Require evidence of a successful restore.");
+    await expect(dialog).toContainText("4 worker claims maximum");
+    await dialog.getByRole("button",{name:"Launch mission"}).click();
+    await expect(page.locator(".task-row").filter({hasText:"Recovery ·"})).toHaveCount(4);
+    await run("second");
+    expect(received).toHaveLength(6);
+    for (const worker of ["first","second","first","auditor"]) await run(worker);
+    expect(received.slice(6).map(r=>r.data.inputs.length)).toEqual([0,1,2,3]);
+    expect(received[8].data.inputs[1].result).toBe("Recovery · Critique findings");
+    expect(received[9].data.instructions).toContain("successful restore");
+    const verdict=page.locator(".task-row").filter({hasText:"Recovery · Brief"});
+    await expect(verdict).toContainText("failed");
+    await verdict.click();
+    await expect(dialog.locator(".task-output")).toHaveText("Restore evidence missing.");
     expect(sockets).toEqual([]);
   } finally {
     advisor.closeAllConnections();

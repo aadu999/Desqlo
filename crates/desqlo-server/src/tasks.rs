@@ -20,6 +20,8 @@ pub fn routes() -> Router<AppState> {
             "/api/advisor",
             get(crate::advisor::info).post(crate::advisor::ask),
         )
+        .route("/api/missions", post(launch))
+        .route("/api/missions/{id}/stop", post(stop_mission))
         .route("/api/tasks", get(board).post(create))
         .route("/api/tasks/{id}", post(edit))
         .route("/api/delegate", get(inbox))
@@ -120,6 +122,7 @@ pub async fn revoke(db: &Database, name: &str) -> Result<(), DbError> {
 
 fn task(row: SqliteRow) -> Value {
     json!({
+        "mission":row.try_get::<String,_>("mission").ok(),
         "role":row.try_get::<String,_>("role").ok(),
         "target":row.try_get::<String,_>("target").ok(),
         "depends_on":row.try_get::<String,_>("deps").ok().map(|v|v.split(',').map(String::from).collect::<Vec<_>>()).unwrap_or_default(),
@@ -182,7 +185,7 @@ async fn board(
             SELECT i.task_id FROM job_inputs i JOIN blocked b ON i.source=b.id
             JOIN work_items child ON child.id=i.task_id WHERE child.status='waiting'
          )
-         SELECT w.*,m.role,m.target,s.due,COALESCE(w.status='waiting' AND s.due>?,0) AS scheduled,
+         SELECT w.*,m.role,m.target,s.due,(SELECT mission FROM mission_steps WHERE task_id=w.id) AS mission,COALESCE(w.status='waiting' AND s.due>?,0) AS scheduled,
          (m.role IS NOT NULL AND w.status='running' AND w.updated<=?) AS stalled,(SELECT image FROM isolated_jobs WHERE task_id=w.id) AS image,
          (SELECT group_concat(source) FROM job_inputs WHERE task_id=w.id) AS deps,
          (w.status='waiting' AND w.id IN (SELECT id FROM blocked)) AS blocked
@@ -223,17 +226,153 @@ async fn create(
     _: SteppedUpSession,
     Json(input): Json<NewTask>,
 ) -> Result<Json<Value>, AuthError> {
-    if !valid(&input.title, 120) || !valid(&input.instructions, 4000) {
-        return Err(AuthError::BadRequest(
-            "Enter a title and instructions within the size limits.".into(),
-        ));
-    }
     let now = unix_now_secs();
     let mut tx =
         s.db.pool()
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(DbError::from)?;
+    let created = insert_task(&mut tx, input, now).await?;
+    prune(&mut tx).await?;
+    tx.commit().await.map_err(DbError::from)?;
+    Ok(Json(created))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Mission {
+    id: String,
+    title: String,
+    goal: String,
+    analysts: Vec<String>,
+    reviewer: String,
+    max_claims: usize,
+    revision_criteria: Option<String>,
+    not_before: Option<i64>,
+}
+
+// All steps become visible together. A worker can neither expand the graph nor
+// redirect a finding to another identity.
+async fn launch(
+    State(s): State<AppState>,
+    _: SteppedUpSession,
+    Json(plan): Json<Mission>,
+) -> Result<Json<Value>, AuthError> {
+    let id = Uuid::parse_str(&plan.id)
+        .map_err(|_| AuthError::BadRequest("Invalid mission ID".into()))?
+        .to_string();
+    let revise = plan.revision_criteria.is_some();
+    if !valid(&plan.title, 96)
+        || !valid(&plan.goal, 3600)
+        || !(1..=2).contains(&plan.analysts.len())
+        || plan
+            .revision_criteria
+            .as_ref()
+            .is_some_and(|c| !valid(c, 500) || plan.analysts.len() != 2 || plan.goal.len() > 3100)
+        || plan.max_claims != plan.analysts.len() + 1 + usize::from(revise)
+        || plan.analysts.iter().any(|a| a == &plan.reviewer)
+        || (plan.analysts.len() == 2 && plan.analysts[0] == plan.analysts[1])
+    {
+        return Err(AuthError::BadRequest(
+            "Use a short goal, distinct workers and a matching claim limit.".into(),
+        ));
+    }
+    let mut tx =
+        s.db.pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(DbError::from)?;
+    let now = unix_now_secs();
+    let mut parents = Vec::<String>::new();
+    let planner = &plan.analysts[0];
+    let mut steps = vec![(
+        planner,
+        "Plan",
+        "Propose the shortest practical plan. Cite supplied evidence, dependencies and missing facts. Do not claim work has been performed.",
+    )];
+    if let Some(second) = plan.analysts.get(1) {
+        if revise {
+            steps.push((second,"Critique","Assess the plan against each acceptance criterion. Cite the exact gaps and propose specific corrections."));
+            steps.push((planner,"Revision","Revise the plan using the critique. Explain which gaps remain. Never invent evidence to satisfy a criterion."));
+        } else {
+            steps.push((second,"Challenge","Independently challenge assumptions. Identify failure modes and propose a check that could disprove the leading explanation."));
+        }
+    }
+    steps.push((&plan.reviewer,"Brief","Evaluate the final proposal independently against the goal and any acceptance criteria. Reject unsupported claims and unmet criteria. Summarize evidence, uncertainty, the next action and any decision the owner must make."));
+    let criteria = plan
+        .revision_criteria
+        .as_ref()
+        .map(|c| format!("\n\nAcceptance criteria\n{c}"))
+        .unwrap_or_default();
+    for (worker, step, prompt) in steps {
+        let review = step == "Brief";
+        let task = NewTask {
+            title: format!("{} · {step}", plan.title.trim()),
+            instructions: format!(
+                "{prompt}\n\nGoal and context supplied by the owner\n{}{criteria}",
+                plan.goal.trim()
+            ),
+            role: Some(if review { "review" } else { "analysis" }.into()),
+            assignee: Some(worker.clone()),
+            image: None,
+            not_before: plan.not_before,
+            depends_on: if review || revise {
+                parents.clone()
+            } else {
+                vec![]
+            },
+        };
+        let created = insert_task(&mut tx, task, now).await?;
+        let task_id = created["id"].as_str().unwrap();
+        let added =
+            sqlx::query("INSERT OR IGNORE INTO mission_steps(mission,step,task_id) VALUES(?,?,?)")
+                .bind(&id)
+                .bind(step)
+                .bind(task_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(DbError::from)?;
+        if added.rows_affected() != 1 {
+            return Err(AuthError::Conflict(
+                "Mission already submitted. Check the task board.".into(),
+            ));
+        }
+        parents.push(task_id.to_owned());
+    }
+    prune(&mut tx).await?;
+    tx.commit().await.map_err(DbError::from)?;
+    Ok(Json(json!({"mission":id,"tasks":parents})))
+}
+
+async fn stop_mission(
+    State(s): State<AppState>,
+    _: SteppedUpSession,
+    Path(id): Path<String>,
+    Json(_): Json<Stop>,
+) -> Result<StatusCode, AuthError> {
+    let result=sqlx::query("UPDATE work_items SET status='cancelled',updated=?,revision=revision+1
+        WHERE status IN ('waiting','running') AND id IN (SELECT task_id FROM mission_steps WHERE mission=?)")
+        .bind(unix_now_secs()).bind(id).execute(s.db.pool()).await.map_err(DbError::from)?;
+    if result.rows_affected() == 0 {
+        return Err(changed());
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stop {}
+
+async fn insert_task(
+    tx: &mut sqlx::SqliteConnection,
+    input: NewTask,
+    now: i64,
+) -> Result<Value, AuthError> {
+    if !valid(&input.title, 120) || !valid(&input.instructions, 4000) {
+        return Err(AuthError::BadRequest(
+            "Enter a title and instructions within the size limits.".into(),
+        ));
+    }
     let mut assignee = input.assignee;
     let role = input.role.as_deref();
     if !matches!(role, None | Some("analysis" | "review"))
@@ -345,6 +484,10 @@ async fn create(
             .map_err(DbError::from)?;
         created["image"] = json!(image);
     }
+    Ok(created)
+}
+
+async fn prune(tx: &mut sqlx::SqliteConnection) -> Result<(), AuthError> {
     sqlx::query(
         "DELETE FROM work_items WHERE id IN (
           SELECT id FROM work_items WHERE status IN ('completed','failed','cancelled')
@@ -354,8 +497,7 @@ async fn create(
     .execute(&mut *tx)
     .await
     .map_err(DbError::from)?;
-    tx.commit().await.map_err(DbError::from)?;
-    Ok(Json(created))
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -381,7 +523,7 @@ async fn edit(
         Edit::Requeue { revision } => sqlx::query(
             "UPDATE work_items SET status='waiting',assignee=NULL,result='',updated=?,revision=revision+1
              WHERE id=? AND revision=? AND status='running' AND updated<=?
-             AND EXISTS(SELECT 1 FROM model_jobs WHERE task_id=id)")
+             AND EXISTS(SELECT 1 FROM model_jobs WHERE task_id=id) AND NOT EXISTS(SELECT 1 FROM mission_steps WHERE task_id=id)")
             .bind(now).bind(id).bind(revision).bind(now-300).execute(s.db.pool()).await,
         Edit::Cancel { revision } => sqlx::query(
             "UPDATE work_items SET status='cancelled',revision=revision+1,updated=? WHERE id=? AND revision=? AND status IN ('draft','queued','running','waiting')")

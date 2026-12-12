@@ -2,6 +2,32 @@
 
 Use the command center to assign text tasks to authenticated workers, combine results and require a second delegate to review them. No enrolled computer or remote viewer is needed. This workflow sends text to a configured model provider. It has no shell, file, desktop, browser or deployment tools.
 
+## Launch a mission
+
+Start from **+ New task**, **Ask Desqlo → Draft task** or **Test history → Investigate**. Enter a title and goal with the evidence you want the workers to use. Under **Execution** choose a mission, check each worker's name and activity, optionally set the earliest start and choose **Launch mission**. The server queues the entire workflow in one transaction.
+
+| Goal | Execution | Maximum worker claims |
+|---|---|---:|
+| Get a concise recommendation | Plan + review | 2 |
+| Challenge an assumption independently | Parallel challenge + review | 3 |
+| Improve a proposal against explicit acceptance criteria | Critique + revision | 4 |
+
+![Mission setup in Chromium with three synthetic workers](images/mission.png)
+
+**Example** — Ask whether a release is ready when Linux passed and macOS results are missing. For the revision workflow enter a criterion such as “Require a passing result on both systems for the exact release commit. Identify missing evidence.” The planner drafts, the critic checks it, the planner revises once and a separate reviewer receives all three findings. For a parallel challenge, the second analyst works independently from the same goal, without seeing the first answer.
+
+**Worker setup** — Register one analyst and a reviewer for the two-step option, or two analysts and a reviewer for all options. See the setup below. Run the workers with polling enabled and enough job budget. The planner needs at least two claims for critique and revision. Registration alone does not start a worker. The picker prefers recent polls. Each role stays pinned to the name you confirm. Distinct names can still use the same underlying model or operator.
+
+**Results** — Open the task ending in **Brief** for the decision and linked inputs. The reviewer is asked to reject unsupported claims. Rejections and provider failures appear as failed steps. Read the returned explanation. A failed prerequisite blocks later steps. Approval grants no host or deployment rights.
+
+**Stop and spending** — Use **Stop mission** on any unfinished step to cancel all waiting and running steps. Finished results remain. Late updates are rejected. Provider calls already in flight can finish and incur charges. The gateway disables requeue for mission steps. Before launching a replacement, check the board and provider usage. The claim limit bounds assignments, not dollars. Set provider spending limits separately. The Ask Desqlo allowance covers the gateway advisor only.
+
+**Data shared** — All workers and their configured providers receive the title, goal and any criteria. In revision mode each successive worker gets all earlier results. The relay can read these records. Review sensitive fields before launching. Missions do not inspect a repository or rerun tests on their own.
+
+### Why these workflows
+
+[Dean W. Perkins's post](https://x.com/deanwperkins/status/2131722923748589713) highlights patterns described in [Anthropic's guide](https://www.anthropic.com/engineering/building-effective-agents). Use the cheapest workflow that answers the question. One analysis task handles a simple request. Named routing, chained inputs, parallel work and one bounded critique cycle handle more involved decisions. The owner selects a fixed workflow. The model cannot create additional steps. The [browser evaluation](../tests/e2e/tasks.spec.mjs) checks ordering, evidence flow, claim counts and rejection using synthetic responses. It does not measure real model accuracy.
+
 ## Example workflow
 
 1. Create a task called **Risk assessment**. Choose **AI analysis · Automatic** and describe the risks to assess. Include only material the provider is permitted to process.
@@ -78,4 +104,4 @@ Choose AI analysis or AI review and optionally set **Earliest start** in browser
 
 The board shows the last authenticated poll, **Recently polled** for 45 seconds, **Busy** for an active claim and **Stalled** after five minutes without a task update. Polls do not prove the process is still online. A one-shot worker may already have exited. Expired credentials disappear from the worker list.
 
-Inspect provider activity before selecting **Requeue** on a stalled AI task. This owner action preserves targeting, inputs and timing, clears the progress message and increments the revision so late submissions fail. The original provider request may still finish and both attempts may be billed. The service does not automatically retry, restart failed reviews or requeue shell work.
+For individual AI tasks outside a mission, inspect provider activity before selecting **Requeue** on a stalled AI task. This owner action preserves targeting, inputs and timing, clears the progress message and increments the revision so late submissions fail. The original provider request may still finish and both attempts may be billed. The service does not automatically retry, restart failed reviews or requeue shell work.

@@ -1,3 +1,4 @@
+import { missionPicker } from "./mission.js";
 import { api } from "./api.js";
 import { h, toast } from "./ui.js";
 
@@ -122,13 +123,15 @@ export function taskBoard(stepUp) {
       choices.push({role,name:null,label:"Automatic"});
       for (const m of eligible) choices.push({...m,label:m.name});
     }
+    const mission = missionPicker(models);
+    choices.push(...mission.options);
     const checks = inventory.filter(i=>!i.blocked && !["cancelled","failed"].includes(i.status)).map(i =>
       h("label",{},h("input",{type:"checkbox",value:i.id}), h("span",{},i.title," · ",state(i)," · ",assignment(i))));
     const dependencies = h("fieldset",{class:"task-inputs hidden"},
       h("legend",{},"Wait for results · up to 8"),checks.length ? checks : "No eligible inputs yet.");
     const mode = h("select",{class:"select"},
       h("option",{value:""},"Manual handoff"),
-      ...choices.map((r,i)=>h("option",{value:String(i)},(r.role ? "AI " + r.role : "Offline check") + " · " + r.label)));
+      ...choices.map((r,i)=>h("option",{value:String(i)},r.mission ? r.label : (r.role ? "AI " + r.role : "Offline check") + " · " + r.label)));
     const due = h("input",{class:"input",type:"datetime-local",disabled:true});
     const schedule = field("Earliest start · local time (optional, within 30 days)",due);
     schedule.classList.add("hidden");
@@ -142,20 +145,26 @@ export function taskBoard(stepUp) {
       help.classList.toggle("hidden", !!choice);
       manual.classList.toggle("hidden",!!choice);
       dependencies.classList.toggle("hidden",!choice?.role);
-      schedule.classList.toggle("hidden",!choice?.role);
-      due.disabled = !choice?.role;
+      mission.show(choice?.mission);
+      submit.textContent = choice?.mission ? "Launch mission" : "Create task";
+      schedule.classList.toggle("hidden",!(choice?.role || choice?.mission));
+      due.disabled = !(choice?.role || choice?.mission);
       instructions.required = !choice?.image;
       instructions.disabled = !!choice?.image;
       instructions.placeholder = choice?.image ? "Runs the fixed image check. No task text is sent into the container." : "Describe the goal, constraints and expected result.";
       note.textContent = choice?.role
         ? "The worker sends this task and selected results to its model provider. Review requires at least one input. Keep secrets out."
-        : choice ? "Pinned image " + choice.image : "";
+        : choice?.image ? "Pinned image " + choice.image : "";
     };
     const error = h("div", {role:"alert", class:"form-error"});
+    mission.root.onchange = () => { error.textContent = ""; };
     const close = h("button", {type:"button",class:"btn btn-ghost",onclick:()=>dialog.close()}, "Close");
     const cancel = h("button", {type:"button",class:"btn btn-danger",onclick:()=>{
       if (confirm("Cancel this task? Further updates will be rejected. Stop any external process separately.")) save("cancel");
     }}, "Cancel task");
+    const stop = h("button",{type:"button",class:"btn btn-danger",onclick:()=>{
+      if (confirm("Stop all unfinished mission steps? In-flight provider calls may still be billed. Late results will be rejected.")) save("stop");
+    }},"Stop mission");
     const retry = h("button",{type:"button",class:t?.stalled ? "btn" : "btn hidden",dataset:{requeue:""},onclick:()=>{
       if (confirm("No update for five minutes. The original request may still run and incur charges. Queue another attempt and reject late results?")) save("requeue");
     }}, "Requeue");
@@ -174,13 +183,16 @@ export function taskBoard(stepUp) {
       evidence && h("small",{class:"muted"},"Review the report and remove sensitive identifiers before sharing. No logs or host access are included."),
       !t && choices.length > 0 && field("Execution",mode),
       !t && note,
+      !t && mission.root,
       !t && schedule,
+      t?.mission && h("div",{class:"mission-steps"},h("strong",{},"Mission · "+t.mission.slice(0,8)),
+        inventory.filter(i=>i.mission===t.mission).map(i=>h("div",{dataset:{source:i.id}},i.title+" · "+state(i)))) ,
       !t && dependencies,
       t?.image && h("small",{class:"muted"},"Offline check · " + t.image),
       assignable && manual,
       assignable && help,
       error,
-      h("div",{class:"modal-actions"}, t?.role && t.status==="running" && retry,t && active(t) && cancel,close,assignable && submit));
+      h("div",{class:"modal-actions"}, t?.role && !t.mission && t.status==="running" && retry,t && active(t) && (t.mission ? stop : cancel),close,assignable && submit));
     const dialog = h("dialog", {class:"task-dialog","aria-labelledby":"task-heading",onclose:()=>dialog.remove()},form);
     if (t) {
       dialog.dataset.id = t.id;
@@ -198,13 +210,13 @@ export function taskBoard(stepUp) {
         return;
       }
       busy = true;
-      retry.disabled = submit.disabled = cancel.disabled = close.disabled = true;
+      stop.disabled = retry.disabled = submit.disabled = cancel.disabled = close.disabled = true;
       const data = t ? {action, revision:t.revision} : {title:title.value, instructions:instructions.value, assignee:select.value || null};
       if (action === "assign") data.assignee = select.value;
       if (!t && mode.value !== "") {
         const choice = choices[mode.value];
         data.assignee = choice.name;
-        if (choice.role) {
+        if (choice.role || choice.mission) {
           data.role = choice.role;
           if (due.value) data.not_before = Math.floor(new Date(due.value).getTime()/1000);
           data.depends_on = inputs;
@@ -214,19 +226,22 @@ export function taskBoard(stepUp) {
         }
       }
       try {
+        const launch = !t && selected?.mission && mission.request(selected.mission,data);
         await stepUp();
         if (!root.isConnected || !dialog.open) return;
-        if (t) await api.editTask(t.id,data);
+        if (launch) await api.launchMission(launch);
+        else if (action==="stop") await api.stopMission(t.mission);
+        else if (t) await api.editTask(t.id,data);
         else await api.createTask(data);
         dialog.close();
         root.open = true;
-        toast(action === "cancel" ? "Task cancelled" : action === "requeue" ? "Task requeued" : (data.assignee || data.image || data.role) ? "Task queued" : "Draft saved","success");
+        toast(launch ? "Mission queued" : action==="stop" ? "Mission stopped" : action === "cancel" ? "Task cancelled" : action === "requeue" ? "Task requeued" : (data.assignee || data.image || data.role) ? "Task queued" : "Draft saved","success");
         await refresh(true);
       } catch (err) {
         error.textContent = err.message;
       } finally {
         busy = false;
-        retry.disabled = submit.disabled = cancel.disabled = close.disabled = false;
+        stop.disabled = retry.disabled = submit.disabled = cancel.disabled = close.disabled = false;
       }
     }
   }

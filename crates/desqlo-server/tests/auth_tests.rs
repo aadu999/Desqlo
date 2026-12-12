@@ -839,6 +839,64 @@ async fn delegation_without_devices_is_scoped_and_replay_safe() {
         401
     );
     assert_eq!(call("/api/delegate", &a, Value::Null).await.0, 401);
+    let mission_id = uuid::Uuid::new_v4().to_string();
+    let mut mission = json!({"id":mission_id,"title":"Launch","goal":"Review evidence","analysts":["alpha","beta"],"reviewer":"judge","max_claims":2});
+    let missions = "/api/missions";
+    assert_eq!(call(missions, &a, mission.clone()).await.0, 401);
+    assert_eq!(call(missions, "owner", mission.clone()).await.0, 400);
+    mission["max_claims"] = json!(3);
+    mission["reviewer"] = json!("missing");
+    assert_eq!(call(missions, "owner", mission.clone()).await.0, 409);
+    assert!(call("/api/delegate/next", &a, pull.clone()).await.1["task"].is_null());
+    mission["reviewer"] = json!("judge");
+    let (code, launched) = call(missions, "owner", mission.clone()).await;
+    assert_eq!(code, 200);
+    assert_eq!(call(missions, "owner", mission).await.0, 409);
+    assert_eq!(launched["tasks"].as_array().unwrap().len(), 3);
+    let first_id = launched["tasks"][0].as_str().unwrap();
+    assert_eq!(
+        call("/api/delegate/next", &a, pull.clone()).await.1["task"]["id"],
+        first_id
+    );
+    sqlx::query("UPDATE work_items SET updated=0 WHERE id=?")
+        .bind(first_id)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(
+        call(
+            &format!("/api/tasks/{first_id}"),
+            "owner",
+            json!({"action":"requeue","revision":1})
+        )
+        .await
+        .0,
+        409
+    );
+    let stop = format!("/api/missions/{mission_id}/stop");
+    assert_eq!(call(&stop, &a, json!({})).await.0, 401);
+    assert_eq!(call(&stop, "owner", json!({})).await.0, 204);
+    assert_eq!(call(&stop, "owner", json!({})).await.0, 409);
+    let stopped = call("/api/tasks", "owner", Value::Null).await.1;
+    assert_eq!(
+        stopped["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| t["mission"] == mission_id && t["status"] == "cancelled")
+            .count(),
+        3
+    );
+    assert_eq!(
+        call(
+            &format!("/api/delegate/{first_id}"),
+            &a,
+            json!({"status":"completed","revision":1,"result":"late"})
+        )
+        .await
+        .0,
+        409
+    );
     let job = json!({"title":"Plan","instructions":"Explain","role":"analysis"});
     let (_, one) = call("/api/tasks", "owner", job.clone()).await;
     let (_, two) = call("/api/tasks", "owner", job).await;

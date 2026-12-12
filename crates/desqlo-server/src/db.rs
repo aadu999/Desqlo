@@ -224,6 +224,11 @@ impl Database {
                 role TEXT NOT NULL, target TEXT
             );
             CREATE TABLE IF NOT EXISTS advisor_usage (day INTEGER PRIMARY KEY, calls INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS mission_steps (
+                mission TEXT NOT NULL, step TEXT NOT NULL,
+                task_id TEXT UNIQUE NOT NULL REFERENCES model_jobs(task_id) ON DELETE CASCADE,
+                PRIMARY KEY (mission,step)
+            );
             CREATE TABLE IF NOT EXISTS model_polls (
                 name TEXT PRIMARY KEY REFERENCES model_roles(name) ON DELETE CASCADE,
                 seen INTEGER NOT NULL
