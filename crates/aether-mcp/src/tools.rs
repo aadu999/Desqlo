@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use aether_state::{
     ActionCapability, ActionOperation, ActionRequest, ControlMode, Precondition, Rect,
-    SemanticQuery, TaskBudget,
+    SemanticQuery, TaskBudget, TaskState,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -92,6 +92,7 @@ pub fn tool_definitions() -> Vec<Value> {
                         "required": ["x", "y", "width", "height"]
                     },
                     "principal_id": { "type": "string", "description": "Caller principal ID (default 'mcp-observer')." },
+                    "task_id": { "type": "string", "minLength": 1, "description": "Charge the running task owned by principal_id." },
                     "expected_revision": { "type": "integer", "description": "Optional StateRevision precondition guard." }
                 },
                 "required": ["rect"],
@@ -135,6 +136,7 @@ pub fn tool_definitions() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "principal_id": { "type": "string", "description": "Caller principal ID matching active lease for GUI operations." },
+                    "task_id": { "type": "string", "minLength": 1, "description": "Charge the running task owned by principal_id." },
                     "expected_revision": { "type": "integer", "description": "Expected environment revision from get_environment; aborted cleanly if stale." },
                     "focused_window_id": { "type": "string", "description": "Optional precondition requiring this window_id to remain focused." },
                     "idempotency_key": { "type": "string", "description": "Optional deduplication key so retries do not duplicate side effects." },
@@ -236,6 +238,19 @@ pub fn tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "update_task",
+            "description": "Start, complete or cancel a session task. Cancellation blocks future task actions and does not kill existing processes.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "task_id": { "type": "string" },
+                    "state": { "enum": ["running", "completed", "cancelled"] }
+                },
+                "required": ["task_id", "state"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
             "name": "get_task_status",
             "description": "Query the current state and budget usage of a previously created task.",
             "inputSchema": {
@@ -275,9 +290,10 @@ pub fn tool_definitions() -> Vec<Value> {
                 "properties": {
                     "window_id": { "type": "string", "description": "Window ID from get_environment snapshot." },
                     "principal_id": { "type": "string", "description": "Caller principal ID matching active lease (default 'mcp-agent')." },
-                    "expected_revision": { "type": "integer", "description": "Optional StateRevision precondition guard." }
+                    "task_id": { "type": "string", "minLength": 1, "description": "Charge the running task owned by principal_id." },
+                    "expected_revision": { "type": "integer", "description": "Required observed revision from get_environment." }
                 },
-                "required": ["window_id"],
+                "required": ["window_id", "expected_revision"],
                 "additionalProperties": false
             }
         }),
@@ -290,9 +306,10 @@ pub fn tool_definitions() -> Vec<Value> {
                     "node_id": { "type": "string", "description": "Semantic node ID from query_accessibility." },
                     "action": { "type": "string", "description": "Action name to invoke (default 'click')." },
                     "principal_id": { "type": "string", "description": "Caller principal ID matching active lease (default 'mcp-agent')." },
-                    "expected_revision": { "type": "integer", "description": "Optional StateRevision precondition guard." }
+                    "task_id": { "type": "string", "minLength": 1, "description": "Charge the running task owned by principal_id." },
+                    "expected_revision": { "type": "integer", "description": "Required observed revision from get_environment." }
                 },
-                "required": ["node_id"],
+                "required": ["node_id", "expected_revision"],
                 "additionalProperties": false
             }
         }),
@@ -302,19 +319,6 @@ pub fn tool_definitions() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {},
-                "additionalProperties": false
-            }
-        }),
-        json!({
-            "name": "decide_approval",
-            "description": "Approve or deny a pending approval request by approval_id.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "approval_id": { "type": "string", "description": "Approval identifier from list_approvals or action result." },
-                    "approved": { "type": "boolean", "description": "true to approve, false to deny." }
-                },
-                "required": ["approval_id", "approved"],
                 "additionalProperties": false
             }
         }),
@@ -427,6 +431,7 @@ impl AetherMcpServer {
                     .map_err(|e| format!("connect_device('{device_id}') failed: {e}"))?;
                 Ok(json!({
                     "connected": true,
+                    "observer": self.client.is_observer(),
                     "device_id": device_id,
                     "fingerprint": fingerprint,
                     "extensions": extensions,
@@ -507,7 +512,10 @@ impl AetherMcpServer {
                     action_id: Uuid::new_v4().to_string(),
                     principal_id,
                     session_id,
-                    task_id: None,
+                    task_id: args
+                        .get("task_id")
+                        .map(|_| req_str(&args, "task_id"))
+                        .transpose()?,
                     expected_revision,
                     preconditions: Vec::new(),
                     capability: ActionCapability::DesktopObserve,
@@ -644,7 +652,10 @@ impl AetherMcpServer {
                     action_id: Uuid::new_v4().to_string(),
                     principal_id,
                     session_id,
-                    task_id: None,
+                    task_id: args
+                        .get("task_id")
+                        .map(|_| req_str(&args, "task_id"))
+                        .transpose()?,
                     expected_revision,
                     preconditions,
                     capability,
@@ -755,6 +766,21 @@ impl AetherMcpServer {
                     .map_err(|e| format!("create_task failed: {e}"))?;
                 Ok(serde_json::to_value(task).unwrap_or(Value::Null))
             }
+            "update_task" => {
+                let task_id = req_str(&args, "task_id")?;
+                let state = match req_str(&args, "state")?.as_str() {
+                    "running" => TaskState::Running,
+                    "completed" => TaskState::Completed,
+                    "cancelled" => TaskState::Cancelled,
+                    _ => return Err("expected running, completed or cancelled".into()),
+                };
+                let task = self
+                    .client
+                    .transition_task(&task_id, state)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(json!(task))
+            }
             "get_task_status" => {
                 let task_id = req_str(&args, "task_id")?;
                 let task = self
@@ -801,7 +827,10 @@ impl AetherMcpServer {
                     action_id: Uuid::new_v4().to_string(),
                     principal_id,
                     session_id,
-                    task_id: None,
+                    task_id: args
+                        .get("task_id")
+                        .map(|_| req_str(&args, "task_id"))
+                        .transpose()?,
                     expected_revision,
                     preconditions: Vec::new(),
                     capability: ActionCapability::SemanticAction,
@@ -838,7 +867,10 @@ impl AetherMcpServer {
                     action_id: Uuid::new_v4().to_string(),
                     principal_id,
                     session_id,
-                    task_id: None,
+                    task_id: args
+                        .get("task_id")
+                        .map(|_| req_str(&args, "task_id"))
+                        .transpose()?,
                     expected_revision,
                     preconditions: Vec::new(),
                     capability: ActionCapability::SemanticAction,
@@ -854,37 +886,12 @@ impl AetherMcpServer {
                 Ok(serde_json::to_value(res).unwrap_or(Value::Null))
             }
             "list_approvals" => {
-                // Query the environment to get audit state including pending approvals
-                let (snapshot, _) = self
+                let approvals = self
                     .client
-                    .semantic_query(SemanticQuery {
-                        max_nodes: 0,
-                        ..Default::default()
-                    })
+                    .list_approvals()
                     .await
                     .map_err(|e| format!("list_approvals failed: {e}"))?;
-                // Approvals are surfaced through the SEMANTIC_QUERY_RESULT
-                // response metadata. Return what we have.
-                Ok(json!({
-                    "revision": snapshot.revision.0,
-                    "note": "pending approvals are surfaced via APPROVAL_REQUEST events and the web UI"
-                }))
-            }
-            "decide_approval" => {
-                let approval_id = req_str(&args, "approval_id")?;
-                let approved = args
-                    .get("approved")
-                    .and_then(|v| v.as_bool())
-                    .ok_or_else(|| "missing boolean parameter 'approved'".to_string())?;
-                let (approval, task) = self
-                    .client
-                    .decide_approval(&approval_id, approved)
-                    .await
-                    .map_err(|e| format!("decide_approval failed: {e}"))?;
-                Ok(json!({
-                    "approval": approval,
-                    "task": task,
-                }))
+                Ok(json!({ "approvals": approvals }))
             }
             "close_session" => {
                 self.client.close_session().await;

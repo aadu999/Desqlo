@@ -478,7 +478,13 @@ async fn test_e2e_agent_server_viewer() {
     let device_id = config.device_id.clone();
 
     // 3. Run the agent (desktop disabled) and wait until it is online.
-    let runtime = AgentRuntime::new(config.clone(), config_path, false).expect("runtime");
+    let runtime = AgentRuntime::with_profile(
+        config.clone(),
+        config_path,
+        false,
+        desqlo_agent::session::HostProfile::TrustedOperator,
+    )
+    .expect("runtime");
     let agent_task = tokio::spawn(async move {
         let _ = runtime.run_forever().await;
     });

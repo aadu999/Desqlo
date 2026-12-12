@@ -58,6 +58,7 @@ struct ActiveE2ee {
     send: SendCipher,
     recv: RecvCipher,
     next_req_id: u64,
+    observer: bool,
     open_shells: BTreeSet<String>,
 }
 
@@ -267,6 +268,7 @@ impl DesqloClient {
             send,
             recv,
             next_req_id: 1,
+            observer: false,
             open_shells: BTreeSet::new(),
         };
 
@@ -274,6 +276,9 @@ impl DesqloClient {
         let pkt = recv_packet(&mut active).await?;
         if pkt.channel == Channel::Control && pkt.kind == packet_kind::SESSION_INFO {
             let meta: Value = pkt.parse_meta().unwrap_or(Value::Null);
+            active.observer = meta["capabilities"]
+                .as_array()
+                .is_some_and(|caps| caps.iter().any(|cap| cap == "observer"));
             if let Some(arr) = meta.get("extensions").and_then(|v| v.as_array()) {
                 active.extensions = arr
                     .iter()
@@ -299,6 +304,18 @@ impl DesqloClient {
         }
     }
 
+    pub fn is_observer(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.observer)
+    }
+
+    fn require_operator(&mut self) -> Result<&mut ActiveE2ee> {
+        let session = self.require_session()?;
+        if session.observer {
+            bail!("host is in observer mode");
+        }
+        Ok(session)
+    }
+
     fn require_session(&mut self) -> Result<&mut ActiveE2ee> {
         self.session.as_mut().ok_or_else(|| {
             anyhow!("no active device session; call connect_device(device_id) first")
@@ -309,6 +326,13 @@ impl DesqloClient {
         &mut self,
         query: SemanticQuery,
     ) -> Result<(EnvironmentSnapshot, Vec<SemanticNode>)> {
+        let meta = self.semantic_metadata(query).await?;
+        let snap: EnvironmentSnapshot = serde_json::from_value(meta["snapshot"].clone())?;
+        let nodes: Vec<SemanticNode> = serde_json::from_value(meta["nodes"].clone())?;
+        Ok((snap, nodes))
+    }
+
+    async fn semantic_metadata(&mut self, query: SemanticQuery) -> Result<Value> {
         let s = self.require_session()?;
         let req_id = next_id(s);
         send_json(
@@ -325,10 +349,7 @@ impl DesqloClient {
                     .is_ok_and(|v| v["req_id"].as_u64() == Some(req_id))
         })
         .await?;
-        let meta: Value = pkt.parse_meta()?;
-        let snap: EnvironmentSnapshot = serde_json::from_value(meta["snapshot"].clone())?;
-        let nodes: Vec<SemanticNode> = serde_json::from_value(meta["nodes"].clone())?;
-        Ok((snap, nodes))
+        Ok(pkt.parse_meta()?)
     }
 
     pub async fn set_lease(
@@ -338,7 +359,7 @@ impl DesqloClient {
         ttl_ms: u64,
         release: bool,
     ) -> Result<ControlLease> {
-        let s = self.require_session()?;
+        let s = self.require_operator()?;
         let req_id = next_id(s);
         send_json(
             s,
@@ -492,22 +513,8 @@ impl DesqloClient {
     }
 
     pub async fn list_approvals(&mut self) -> Result<Vec<ApprovalRequest>> {
-        let (snap, _) = self
-            .semantic_query(SemanticQuery::default())
-            .await
-            .context("list_approvals: semantic_query for audit")?;
-        // The audit_log in the SEMANTIC_QUERY_RESULT carries pending approvals
-        // indirectly; query task store via TASK_UPDATE with a well-known sentinel.
-        // Instead, use the approval list from the action channel by sending a
-        // SEMANTIC_QUERY and reading the approval_requests from the response.
-        // The server already returns them. For a direct approach, we query
-        // approvals from the latest SEMANTIC_QUERY_RESULT which includes them.
-        //
-        // Actually, the agent tracks approvals in its TaskStore. We'll request
-        // them via a dedicated pattern: query all tasks, filter pending approvals.
-        // For now, return empty and let the tool surface approvals from cached state.
-        let _ = snap;
-        Ok(Vec::new())
+        let meta = self.semantic_metadata(SemanticQuery::default()).await?;
+        Ok(serde_json::from_value(meta["approvals"].clone())?)
     }
 
     pub async fn request_approval(
@@ -518,7 +525,7 @@ impl DesqloClient {
         principal_id: &str,
         summary: &str,
     ) -> Result<ApprovalRequest> {
-        let s = self.require_session()?;
+        let s = self.require_operator()?;
         send_json(
             s,
             Channel::Action,
@@ -551,7 +558,7 @@ impl DesqloClient {
         approval_id: &str,
         approved: bool,
     ) -> Result<(ApprovalRequest, TaskRecord)> {
-        let s = self.require_session()?;
+        let s = self.require_operator()?;
         send_json(
             s,
             Channel::Action,
@@ -616,7 +623,7 @@ impl DesqloClient {
     }
 
     pub async fn list_files(&mut self, path: Option<&str>) -> Result<Value> {
-        let s = self.require_session()?;
+        let s = self.require_operator()?;
         let req_id = next_id(s);
         send_json(
             s,
@@ -638,7 +645,7 @@ impl DesqloClient {
         if len as usize > MAX_FILE_CHUNK_BYTES {
             bail!("len {len} exceeds MAX_FILE_CHUNK_BYTES ({MAX_FILE_CHUNK_BYTES})");
         }
-        let s = self.require_session()?;
+        let s = self.require_operator()?;
         let req_id = next_id(s);
         send_json(
             s,
@@ -664,7 +671,7 @@ impl DesqloClient {
                 data.len()
             );
         }
-        let s = self.require_session()?;
+        let s = self.require_operator()?;
         let req_id = next_id(s);
         let pkt = FramePacket::with_json(
             Channel::Files,
@@ -683,7 +690,7 @@ impl DesqloClient {
         command: &str,
         collect_ms: u64,
     ) -> Result<String> {
-        let s = self.require_session()?;
+        let s = self.require_operator()?;
         if !s.open_shells.contains(shell_id) {
             send_json(
                 s,

@@ -262,6 +262,8 @@ impl AetherRuntime {
                                     "nodes": nodes,
                                     "lease": &self.lease,
                                     "audit_log": audit_tail,
+                                    "tasks": self.task_store.list_tasks(),
+                                    "approvals": self.task_store.list_pending_approvals(),
                                 }),
                             )
                             .await;
@@ -351,6 +353,14 @@ impl AetherRuntime {
                                     json!(null),
                                 ),
                             }
+                        } else if meta.new_state == Some(TaskState::WaitingApproval)
+                            || (meta.new_state == Some(TaskState::Running)
+                                && self
+                                    .task_store
+                                    .get_task(&meta.task_id)
+                                    .is_some_and(|t| t.state == TaskState::WaitingApproval))
+                        {
+                            (false, Some("use the approval workflow".into()), json!(null))
                         } else if let Some(new_state) = meta.new_state {
                             match self.task_store.transition(&meta.task_id, new_state, ts) {
                                 Ok(task) => {
@@ -359,7 +369,10 @@ impl AetherRuntime {
                                 Err(e) => (false, Some(e.to_string()), json!(null)),
                             }
                         } else {
-                            let budget = meta.budget.unwrap_or_default();
+                            let mut budget = meta.budget.unwrap_or_default();
+                            budget.actions_used = 0;
+                            budget.observations_used = 0;
+                            budget.started_at_ms = None;
                             let task = self.task_store.create_task(
                                 meta.task_id,
                                 meta.principal_id,
@@ -478,6 +491,20 @@ impl AetherRuntime {
         let snapshot = self.graph.snapshot();
         let ts = now_ms();
 
+        if let Some(id) = &req.task_id
+            && !self.task_store.get_task(id).is_some_and(|t| {
+                t.state == TaskState::Running && t.principal_id == req.principal_id
+            })
+        {
+            let res = Self::failed(
+                &req.action_id,
+                snapshot.revision.0,
+                "task_inactive",
+                "a running task owned by this principal is required",
+            );
+            self.record_audit(&req, false, &res, ts);
+            return res;
+        }
         // ── Policy evaluation ────────────────────────────────────────
         match self.policy.evaluate(&req) {
             PolicyVerdict::Allow => {}
@@ -579,7 +606,7 @@ impl AetherRuntime {
                     task_id.clone(),
                     req.action_id.clone(),
                     req.principal_id.clone(),
-                    format!("{:?}", req.operation),
+                    operation_label(&req.operation).into(),
                     ts,
                 ) {
                     let res =
@@ -587,12 +614,22 @@ impl AetherRuntime {
                     self.record_audit(&req, false, &res, ts);
                     return res;
                 }
+                let res = Self::failed(
+                    &req.action_id,
+                    snapshot.revision.0,
+                    "approval_failed",
+                    "could not create approval",
+                );
+                self.record_audit(&req, false, &res, ts);
+                return res;
             }
         }
 
-        if req.capability == ActionCapability::DesktopInput
-            && !self.lease.can_inject_agent_input(&req.principal_id, ts)
-        {
+        let interactive = matches!(
+            req.capability,
+            ActionCapability::DesktopInput | ActionCapability::SemanticAction
+        );
+        if interactive && !self.lease.can_inject_agent_input(&req.principal_id, ts) {
             let res = ActionResult {
                 action_id: req.action_id.clone(),
                 status: ActionStatus::LeaseDenied,
@@ -615,6 +652,17 @@ impl AetherRuntime {
             return res;
         }
 
+        if interactive && req.expected_revision.is_none() {
+            let mut res = Self::failed(
+                &req.action_id,
+                snapshot.revision.0,
+                "revision_required",
+                "supply the observed desktop revision",
+            );
+            res.status = ActionStatus::PreconditionFailed;
+            self.record_audit(&req, false, &res, ts);
+            return res;
+        }
         if let Err(err) = check_preconditions(req.expected_revision, &req.preconditions, &snapshot)
         {
             let res = ActionResult {
@@ -1093,9 +1141,23 @@ impl AetherRuntime {
             principal_id: req.principal_id.clone(),
             action_id: req.action_id.clone(),
             capability: req.capability,
-            target: format!("{:?}", req.operation),
+            target: operation_label(&req.operation).into(),
             allowed,
             status: res.status,
         });
+    }
+}
+
+// Keep keystrokes, terminal arguments and untrusted node data out of audit snapshots.
+fn operation_label(operation: &ActionOperation) -> &'static str {
+    match operation {
+        ActionOperation::ObserveSnapshot => "ObserveSnapshot",
+        ActionOperation::ObserveRegion { .. } => "ObserveRegion",
+        ActionOperation::FocusWindow { .. } => "FocusWindow",
+        ActionOperation::InvokeElement { .. } => "InvokeElement",
+        ActionOperation::InvokeSemanticElement { .. } => "InvokeSemanticElement",
+        ActionOperation::ClickRectCenter { .. } => "ClickRectCenter",
+        ActionOperation::TypeText { .. } => "TypeText",
+        ActionOperation::TerminalCommand { .. } => "TerminalCommand",
     }
 }

@@ -101,7 +101,7 @@ FINGERPRINT="$(printf '%s\n' "$ENROLL_OUT" | grep -Eo '([0-9a-f]{2}:){31}[0-9a-f
 
 echo "==> starting desqlo-agent (headless)"
 # Hermetic shell: clean HOME (no user rc files) and a known shell.
-HOME="$T/home" SHELL=/bin/bash RUST_LOG="${RUST_LOG:-info}" \
+DESQLO_HOST_PROFILE=trusted-operator HOME="$T/home" SHELL=/bin/bash RUST_LOG="${RUST_LOG:-info}" \
   "$AGENT" --config "$T/agent.json" run --headless >"$T/agent.log" 2>&1 &
 AGENT_PID=$!
 

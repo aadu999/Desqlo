@@ -1,10 +1,12 @@
 # Desqlo
 
-Desqlo is a self-hosted remote access & agentic computing platform written in Rust. One small server (`desqlo-server`) runs behind a Cloudflare Tunnel or any TLS reverse proxy, serving an embedded browser UI and relaying opaque end-to-end encrypted (`X25519 + Ed25519 + HKDF-SHA256 + AES-256-GCM`) frames. Agents (`desqlo-agent`) on Ubuntu/Linux, macOS, and Raspberry Pi (`arm64` & `armhf`) connect over outbound WebSockets—so both humans in a browser and AI agents via `aether-mcp` can observe and control machines safely.
+Desqlo is a self-hosted remote access & agentic computing platform written in Rust. One small server (`desqlo-server`) runs behind a Cloudflare Tunnel or any TLS reverse proxy, serving an embedded browser UI and relaying opaque end-to-end encrypted (`X25519 + Ed25519 + HKDF-SHA256 + AES-256-GCM`) frames. Agents (`desqlo-agent`) on Ubuntu/Linux, macOS, and Raspberry Pi (`arm64` & `armhf`) connect over outbound WebSockets—so both humans in a browser and AI agents via `aether-mcp` can connect to enrolled machines.
 
 > **Full Documentation Portal:** See **[`docs/README.md`](docs/README.md)** for the visual UI tour, architecture deep dive, **[Desqlo Aether Guide](docs/aether.md)**, **[Raspberry Pi Guide](docs/raspberry-pi.md)**, and **[Wire Protocol](docs/protocol.md)**.
 
 It is built for a single owner managing their own machines. It is not a multi-tenant service.
+
+> **Upgrade notice** — [Aether Guard](docs/aether-guard.md) defaults to view-only access, including on existing hosts. Shell, files and input require the local setting `DESQLO_HOST_PROFILE=trusted-operator`. This gives every connected client owner-level channels. Keep autonomous agents away from trusted-operator hosts.
 
 ## Features
 
@@ -12,10 +14,10 @@ It is built for a single owner managing their own machines. It is not a multi-te
 - **Desktop**: Aether-Fovea GPU-composited dirty-tile streaming (`64×64` tiles, multi-region verified `CopyRect` motion reuse, lossless WebP for UI/text tiles + fast JPEG during rich motion with automatic lossless settlement, foveated cursor prioritization, and 60 fps input-woken bursts), zero-readback `ImageBitmap` rendering, monitor switching (including inside fullscreen HUD), full keyboard & mouse/wheel input, and **mobile/iPhone support** (iOS Safari CSS fullscreen fallback, Trackpad vs Direct touch toggle, pinch zoom `1×–3×`, long-press right-click, on-screen keyboard trigger, sticky modifiers, and floating shortcut dock).
 - **Shell**: an interactive PTY running your login shell (`$SHELL`), with resize, colours, copy/paste, Ctrl shortcuts, and a touch quick-key strip on mobile. The terminal emulator is built in, so no external scripts are loaded.
 - **Files**: a breadcrumb file browser with chunked upload and download (≤ 256 KiB chunks, drag and drop supported), new folder, rename, and delete. Everything runs with the agent user's OS permissions.
-- **Headless fallback**: if no desktop is available (headless host, locked or logged-out session, consent declined, or a headless build), the agent stays online with **Shell + Files** only.
+- **Headless fallback**: if no desktop is available (headless host, locked or logged-out session, consent declined, or a headless build), the agent stays online with Aether and, in trusted-operator mode, **Shell + Files**.
 - **Auth**: an Argon2id owner password, plus optional YubiKey / FIDO2 security keys (WebAuthn) that can be required as a step-up before opening sessions.
 - **Single port, outbound only**: the server only needs to be reachable over HTTPS/WSS (port 443 through a tunnel). Agents need no open ports.
-- **Aether Semantic, Task & Action Plane (`aether-mcp` + Browser Aether Tab)**: expose active windows, Linux AT-SPI accessibility trees, real-time `SEMANTIC_SUBSCRIBE` / `SEMANTIC_DELTA` streams, targeted lossless WebP crops (`observe_region`), durable `TaskStore` budgets (`TaskBudget`), human approval gates (`APPROVAL_REQUEST` / `APPROVAL_DECISION`), and leased execution tools to AI agents over E2EE—with instant **Take Over Control** (`HUMAN_TAKEOVER`) and **Approve / Deny** buttons in the browser UI.
+- **Aether Semantic, Task & Action Plane (`aether-mcp` + Browser Aether Tab)**: expose active windows, Linux AT-SPI accessibility trees, real-time `SEMANTIC_SUBSCRIBE` / `SEMANTIC_DELTA` streams, targeted lossless WebP crops (`observe_region`), session-local `TaskStore` budgets (`TaskBudget`), human approval gates (`APPROVAL_REQUEST` / `APPROVAL_DECISION`), and leased execution tools to AI agents over E2EE—with instant **Take Over Control** (`HUMAN_TAKEOVER`) and **Approve / Deny** buttons in the browser UI.
 - **No external dependencies at runtime**: the web UI is plain HTML/CSS/ES modules embedded in the server binary. It uses no CDNs, analytics, or third-party calls.
 
 ## Architecture

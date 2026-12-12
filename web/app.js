@@ -399,7 +399,6 @@ class Workspace {
       h("main", { class: "workspace" }, this.banner, this.tabBar, this.panelHost),
     );
     this.syncPanels();
-    this.selectTab(this.has("desktop") ? "desktop" : "shell");
     deviceFingerprint(this.pinnedB64).then((fp) => {
       this.fp = fp;
       this.renderBadge();
@@ -420,14 +419,14 @@ class Workspace {
     ];
     const tabs = [];
     for (const [name, label, create] of wanted) {
-      const enabled = name !== "desktop" || this.has("desktop");
+      const enabled = name === "aether" || this.has(name);
       if (enabled && !this.panels[name]) {
         this.panels[name] = create();
         this.panels[name].root.classList.add("hidden");
         if (this.session.ready) this.panels[name].onSessionReady();
       }
       if (!enabled && this.panels[name]) {
-        if (this.activeTab === name) this.selectTab("shell");
+        if (this.activeTab === name) this.activeTab = null;
         this.panels[name].destroy();
         delete this.panels[name];
       }
@@ -439,6 +438,8 @@ class Workspace {
     }
     if (this.panels.desktop) this.panels.desktop.setDisplays(this.device.displays || []);
     this.tabBar.replaceChildren(...tabs);
+    if (!this.activeTab) this.selectTab(this.has("desktop") ? "desktop" : this.has("shell") ? "shell" : "aether");
+    this.panels.aether.takeoverBtn.disabled = this.has("observer");
   }
 
   selectTab(name) {
@@ -494,6 +495,7 @@ class Workspace {
     if (Array.isArray(info.capabilities)) this.capabilities = info.capabilities;
     if (Array.isArray(info.displays)) this.device = { ...this.device, displays: info.displays };
     this.syncPanels();
+    this.renderBadge();
     if (Array.isArray(info.extensions) && this.panels.desktop) {
       this.panels.desktop.onExtensions(info.extensions);
     }
@@ -503,7 +505,7 @@ class Workspace {
     const ready = this.session.state === "ready";
     this.e2eeBadge.className = `e2ee-badge ${ready ? "ok" : "pending"}`;
     this.e2eeBadge.title = this.fp ? `Pinned device fingerprint\n${this.fp}` : "";
-    this.e2eeBadge.textContent = ready ? `🔒 End-to-end encrypted · fp ${shortFp(this.fp)}` : "Not connected";
+    this.e2eeBadge.textContent = ready ? `🔒 End-to-end encrypted${this.has("observer") ? " · View only" : ""} · fp ${shortFp(this.fp)}` : "Not connected";
   }
 
   showBanner(kind, message, actions = []) {

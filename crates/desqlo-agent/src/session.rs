@@ -93,15 +93,54 @@ fn current_desktop(shared: &SharedDesktop) -> Option<DesktopHandle> {
 }
 
 /// Status of the GUI backend as advertised to the server.
-fn status_of(shared: &SharedDesktop) -> (Vec<String>, Vec<DisplayInfo>) {
+fn status_of(shared: &SharedDesktop, profile: HostProfile) -> (Vec<String>, Vec<DisplayInfo>) {
     match current_desktop(shared) {
-        Some(d) => (capabilities(true), d.displays()),
-        None => (capabilities(false), Vec::new()),
+        Some(d) => (profile.capabilities(true), d.displays()),
+        None => (profile.capabilities(false), Vec::new()),
     }
 }
 
-/// Long-lived agent process state.
+/// Local ceiling on every session, independent of relay-supplied metadata.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostProfile {
+    Observer,
+    TrustedOperator,
+}
+
+impl HostProfile {
+    fn local() -> Result<Self> {
+        match std::env::var("DESQLO_HOST_PROFILE").as_deref() {
+            Err(std::env::VarError::NotPresent) | Ok("observer") => Ok(Self::Observer),
+            Ok("trusted-operator") => Ok(Self::TrustedOperator),
+            _ => anyhow::bail!("DESQLO_HOST_PROFILE must be observer or trusted-operator"),
+        }
+    }
+
+    fn capabilities(self, desktop: bool) -> Vec<String> {
+        let mut caps = capabilities(desktop);
+        if self == Self::Observer {
+            caps.retain(|cap| cap == "desktop");
+            caps.push("observer".into());
+        }
+        caps
+    }
+
+    fn permits(self, channel: Channel, kind: u8) -> bool {
+        self == Self::TrustedOperator
+            || match channel {
+                Channel::Control | Channel::Screen | Channel::VisualCache | Channel::Semantic => {
+                    true
+                }
+                Channel::Action => {
+                    matches!(kind, packet_kind::ACTION_REQUEST | packet_kind::TASK_UPDATE)
+                }
+                Channel::Input | Channel::Files | Channel::Shell => false,
+            }
+    }
+}
+
 pub struct AgentRuntime {
+    profile: HostProfile,
     config: AgentConfig,
     config_path: PathBuf,
     signing_key: SigningKey,
@@ -116,9 +155,19 @@ pub struct AgentRuntime {
 
 impl AgentRuntime {
     pub fn new(config: AgentConfig, config_path: PathBuf, desktop_enabled: bool) -> Result<Self> {
+        Self::with_profile(config, config_path, desktop_enabled, HostProfile::local()?)
+    }
+
+    pub fn with_profile(
+        config: AgentConfig,
+        config_path: PathBuf,
+        desktop_enabled: bool,
+        profile: HostProfile,
+    ) -> Result<Self> {
         let signing_key = config.signing_key()?;
         let (status_tx, status_rx) = mpsc::unbounded_channel();
         Ok(Self {
+            profile,
             config,
             config_path,
             signing_key,
@@ -229,7 +278,7 @@ impl AgentRuntime {
         .await
         .map_err(|_| anyhow!("timed out waiting for auth challenge"))??;
 
-        let (caps, displays) = status_of(&self.desktop);
+        let (caps, displays) = status_of(&self.desktop, self.profile);
         send_wire(
             &mut ws_tx,
             &RelayWireMsg::AgentAuthResponse {
@@ -340,7 +389,7 @@ impl AgentRuntime {
                     if event == RuntimeEvent::DesktopLost {
                         self.maybe_spawn_reprobe();
                     }
-                    let (capabilities, displays) = status_of(&self.desktop);
+                    let (capabilities, displays) = status_of(&self.desktop, self.profile);
                     let update = RelayWireMsg::AgentStatusUpdate { capabilities, displays };
                     if let Err(err) = send_wire(&mut ws_tx, &update).await {
                         break Err(err);
@@ -395,6 +444,7 @@ impl AgentRuntime {
         let sender = SessionSender::new(session_id, send, out);
         let (inbound_tx, inbound_rx) = mpsc::unbounded_channel();
         let ctx = SessionContext {
+            profile: self.profile,
             sender: sender.clone(),
             desktop: self.desktop.clone(),
             hostname: self.hostname.clone(),
@@ -572,6 +622,7 @@ impl Drop for ActiveSession {
 }
 
 struct SessionContext {
+    profile: HostProfile,
     sender: SessionSender,
     desktop: SharedDesktop,
     hostname: String,
@@ -673,7 +724,14 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::UnboundedReceive
     let files = FilesHandler::default();
     let mut aether =
         crate::aether::AetherRuntime::new(Arc::new(crate::semantic::SystemSemanticObserver));
-    let caps = capabilities(desktop.is_some());
+    if ctx.profile == HostProfile::Observer {
+        use aether_state::ActionCapability::{DesktopObserve, SemanticObserve};
+        aether.set_policy(aether_state::ExecutionPolicy {
+            allowed_capabilities: vec![DesktopObserve, SemanticObserve],
+            ..Default::default()
+        });
+    }
+    let caps = ctx.profile.capabilities(desktop.is_some());
     let displays = desktop.as_ref().map(|d| d.displays()).unwrap_or_default();
 
     let (screen_tx, screen_rx) = mpsc::unbounded_channel();
@@ -738,6 +796,9 @@ async fn handle_packet(
     screen_tx: &mpsc::UnboundedSender<ScreenCmd>,
     packet: FramePacket,
 ) {
+    if !ctx.profile.permits(packet.channel, packet.kind) {
+        return;
+    }
     match packet.channel {
         Channel::Control => {
             if packet.kind == packet_kind::KEEPALIVE_PING {
@@ -1463,6 +1524,18 @@ mod tests {
     use desqlo_proto::SessionRole;
 
     use super::*;
+
+    #[test]
+    fn observer_denies_privileged_channels() {
+        let profile = HostProfile::Observer;
+        for channel in [Channel::Shell, Channel::Files, Channel::Input] {
+            assert!(!profile.permits(channel, 0));
+            assert!(HostProfile::TrustedOperator.permits(channel, 0));
+        }
+        assert!(!profile.permits(Channel::Action, packet_kind::APPROVAL_DECISION));
+        assert!(profile.permits(Channel::Semantic, packet_kind::SEMANTIC_QUERY));
+        assert_eq!(profile.capabilities(false), ["observer"]);
+    }
     use crate::capture::RawFrame;
     use crate::input::InputEvent;
 
@@ -1848,6 +1921,7 @@ mod tests {
         let (sender, mut rx, mut recv) = test_sender(256);
         let (status_tx, _status_rx) = mpsc::unbounded_channel();
         let ctx = SessionContext {
+            profile: HostProfile::TrustedOperator,
             sender: sender.clone(),
             desktop: f.shared.clone(),
             hostname: "test".into(),

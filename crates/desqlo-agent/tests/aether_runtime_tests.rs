@@ -660,7 +660,7 @@ async fn test_invoke_semantic_element_in_runtime() {
                 principal_id: "agent-a".into(),
                 session_id: "sess-1".into(),
                 task_id: None,
-                expected_revision: None,
+                expected_revision: Some(2),
                 preconditions: vec![],
                 capability: ActionCapability::SemanticAction,
                 operation: ActionOperation::InvokeSemanticElement {
@@ -687,7 +687,7 @@ async fn test_invoke_semantic_element_in_runtime() {
                 principal_id: "agent-a".into(),
                 session_id: "sess-1".into(),
                 task_id: None,
-                expected_revision: None,
+                expected_revision: Some(2),
                 preconditions: vec![],
                 capability: ActionCapability::SemanticAction,
                 operation: ActionOperation::InvokeSemanticElement {
