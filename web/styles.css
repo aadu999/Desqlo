@@ -681,3 +681,10 @@ body.mobile-fullscreen .desktop-stage.fullscreen {
 .mission-picker legend { padding: 0 6px; color: var(--accent); }
 .mission-picker .select { width: 100%; min-width: 0; }
 .mission-picker small { line-height: 1.5; }
+.planner-toggle { display: flex; align-items: center; gap: 9px; min-height: 36px; cursor: pointer; }
+.planner-toggle input { accent-color: #69e3c2; width: 18px; height: 18px; }
+.planner-route, .planner-guidance strong, .mission-cost output { color: #69e3c2; }
+.planner-guidance { border-left: 3px solid #69e3c2; padding-left: 12px; }
+.planner-guidance p, .advisor-answer p { margin: 5px 0 12px; }
+.mission-cost summary { cursor: pointer; color: #8cbaff; }
+.mission-cost > :not(summary) { display: block; margin-top: 10px; }

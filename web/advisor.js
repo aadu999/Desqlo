@@ -1,3 +1,4 @@
+import { workflows } from "./mission.js";
 import { api } from "./api.js";
 import { h } from "./ui.js";
 
@@ -53,10 +54,23 @@ export async function askDesqlo(stepUp, snapshot, draft, labels=null) {
     const evidence=h("textarea",{class:"input",rows:7,maxlength:6000,spellcheck:"false"});
     evidence.value=JSON.stringify(snapshot,null,2);
     const local = labels && [...new Set(snapshot.reports.map(r=>r.host))].map(id=>"Host "+id+" = "+labels[id-1]).join(" · ");
+    const planning=h("input",{type:"checkbox"});
+    const policy=h("p",{},info.policy);
     const answer=h("div",{"aria-live":"polite",class:"advisor-answer"});
+    function invalidate() {
+      controls.querySelector("[data-followup]")?.remove();
+      answer.replaceChildren();
+    }
+    question.oninput=evidence.oninput=invalidate;
     const send=h("button",{class:"btn task-primary",disabled:!info.remaining,onclick:async()=>{
-      const payload={origin:info.origin,model:info.model,question:question.value,evidence:evidence.value};
+      const payload={plan:planning.checked,origin:info.origin,model:info.model,question:question.value,evidence:evidence.value};
+      if (!payload.question.trim()) {
+        answer.textContent="Enter a question or goal first.";
+        question.focus();
+        return;
+      }
       send.disabled=true;
+      planning.disabled=true;
       controls.querySelector("[data-followup]")?.remove();
       answer.textContent="Checking authorization…";
       try {
@@ -66,6 +80,29 @@ export async function askDesqlo(stepUp, snapshot, draft, labels=null) {
         const data=await api.ask(payload);
         info.remaining=data.remaining;
         status.textContent=budget(data.remaining);
+        if (question.value!==payload.question || evidence.value!==payload.evidence) {
+          answer.textContent="Your inputs changed during analysis. Review them before sending a new request.";
+          return;
+        }
+        if (payload.plan) {
+          const plan=data.proposal;
+          if (!plan || !Object.hasOwn(workflows,plan.workflow)) {
+            answer.textContent="The provider returned an invalid plan. Nothing was queued. Check your remaining allowance before retrying.";
+            return;
+          }
+          const workflow=workflows[plan.workflow];
+          answer.replaceChildren(h("strong",{},plan.title),
+            h("div",{class:"planner-route"},workflow.name+" · "+workflow.claims+" claims"),
+            h("p",{},plan.reason),
+            h("strong",{},"Evidence to gather"),h("p",{},plan.missing),
+            h("strong",{},"Acceptance criteria"),h("p",{},plan.criteria),
+            h("small",{class:"muted"},"Check the draft and worker assignments before launching."+(data.tokens ? " · "+data.tokens+" planner tokens" : "")));
+          controls.prepend(h("button",{class:"btn task-primary",dataset:{followup:""},onclick:()=>{
+            dialog.close();
+            draft(null,{...plan,goal:payload.question});
+          }},"Review mission"));
+          return;
+        }
         answer.textContent="AI suggestion"+(data.tokens ? " · "+data.tokens+" tokens" : "")+"\n\n"+data.answer;
         controls.prepend(h("button",{class:"btn",dataset:{followup:""},onclick:()=>{
           dialog.close();
@@ -74,18 +111,29 @@ export async function askDesqlo(stepUp, snapshot, draft, labels=null) {
       } catch(err) {
         answer.textContent=err.message+" Check usage before retrying.";
       } finally {
+        planning.disabled=false;
         send.disabled=!info.remaining;
         if(dialog.open) answer.scrollIntoView({block:"nearest"});
       }
     }},"Ask once");
+    planning.onchange=()=>{
+      policy.textContent=planning.checked ? info.planner_policy : info.policy;
+      send.textContent=planning.checked ? "Build plan" : "Ask once";
+      if (planning.checked && [priority,challenge,capacity].includes(question.value)) question.value="";
+      if (!planning.checked && !question.value) question.value=labels?priority:challenge;
+      question.placeholder=planning.checked ? "What outcome do you want? Include constraints and required evidence." : "";
+      invalidate();
+      question.focus();
+    };
     controls.append(send);
     form.insertBefore(h("div",{class:"advisor-options"},[priority,challenge,capacity].map((q,i)=>
-      h("button",{class:"btn btn-sm",onclick:()=>{question.value=q;}},["Prioritize","Challenge","Find blockers"][i]))),controls);
-    controls.before(h("label",{class:"field"},"Question",question),
+      h("button",{class:"btn btn-sm",onclick:()=>{question.value=q;invalidate();}},["Prioritize","Challenge","Find blockers"][i]))),controls);
+    controls.before(info.planner_policy ? h("label",{class:"planner-toggle"},planning,"Plan a mission") : "",
+      h("label",{class:"field"},"Question or goal",question),
       h("details",{},h("summary",{},labels ? "Review evidence · "+snapshot.hosts+" hosts · "+snapshot.alerts+" alerts · "+snapshot.reports.length+" reports" : "Review evidence · host IDs and commit hashes included"),
         h("label",{class:"field"},"Evidence to share",evidence)),
       local ? h("small",{class:"muted"},"Local only · "+local) : "",
-      h("details",{},h("summary",{},"System instructions"),info.policy),
+      h("details",{},h("summary",{},"System instructions"),policy),
       h("small",{class:"muted"},"One paid or local request · up to 600 output tokens. Check identifiers before sending. No tools or automatic actions."),answer);
   } catch(err) { status.textContent=err.message; }
 }

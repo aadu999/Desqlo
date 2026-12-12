@@ -8,10 +8,22 @@ Use **Ask Desqlo** in Command Center for a second opinion before choosing a work
 
 1. Select **Prioritize**, **Find blockers** or **Challenge**, or type your own question.
 2. Expand **Review evidence** to inspect and edit what will be shared. Check **System instructions**, the provider and the remaining daily allowance.
-3. Choose **Ask once**. The gateway applies the owner's configured step-up policy. Only this action sends a request. Closing the dialog after sending cannot recall it.
+3. Choose **Ask once**. The gateway applies the owner's configured step-up policy. This sends one provider request. Closing the dialog after sending cannot recall it.
 4. Check the suggestion against the source reports. **Draft task** copies the answer to a new unsaved form with no assignee. Edit the content before saving or delegating it. Anyone receiving the task can read the copied text.
 
 The overview uses the dashboard snapshot at the time of opening. Refresh stale data first. It sends host and alert counts, task status counts from the visible board, and up to 12 latest per-host, per-suite summaries, prioritizing failures. Host numbers and revision aliases apply only within that snapshot. The host label lookup stays in the browser. Suite names and timestamps can still reveal project information. Task instructions, results, desktop frames, files and terminal output are excluded by default.
+
+## Plan a mission
+
+1. In **Ask Desqlo** select **Plan a mission**. State the decision you need and constraints. For example, “Should we release today? Linux passed. We have no macOS result. Require both platforms.”
+2. Inspect **Review evidence** and remove sensitive fields. Select **Build plan** to spend one advisor request. The response recommends a workflow, explains why, identifies missing evidence and proposes acceptance criteria. Changing the question or evidence clears the suggestion.
+3. Choose **Review mission**. Check the original goal, the model's summary, the acceptance criteria and the named workers. You can change them. The browser suggests registered workers by role and recent activity. Worker names and rates are not part of the default planner request. An absent role leaves an unassigned draft. You can save it or explicitly choose another workflow.
+4. Optionally expand **Estimate worker cost** and enter typical USD costs per analysis and review, using up to four decimal places. At $0.12 per analysis and $0.25 per review, a parallel challenge estimates $0.49. The revision workflow estimates $0.61 because the planner works twice. Rates stay in the form. The estimate excludes the advisor request and cannot enforce a provider billing limit.
+5. Confirm all recipients, review the text they will receive and optionally set an earliest start. Only **Launch mission** queues the selected workflow. See [worker setup and cancellation](model-workflows.md#launch-a-mission). The gateway rechecks roles and the step budget. A successful launch grants no shell, repository or desktop access.
+
+![Mission proposal from a synthetic provider in Chromium](images/planner.png)
+
+The advisor must return a single JSON object with a supported workflow and bounded text fields. The gateway rejects extra fields, including worker assignments, tool calls and scheduling instructions. An invalid proposal can still consume an advisor request. No automatic retry or launch follows. The model can misstate evidence or repeat sensitive information in its summary. Check the full draft before sharing it with worker providers.
 
 ## Challenge a diagnosis without spending credits
 

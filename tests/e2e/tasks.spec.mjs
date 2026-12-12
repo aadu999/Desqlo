@@ -27,7 +27,10 @@ test("create and delegate a task without any devices", async ({page}) => {
     let raw="";
     for await(const chunk of req) raw+=chunk;
     questions.push({body:JSON.parse(raw),auth:req.headers.authorization});
-    res.end(JSON.stringify({choices:[{finish_reason:"stop",message:{content:"No fleet evidence. <b>Untrusted</b>"}}],usage:{total_tokens:126}}));
+    const content=questions.length===1 ? "No fleet evidence. <b>Untrusted</b>" :
+      JSON.stringify({workflow:"parallel",title:"Release readiness",reason:"A separate challenge can test the release assumptions.",
+        context:"Linux integration tests passed.",missing:"macOS results are missing.",criteria:"Require passing tests on both platforms."});
+    res.end(JSON.stringify({choices:[{finish_reason:"stop",message:{content}}],usage:{total_tokens:126}}));
   });
   try {
     execFileSync(server,[...db,"init-admin","--password",password]);
@@ -37,7 +40,7 @@ test("create and delegate a task without any devices", async ({page}) => {
     const keyFile=path.join(dir,"advisor-key");
     fs.writeFileSync(keyFile,"synthetic-advisor",{mode:0o600});
     const origin="http://127.0.0.1:"+advisor.address().port;
-    const env={...process.env,DESQLO_AI_ORIGIN:origin,DESQLO_AI_MODEL:"fixture",DESQLO_AI_KEY_FILE:keyFile,DESQLO_AI_DAILY_CALLS:"1"};
+    const env={...process.env,DESQLO_AI_ORIGIN:origin,DESQLO_AI_MODEL:"fixture",DESQLO_AI_KEY_FILE:keyFile,DESQLO_AI_DAILY_CALLS:"2"};
     gateway = spawn(server,[...db,"serve","--listen","127.0.0.1:"+port,"--rp-origin",base,"--rp-id","localhost"], {env,stdio:["ignore","ignore","inherit"]});
     await expect.poll(async () => {
       if (gateway.exitCode !== null) throw Error("Test gateway exited");
@@ -51,14 +54,14 @@ test("create and delegate a task without any devices", async ({page}) => {
     await expect(page.getByText("No devices enrolled yet.")).toBeVisible();
     await page.getByRole("button",{name:"Ask Desqlo"}).click();
     const ai=page.getByRole("dialog",{name:"Ask Desqlo"});
-    await expect(ai).toContainText("1 request left");
+    await expect(ai).toContainText("2 requests left");
     expect(questions).toEqual([]);
     await ai.getByRole("button",{name:"Ask once"}).click();
     await expect(ai).toContainText("126 tokens");
     await expect(ai).toContainText("<b>Untrusted</b>");
     expect(questions[0].auth).toBe("Bearer synthetic-advisor");
     expect(questions[0].body.tools).toBeUndefined();
-    expect((await page.request.post(base+"/api/advisor",{data})).status()).toBe(429);
+
     expect(questions).toHaveLength(1);
     await ai.getByRole("button",{name:"Draft task"}).click();
     await expect(page.getByLabel("Instructions")).toHaveValue(/No fleet evidence/);
@@ -189,11 +192,31 @@ test("create and delegate a task without any devices", async ({page}) => {
     await reviewRow.click();
     await expect(dialog).toContainText("Both inputs agree.");
     await page.keyboard.press("Escape");
-    await page.getByRole("button",{name:"New task"}).click();
-    await dialog.getByLabel("Title").fill("Release readiness");
-    await dialog.getByLabel("Instructions").fill("Decide whether to release. Integration tests passed on Linux. macOS results are missing.");
-    await dialog.getByLabel("Execution").selectOption({label:"Mission · Parallel challenge + review"});
+    await page.getByRole("button",{name:"Ask Desqlo"}).click();
+    await ai.getByLabel("Plan a mission").check();
+    const goal="Decide whether to release. Integration tests passed on Linux. macOS results are missing.";
+    await ai.getByLabel("Question or goal").fill(goal);
+    await ai.getByRole("button",{name:"Build plan"}).click();
+    await expect(ai.locator(".advisor-answer")).toContainText("macOS results are missing.");
+    expect(questions[1].body.messages[0].content).toContain("text-only missions");
+    expect(JSON.parse(questions[1].body.messages[1].content).question).toBe(goal);
+    expect((await page.request.post(base+"/api/advisor",{data})).status()).toBe(429);
+    expect(questions).toHaveLength(2);
+    if (process.env.DESQLO_DOCS_CAPTURE==="1") {
+      await page.setViewportSize({width:1280,height:1300});
+      await ai.screenshot({path:path.join(root,"docs/images/planner.png")});
+    }
+    await ai.getByRole("button",{name:"Review mission"}).click();
+    await expect(dialog.getByLabel("Instructions")).toHaveValue(new RegExp(goal));
+    await expect(dialog.getByLabel("Acceptance criteria")).toHaveValue("Require passing tests on both platforms.");
+    await expect(page.locator(".task-row").filter({hasText:"Release readiness"})).toHaveCount(0);
+    await dialog.getByLabel("Acceptance criteria").fill("Verify both builds.");
     await expect(dialog).toContainText("3 worker claims maximum");
+    await dialog.getByText("Estimate worker cost").click();
+    await dialog.getByLabel("Average analysis cost").fill("0.12");
+    await dialog.getByLabel("Review cost").fill("0.25");
+    await expect(dialog).toContainText("$0.49");
+    await dialog.getByText("Estimate worker cost").click();
     await dialog.getByLabel("Propose a plan").selectOption("first");
     await dialog.getByLabel("Challenge assumptions").selectOption("first");
     await dialog.getByRole("button",{name:"Launch mission"}).click();
@@ -212,6 +235,7 @@ test("create and delegate a task without any devices", async ({page}) => {
     await Promise.all([run("first"),run("second")]);
     await run("auditor");
     expect(received).toHaveLength(6);
+    expect(received[5].data.instructions).toContain("Verify both builds.");
     expect(received[5].data.inputs.map(i=>i.title).sort()).toEqual(["Release readiness · Challenge","Release readiness · Plan"]);
     const brief=page.locator(".task-row").filter({hasText:"Release readiness · Brief"});
     await expect(brief).toContainText("approved");
@@ -231,6 +255,7 @@ test("create and delegate a task without any devices", async ({page}) => {
     await expect(page.locator(".task-row").filter({hasText:"Recovery ·"})).toHaveCount(4);
     await run("second");
     expect(received).toHaveLength(6);
+    expect(received[5].data.instructions).toContain("Verify both builds.");
     for (const worker of ["first","second","first","auditor"]) await run(worker);
     expect(received.slice(6).map(r=>r.data.inputs.length)).toEqual([0,1,2,3]);
     expect(received[8].data.inputs[1].result).toBe("Recovery · Critique findings");

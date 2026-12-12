@@ -1,5 +1,17 @@
 import { h } from "./ui.js";
 
+export const workflows = {
+  review:{claims:2,name:"Plan + review"},
+  parallel:{claims:3,name:"Parallel challenge + review"},
+  revise:{claims:4,name:"Critique + revision"},
+};
+
+export function estimate(count, analysis, review) {
+  if (![2,3,4].includes(count) || ![analysis,review].every(s=>/^\d{1,6}(?:\.\d{1,4})?$/.test(s))) return null;
+  const units = s=>Math.round(Number(s)*10000);
+  return ((count-1)*units(analysis)+units(review))/10000;
+}
+
 // Rank locally, then pin the names shown to the owner. Never silently substitute.
 export function roster(models, role) {
   const order = ["Recently polled", "Busy", "No recent poll", "Stalled"];
@@ -8,13 +20,12 @@ export function roster(models, role) {
     (b.last_poll||0)-(a.last_poll||0) || a.name.localeCompare(b.name));
 }
 
-export function missionPicker(models) {
+export function missionPicker(models,plan) {
   const analysts = roster(models,"analysis");
   const reviewers = roster(models,"review");
-  const options = [];
-  if (analysts.length && reviewers.length) options.push({mission:2,label:"Mission · Plan + review"});
-  if (analysts.length>1 && reviewers.length) options.push({mission:3,label:"Mission · Parallel challenge + review"});
-  if (analysts.length>1 && reviewers.length) options.push({mission:4,label:"Mission · Critique + revision"});
+  const options = Object.values(workflows)
+    .filter(w=>reviewers.length && analysts.length >= (w.claims===2 ? 1 : 2))
+    .map(w=>({mission:w.claims,label:"Mission · "+w.name}));
   const select = (list,index=0) => h("select",{class:"select"},
     list.map((m,i)=>h("option",{value:m.name,selected:i===index},m.name+" · "+m.state)));
   const planner = select(analysts);
@@ -23,23 +34,40 @@ export function missionPicker(models) {
   const label = h("span");
   const challenge = h("label",{class:"field"},label,challenger);
   const criteria = h("textarea",{class:"input",rows:2,maxlength:500,placeholder:"What must the final proposal demonstrate?"});
+  if (plan) criteria.value=plan.criteria;
   const evaluation = h("label",{class:"field"},"Acceptance criteria",criteria);
   const disclosure = h("small",{class:"muted"});
   const budget = h("strong");
+  const rate = () => h("input",{class:"input",inputmode:"decimal",placeholder:"USD per claim",maxlength:11});
+  const analysisRate=rate(), reviewRate=rate();
+  const amount=h("output",{"aria-live":"polite"});
+  let claims;
+  function recalculate() {
+    const total=estimate(claims,analysisRate.value,reviewRate.value);
+    amount.textContent=total===null ? "Enter both rates, e.g. 0.025" :
+      "Estimated worker cost · "+total.toLocaleString("en-US",{style:"currency",currency:"USD",maximumFractionDigits:4});
+  }
+  analysisRate.oninput=reviewRate.oninput=recalculate;
+  const rates=h("details",{class:"mission-cost"},h("summary",{},"Estimate worker cost"),
+    h("label",{class:"field"},"Average analysis cost",analysisRate),
+    h("label",{class:"field"},"Review cost",reviewRate),amount,
+    h("small",{class:"muted"},"Uses your rates for all steps. Excludes Ask Desqlo. Set spending limits with each provider."));
   const root = h("fieldset",{class:"mission-picker hidden"},
     h("legend",{},"Mission plan"),budget,
     h("label",{class:"field"},"Propose a plan",planner),challenge,
     h("label",{class:"field"},"Review findings and write the decision brief",reviewer),
-    evaluation,disclosure);
+    !plan && evaluation,rates,disclosure);
   let id;
-  return {root,options,
+  return {root,options,criteria,evaluation,
     show(count) {
+      claims=count;
+      recalculate();
       root.classList.toggle("hidden",!count);
       challenge.classList.toggle("hidden",!(count>=3));
       const revise=count===4;
-      evaluation.classList.toggle("hidden",!revise);
+      evaluation.classList.toggle("hidden",!revise && !plan);
       criteria.required=revise;
-      criteria.disabled=!revise;
+      criteria.disabled=!revise && !plan;
       label.textContent=revise?"Critique the plan":"Challenge assumptions in parallel";
       disclosure.textContent=(revise
         ? "Plan → critique → revision by the planner → review. Each step receives all prior findings."

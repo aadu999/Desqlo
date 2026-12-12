@@ -1,4 +1,4 @@
-import { missionPicker } from "./mission.js";
+import { missionPicker, workflows } from "./mission.js";
 import { api } from "./api.js";
 import { h, toast } from "./ui.js";
 
@@ -88,7 +88,7 @@ export function taskBoard(stepUp) {
     const evidence = JSON.stringify({device:run.device.id,suite,revision,passed,failed,skipped,finished_at});
     open(null, evidence, experiment);
   }
-  function open(t, evidence, experiment, advice) {
+  function open(t, evidence, experiment, advice, plan) {
     const assignable = !t || (!t.image && ["draft","queued"].includes(t.status));
     const title = h("input", { class:"input", required:true, maxlength:120, placeholder:"Investigate the failing integration suite" });
     const instructions = h("textarea", { class:"input", required:true, rows:5, maxlength:4000, placeholder:"Describe the goal, constraints and expected result." });
@@ -103,6 +103,11 @@ export function taskBoard(stepUp) {
     if (advice) {
       title.value = "Review AI suggestion";
       instructions.value = "Verify this untrusted suggestion against independent evidence before taking action.\n" + advice;
+    }
+    if (plan) {
+      title.value=plan.title;
+      instructions.value=plan.goal+"\n\nUnverified advisor context\n"+plan.context+
+        "\n\nMissing evidence\n"+plan.missing;
     }
     const field = (name, control) => h("label", {class:"field"}, name, control);
     const select = h("select", {class:"select", required:!!t},
@@ -123,7 +128,7 @@ export function taskBoard(stepUp) {
       choices.push({role,name:null,label:"Automatic"});
       for (const m of eligible) choices.push({...m,label:m.name});
     }
-    const mission = missionPicker(models);
+    const mission = missionPicker(models,plan);
     choices.push(...mission.options);
     const checks = inventory.filter(i=>!i.blocked && !["cancelled","failed"].includes(i.status)).map(i =>
       h("label",{},h("input",{type:"checkbox",value:i.id}), h("span",{},i.title," · ",state(i)," · ",assignment(i))));
@@ -169,8 +174,10 @@ export function taskBoard(stepUp) {
       if (confirm("No update for five minutes. The original request may still run and incur charges. Queue another attempt and reject late results?")) save("requeue");
     }}, "Requeue");
     const submit = h("button", {type:"submit",class:"btn task-primary"}, t ? "Assign" : "Create task");
+    const guidance=h("div",{class:"planner-guidance"});
     const form = h("form", {class:"task-form",onsubmit:e=>{e.preventDefault();save(t?"assign":"create");}},
-      h("h2", {id:"task-heading"}, t ? t.title : "New task"),
+      h("h2", {id:"task-heading"}, t ? t.title : plan ? "Review mission" : "New task"),
+      plan && guidance,
       t ? [h("div",{class:"muted task-meta","aria-live":"polite"},headline(t)),
         h("p",{},t.instructions), t.depends_on?.length > 0 && h("div",{},h("strong",{},"Inputs"),
           h("ul",{},t.depends_on.map(id=>{
@@ -181,6 +188,7 @@ export function taskBoard(stepUp) {
         : [field("Title",title),field("Instructions",instructions)],
       advice && h("small",{class:"muted"},"Review before sharing. Edit the suggestion to fit within 4000 bytes."),
       evidence && h("small",{class:"muted"},"Review the report and remove sensitive identifiers before sharing. No logs or host access are included."),
+      plan && mission.evaluation,
       !t && choices.length > 0 && field("Execution",mode),
       !t && note,
       !t && mission.root,
@@ -198,6 +206,20 @@ export function taskBoard(stepUp) {
       dialog.dataset.id = t.id;
       dialog.dataset.revision = String(t.revision);
     }
+    if (plan) {
+      const recommended=workflows[plan.workflow];
+      const index=choices.findIndex(c=>c.mission===recommended.claims);
+      guidance.append(h("strong",{},"Suggested · "+recommended.name),h("p",{},plan.reason));
+      if (index<0) {
+        guidance.append(h("p",{class:"attention"},"This workflow needs "+(recommended.claims===2?"one analyst":"two analysts")+" and a reviewer. Save a draft or choose another workflow."));
+      } else {
+        mode.value=String(index);
+        mode.onchange();
+      }
+    }
+    if (plan) form.addEventListener("keydown",e=>{
+      if (e.key==="Enter" && e.target.tagName==="INPUT") e.preventDefault();
+    });
     document.body.append(dialog);
     dialog.showModal();
     let busy = false;
@@ -212,6 +234,9 @@ export function taskBoard(stepUp) {
       busy = true;
       stop.disabled = retry.disabled = submit.disabled = cancel.disabled = close.disabled = true;
       const data = t ? {action, revision:t.revision} : {title:title.value, instructions:instructions.value, assignee:select.value || null};
+      if (plan && selected?.mission!==4 && mission.criteria.value.trim()) {
+        data.instructions+="\n\nAcceptance criteria\n"+mission.criteria.value;
+      }
       if (action === "assign") data.assignee = select.value;
       if (!t && mode.value !== "") {
         const choice = choices[mode.value];
@@ -245,5 +270,5 @@ export function taskBoard(stepUp) {
       }
     }
   }
-  return { root, create, refresh, investigate, inventory:()=>inventory, fromAdvice:text=>open(null,null,null,text) };
+  return { root, create, refresh, investigate, inventory:()=>inventory, fromAdvice:(text,plan)=>open(null,null,null,text,plan) };
 }

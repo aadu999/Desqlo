@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { roster } from "../../web/mission.js";
+import { estimate, roster } from "../../web/mission.js";
 
 test("mission defaults prefer recently polling workers of the selected role without changing registration order",()=>{
   const models=[
@@ -14,4 +14,15 @@ test("mission defaults prefer recently polling workers of the selected role with
   assert.deepEqual(roster(models,"analysis").map(m=>m.name),["recent","older","busy","absent","stalled"]);
   assert.deepEqual(roster(models,"review").map(m=>m.name),["reviewer"]);
   assert.equal(models[0].name,"busy");
+});
+
+test("mission estimate charges once for review and counts each analyst step",()=>{
+  assert.equal(estimate(2,"0.15","0.10"),0.25);
+  assert.equal(estimate(3,"0.12","0.25"),0.49);
+  assert.equal(estimate(4,"0.0001","0.0050"),0.0053);
+  assert.equal(estimate(4,"0","0"),0);
+  for (const rate of ["", "-1", "0.00001", "Infinity", "1e3", "oops"]) {
+    assert.equal(estimate(3,rate,"1"),null);
+  }
+  assert.equal(estimate(5,"1","1"),null);
 });

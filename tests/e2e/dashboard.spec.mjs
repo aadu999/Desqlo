@@ -27,7 +27,8 @@ test("command center search, keyboard controls and responsive layout", async ({ 
     const url = new URL(route.request().url());
     if (url.pathname === "/api/auth/me") return route.fulfill({json:{username:"admin"}});
     if (url.pathname === "/api/advisor") return route.fulfill({json:route.request().method()==="GET"
-      ? {enabled:true,origin:"https://ai.example.org",model:"lab-model",remaining:10,policy:"Read-only analysis"}
+      ? {enabled:true,origin:"https://ai.example.org",model:"lab-model",remaining:10,policy:"Read-only analysis",planner_policy:"Recommend a workflow"}
+      : route.request().postDataJSON().plan ? {proposal:{workflow:"revise",title:"Recovery plan",context:"Missing evidence",missing:"Restore results",criteria:"Verify a restore",reason:"A critique can identify gaps."},remaining:8}
       : {answer:"Check Integration on host 1 first. Two tests failed. Host 4 passed on another revision, so the host and commit both changed. Compare the failing revision on host 4 before blaming the patch.",remaining:9,tokens:358}});
     if (url.pathname === "/api/tasks") return route.fulfill({json:{delegates:["freehand-lab","checks"],runners:[{name:"checks",busy:false,image:"sha256:"+"a".repeat(64)}],tasks:[]}});
     if (url.pathname === "/api/devices") return route.fulfill({json:devices});
@@ -89,6 +90,20 @@ test("command center search, keyboard controls and responsive layout", async ({ 
     await advisor.screenshot({path:path.join(root,"docs/images/advisor.png")});
     await page.setViewportSize({width:320,height:780});
   }
+  await advisor.getByLabel("Plan a mission").check();
+  await advisor.getByLabel("Question or goal").fill("Test our recovery plan");
+  await advisor.getByRole("button",{name:"Build plan"}).click();
+  const review=advisor.getByRole("button",{name:"Review mission"});
+  await expect(review).toBeVisible();
+  await advisor.getByLabel("Question or goal").fill("Review the backup plan");
+  await expect(review).toHaveCount(0);
+  await advisor.getByRole("button",{name:"Build plan"}).click();
+  await review.click();
+  const fallback=page.getByRole("dialog");
+  await expect(fallback).toContainText("needs two analysts and a reviewer");
+  await expect(fallback.getByLabel("Delegate")).toHaveValue("");
+  await expect(fallback.getByLabel("Execution")).toHaveValue("");
+  await expect(fallback.getByRole("button",{name:"Launch mission"})).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.locator(".fleet-history > summary").click();
   await page.getByRole("button",{name:"Investigate",exact:true}).click();
