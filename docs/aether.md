@@ -11,9 +11,9 @@ Desqlo Aether extends the self-hosted Desqlo gateway and agent so both humans an
 
 | Crate | Purpose |
 |---|---|
-| `crates/aether-state` | Pure, no-I/O deterministic state engine: `EnvironmentGraph`, `StateRevision`, `Provenance` firewall, `ControlLease`, `Precondition` checks, and `IdempotencyJournal`. |
+| `crates/aether-state` | Pure, no-I/O deterministic state engine: `EnvironmentGraph`, `StateRevision`, `Provenance` firewall, `ControlLease`, `Precondition` checks, `IdempotencyJournal`, and bounded `TaskStore` / `TaskBudget` / `ApprovalRequest`. |
 | `crates/aether-mcp` | MCP `stdio` server exposing enrolled Desqlo devices to Claude Code, OpenCode, Codex, and Antigravity CLI. |
-| `crates/aether-visual` | Content-addressed `64×64` tile cache, binary op wire codec (`VisualEncoder` / `ClientFramebuffer`), verified `CopyRect` scroll/drag motion reuse, and selective tile repair. |
+| `crates/aether-visual` | Content-addressed `64×64` tile cache, binary op wire codec (`VisualEncoder` / `ClientFramebuffer`), `EncoderMode::AetherFovea` (multi-region verified `CopyRect`, foveated focus sorting, hybrid motion JPEG + settled lossless WebP refinement), and selective tile repair. |
 | `crates/aether-bench` | Deterministic synthetic `1920×1080` ablation harness comparing baseline dirty tiles vs `+cache` vs `+cache+motion` and packet-loss repair. |
 
 ## Wire Channels (`docs/protocol.md`)
@@ -77,6 +77,8 @@ Example MCP client configuration (`mcp_config.json` / `.mcp.json`):
 | `observe_region` | Capture a bounded lossless WebP screenshot crop around `{x, y, width, height}` without streaming the full screen. |
 | `acquire_lease` / `release_lease` | Manage agent desktop input lease (`agent_only`, `human_observing_agent`, `collaborative`). |
 | `execute_action` | Run leased, precondition-checked `observe_snapshot`, `click_rect_center`, `type_text`, or `terminal_command`. |
+| `create_task` / `get_task_status` | Create a durable bounded task (`TaskBudget` limits on actions, observations, timeout, and optional approval gate) and query its lifecycle state (`Queued`, `Running`, `WaitingApproval`, `Completed`, `Failed`, etc.). |
+| `subscribe_events` / `poll_events` | Subscribe to live `SEMANTIC_DELTA` / `SEMANTIC_EVENT` changes and drain buffered events non-blockingly. |
 | `terminal_execute` | Execute a command inside an interactive remote PTY shell and return captured output. |
 | `list_files` / `read_file` / `write_file` | Browse directories and read/write file chunks with the agent OS user's permissions. |
 | `close_session` | Cleanly tear down the active E2EE device session. |
@@ -100,6 +102,6 @@ Latest generated results live in [`research/results/sprint0-ablation.md`](../res
 
 ## Browser Supervision Panel (`🤖 Aether` Tab)
 
-Human operators can inspect live `StateRevision`, `Provenance`, active windows, AT-SPI nodes, and recent agent `AuditRecord` entries directly inside the browser workspace, or click **✋ Take Over Control** to emit `HUMAN_TAKEOVER` on `Channel::Action`:
+Human operators can inspect live `StateRevision`, `Provenance`, active windows, AT-SPI nodes, pending `ApprovalRequest` items (**✅ Approve / ❌ Deny**), and recent agent `AuditRecord` entries directly inside the browser workspace (subscribed live via `SEMANTIC_SUBSCRIBE`), or click **✋ Take Over Control** to emit `HUMAN_TAKEOVER` on `Channel::Action`:
 
 ![Desqlo Aether Supervision Panel](images/ui-aether.png)

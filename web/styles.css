@@ -68,6 +68,8 @@ h1, h2, h3 { margin: 0; font-weight: 650; letter-spacing: -0.01em; }
 .btn-primary:hover:not(:disabled) { background: #2f6fe0; border-color: #2f6fe0; }
 .btn-danger { background: rgb(220 38 38 / 0.15); border-color: rgb(248 113 113 / 0.45); color: #fecaca; }
 .btn-danger:hover:not(:disabled) { background: rgb(220 38 38 / 0.3); border-color: var(--danger); }
+.btn-ok { background: rgb(16 185 129 / 0.15); border-color: rgb(52 211 153 / 0.45); color: #a7f3d0; }
+.btn-ok:hover:not(:disabled) { background: rgb(16 185 129 / 0.28); border-color: var(--ok); }
 .btn-ghost { background: transparent; border-color: transparent; color: var(--text-muted); }
 .btn-ghost:hover:not(:disabled) { background: var(--bg-elev-2); color: var(--text); border-color: var(--border); }
 .btn-sm { height: 28px; padding: 0 10px; font-size: 13px; }
