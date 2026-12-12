@@ -1,8 +1,9 @@
 use aether_state::{
-    ActionCapability, ActionResult, ActionStatus, BudgetExceeded, ControlLease, ControlMode,
-    EnvironmentGraph, IdempotencyJournal, LeaseError, Precondition, PreconditionFailure,
-    Provenance, Rect, SemanticNode, SemanticQuery, TaskBudget, TaskState, TaskStore,
-    TaskStoreError, VerificationEvidence, WindowInfo, check_preconditions,
+    ActionCapability, ActionOperation, ActionRequest, ActionResult, ActionStatus, BudgetExceeded,
+    ControlLease, ControlMode, EnvironmentGraph, ExecutionPolicy, IdempotencyJournal, LeaseError,
+    PolicyVerdict, Precondition, PreconditionFailure, Provenance, Rect, SemanticNode,
+    SemanticQuery, TaskBudget, TaskState, TaskStore, TaskStoreError, VerificationEvidence,
+    WindowInfo, check_preconditions,
 };
 
 fn sample_window(id: &str, focused: bool) -> WindowInfo {
@@ -430,4 +431,171 @@ fn test_task_not_found_errors() {
         store.check_and_consume_budget("missing", false, 100),
         Err(TaskStoreError::NotFound { .. })
     ));
+}
+
+// ── Sprint 3: ExecutionPolicy tests ──────────────────────────────────
+
+fn make_terminal_request(command: &str) -> ActionRequest {
+    ActionRequest {
+        action_id: "act-policy".into(),
+        principal_id: "agent".into(),
+        session_id: "s1".into(),
+        task_id: None,
+        expected_revision: None,
+        preconditions: vec![],
+        capability: ActionCapability::TerminalExecute,
+        operation: ActionOperation::TerminalCommand {
+            shell_id: "sh-1".into(),
+            command: command.into(),
+        },
+        idempotency_key: "k-policy".into(),
+        timeout_ms: 1000,
+    }
+}
+
+#[test]
+fn test_policy_allowed_roots() {
+    let mut policy = ExecutionPolicy::default();
+    // Empty roots allow everything
+    assert!(policy.check_path("/tmp/anything").is_ok());
+
+    // Restrict to /tmp only
+    policy.allowed_roots = vec!["/tmp".into()];
+    assert!(policy.check_path("/tmp/subdir/file.txt").is_ok());
+    assert!(
+        policy.check_path("/etc/passwd").is_err(),
+        "paths outside allowed roots must be rejected"
+    );
+    // Traversal attempt: /tmp/../etc/passwd normalizes outside /tmp
+    assert!(
+        policy.check_path("/tmp/../etc/passwd").is_err(),
+        "traversal escaping allowed root must be rejected"
+    );
+}
+
+#[test]
+fn test_policy_blocked_shell_prefixes() {
+    let policy = ExecutionPolicy::default();
+
+    // Blocked prefixes deny cleanly
+    let req = make_terminal_request("rm -rf / --no-preserve-root");
+    assert!(matches!(policy.evaluate(&req), PolicyVerdict::Deny { .. }));
+
+    let req = make_terminal_request("mkfs.ext4 /dev/sda1");
+    assert!(matches!(policy.evaluate(&req), PolicyVerdict::Deny { .. }));
+
+    let req = make_terminal_request("dd if=/dev/zero of=/dev/sda");
+    assert!(matches!(policy.evaluate(&req), PolicyVerdict::Deny { .. }));
+
+    let req = make_terminal_request("shutdown -h now");
+    assert!(matches!(policy.evaluate(&req), PolicyVerdict::Deny { .. }));
+
+    // Safe commands are allowed
+    let req = make_terminal_request("ls -la /tmp");
+    assert_eq!(policy.evaluate(&req), PolicyVerdict::Allow);
+
+    let req = make_terminal_request("echo hello");
+    assert_eq!(policy.evaluate(&req), PolicyVerdict::Allow);
+}
+
+#[test]
+fn test_policy_destructive_approval_requirement() {
+    let policy = ExecutionPolicy::default();
+
+    let req = make_terminal_request("rm -rf ./build");
+    assert!(
+        matches!(policy.evaluate(&req), PolicyVerdict::RequireApproval { .. }),
+        "destructive commands should require approval"
+    );
+
+    let req = make_terminal_request("DROP TABLE users;");
+    assert!(matches!(
+        policy.evaluate(&req),
+        PolicyVerdict::RequireApproval { .. }
+    ));
+
+    // With require_approval_for_destructive = false, destructive commands are allowed
+    let permissive = ExecutionPolicy {
+        require_approval_for_destructive: false,
+        ..ExecutionPolicy::default()
+    };
+    let req = make_terminal_request("rm -rf ./build");
+    assert_eq!(permissive.evaluate(&req), PolicyVerdict::Allow);
+}
+
+#[test]
+fn test_policy_capability_deny() {
+    let mut policy = ExecutionPolicy::default();
+    // Remove DesktopInput from allowed
+    policy
+        .allowed_capabilities
+        .retain(|c| *c != ActionCapability::DesktopInput);
+
+    let req = ActionRequest {
+        action_id: "act-cap".into(),
+        principal_id: "agent".into(),
+        session_id: "s1".into(),
+        task_id: None,
+        expected_revision: None,
+        preconditions: vec![],
+        capability: ActionCapability::DesktopInput,
+        operation: ActionOperation::ClickRectCenter {
+            display_idx: 0,
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 10,
+                height: 10,
+            },
+        },
+        idempotency_key: "k-cap".into(),
+        timeout_ms: 1000,
+    };
+    assert!(
+        matches!(policy.evaluate(&req), PolicyVerdict::Deny { .. }),
+        "denied capabilities must produce Deny"
+    );
+}
+
+// ── Sprint 3: FocusWindow & InvokeSemanticElement serde roundtrip ────
+
+#[test]
+fn test_focus_window_serde_roundtrip() {
+    let op = ActionOperation::FocusWindow {
+        window_id: "win-42".into(),
+    };
+    let json = serde_json::to_string(&op).unwrap();
+    let roundtrip: ActionOperation = serde_json::from_str(&json).unwrap();
+    assert_eq!(op, roundtrip);
+    assert!(json.contains("\"op\":\"focus_window\""));
+}
+
+#[test]
+fn test_invoke_semantic_element_serde_roundtrip() {
+    let op = ActionOperation::InvokeSemanticElement {
+        node_id: "btn-submit".into(),
+        action: "click".into(),
+    };
+    let json = serde_json::to_string(&op).unwrap();
+    let roundtrip: ActionOperation = serde_json::from_str(&json).unwrap();
+    assert_eq!(op, roundtrip);
+    assert!(json.contains("\"op\":\"invoke_semantic_element\""));
+}
+
+#[test]
+fn test_policy_verdict_serde_roundtrip() {
+    let verdicts = vec![
+        PolicyVerdict::Allow,
+        PolicyVerdict::RequireApproval {
+            reason: "needs human ok".into(),
+        },
+        PolicyVerdict::Deny {
+            reason: "blocked".into(),
+        },
+    ];
+    for v in &verdicts {
+        let json = serde_json::to_string(v).unwrap();
+        let rt: PolicyVerdict = serde_json::from_str(&json).unwrap();
+        assert_eq!(v, &rt);
+    }
 }

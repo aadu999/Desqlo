@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use aether_state::{
-    ActionCapability, ActionOperation, ActionRequest, ActionStatus, ControlMode, Precondition,
-    Provenance, Rect, SemanticNode, TaskBudget, TaskState, WindowInfo,
+    ActionCapability, ActionOperation, ActionRequest, ActionStatus, ControlMode, ExecutionPolicy,
+    Precondition, Provenance, Rect, SemanticNode, TaskBudget, TaskState, WindowInfo,
 };
 use desqlo_agent::session::DesktopHandle;
 use desqlo_agent::{
@@ -511,4 +511,196 @@ async fn test_approval_gating_in_runtime() {
     // This will also be gated (require_approval is still true), creating another approval
     assert_eq!(res2.status, ActionStatus::Rejected);
     assert_eq!(res2.error_code.as_deref(), Some("waiting_approval"));
+}
+
+// ── Sprint 3: Policy denial in runtime ───────────────────────────────
+
+#[tokio::test]
+async fn test_policy_denial_in_runtime() {
+    let observer = Arc::new(MockObserver::new(env_with_window("win-1", "Editor", true)));
+    let mut rt = AetherRuntime::new(observer);
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let mut shells = ShellManager::new(tx);
+
+    let _ = rt.refresh().await;
+
+    // Set a restrictive policy that blocks DesktopInput
+    let mut policy = ExecutionPolicy::default();
+    policy
+        .allowed_capabilities
+        .retain(|c| *c != ActionCapability::DesktopInput);
+    rt.set_policy(policy);
+
+    // DesktopInput action should be denied by policy even with a valid lease
+    rt.acquire_lease("agent-a", ControlMode::AgentOnly, 10_000)
+        .unwrap();
+    let res = rt
+        .execute_action(
+            ActionRequest {
+                action_id: "act-policy-deny".into(),
+                principal_id: "agent-a".into(),
+                session_id: "sess-1".into(),
+                task_id: None,
+                expected_revision: None,
+                preconditions: vec![],
+                capability: ActionCapability::DesktopInput,
+                operation: ActionOperation::ClickRectCenter {
+                    display_idx: 0,
+                    bounds: Rect {
+                        x: 100,
+                        y: 100,
+                        width: 80,
+                        height: 40,
+                    },
+                },
+                idempotency_key: "idem-policy-deny".into(),
+                timeout_ms: 1000,
+            },
+            &mut shells,
+            Some(&RecordingInput::default()),
+        )
+        .await;
+    assert_eq!(res.status, ActionStatus::Rejected);
+    assert_eq!(res.error_code.as_deref(), Some("policy_denied"));
+
+    // SemanticObserve should still be allowed
+    let res2 = rt
+        .execute_action(
+            ActionRequest {
+                action_id: "act-policy-allow".into(),
+                principal_id: "agent-a".into(),
+                session_id: "sess-1".into(),
+                task_id: None,
+                expected_revision: None,
+                preconditions: vec![],
+                capability: ActionCapability::SemanticObserve,
+                operation: ActionOperation::ObserveSnapshot,
+                idempotency_key: "idem-policy-allow".into(),
+                timeout_ms: 1000,
+            },
+            &mut shells,
+            None,
+        )
+        .await;
+    assert_eq!(res2.status, ActionStatus::Succeeded);
+}
+
+#[tokio::test]
+async fn test_destructive_command_approval_gate_via_policy() {
+    let observer = Arc::new(MockObserver::new(env_with_window("win-1", "Editor", true)));
+    let mut rt = AetherRuntime::new(observer);
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let mut shells = ShellManager::new(tx);
+
+    let _ = rt.refresh().await;
+
+    // Create a task (needed to gate approval) and start it
+    let ts = ts_now();
+    rt.task_store_mut().create_task(
+        "task-destructive".into(),
+        "agent-a".into(),
+        "destructive cmd task".into(),
+        TaskBudget::default(),
+        ts,
+        false, // require_approval=false (policy will gate instead)
+    );
+    rt.task_store_mut()
+        .transition("task-destructive", TaskState::Running, ts)
+        .unwrap();
+
+    // "rm -rf ./build" is destructive, default policy requires approval
+    let res = rt
+        .execute_action(
+            ActionRequest {
+                action_id: "act-rm".into(),
+                principal_id: "agent-a".into(),
+                session_id: "sess-1".into(),
+                task_id: Some("task-destructive".into()),
+                expected_revision: None,
+                preconditions: vec![],
+                capability: ActionCapability::TerminalExecute,
+                operation: ActionOperation::TerminalCommand {
+                    shell_id: "sh-1".into(),
+                    command: "rm -rf ./build".into(),
+                },
+                idempotency_key: "idem-rm".into(),
+                timeout_ms: 1000,
+            },
+            &mut shells,
+            None,
+        )
+        .await;
+    assert_eq!(res.status, ActionStatus::Rejected);
+    assert_eq!(res.error_code.as_deref(), Some("waiting_approval"));
+    assert_eq!(
+        rt.task_store().get_task("task-destructive").unwrap().state,
+        TaskState::WaitingApproval
+    );
+}
+
+#[tokio::test]
+async fn test_invoke_semantic_element_in_runtime() {
+    let observer = Arc::new(MockObserver::new(env_with_window("win-1", "Editor", true)));
+    let mut rt = AetherRuntime::new(observer);
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let mut shells = ShellManager::new(tx);
+    let input = RecordingInput::default();
+
+    let _ = rt.refresh().await;
+
+    // Acquire lease for DesktopInput (SemanticAction also needs it for clicking)
+    rt.acquire_lease("agent-a", ControlMode::AgentOnly, 10_000)
+        .unwrap();
+
+    // InvokeSemanticElement by node_id — the mock has "btn-submit" enabled with bounds
+    let res = rt
+        .execute_action(
+            ActionRequest {
+                action_id: "act-invoke".into(),
+                principal_id: "agent-a".into(),
+                session_id: "sess-1".into(),
+                task_id: None,
+                expected_revision: None,
+                preconditions: vec![],
+                capability: ActionCapability::SemanticAction,
+                operation: ActionOperation::InvokeSemanticElement {
+                    node_id: "btn-submit".into(),
+                    action: "click".into(),
+                },
+                idempotency_key: "idem-invoke".into(),
+                timeout_ms: 1000,
+            },
+            &mut shells,
+            Some(&input),
+        )
+        .await;
+    assert_eq!(res.status, ActionStatus::Succeeded);
+    assert!(res.verification.verified);
+    // Should have generated mouse events (move + down + up)
+    assert_eq!(input.events.lock().unwrap().len(), 3);
+
+    // InvokeSemanticElement with non-existent node_id -> Failed
+    let res2 = rt
+        .execute_action(
+            ActionRequest {
+                action_id: "act-invoke-missing".into(),
+                principal_id: "agent-a".into(),
+                session_id: "sess-1".into(),
+                task_id: None,
+                expected_revision: None,
+                preconditions: vec![],
+                capability: ActionCapability::SemanticAction,
+                operation: ActionOperation::InvokeSemanticElement {
+                    node_id: "nonexistent".into(),
+                    action: "click".into(),
+                },
+                idempotency_key: "idem-invoke-missing".into(),
+                timeout_ms: 1000,
+            },
+            &mut shells,
+            Some(&input),
+        )
+        .await;
+    assert_eq!(res2.status, ActionStatus::Failed);
+    assert_eq!(res2.error_code.as_deref(), Some("node_not_found"));
 }

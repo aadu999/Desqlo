@@ -22,6 +22,8 @@ pub struct BenchConfig {
     pub workloads: Vec<Workload>,
     /// Independent per-op drop probability for the loss experiment, in permille (0 = off).
     pub loss_permille: u32,
+    /// Include the `aether_fovea` hybrid JPEG + settled lossless WebP arm.
+    pub include_fovea: bool,
 }
 
 impl Default for BenchConfig {
@@ -31,6 +33,7 @@ impl Default for BenchConfig {
             cache: CacheLimits::default(),
             workloads: Workload::ALL.to_vec(),
             loss_permille: 50,
+            include_fovea: false,
         }
     }
 }
@@ -213,6 +216,7 @@ fn run_arm(cfg: &BenchConfig, wl: Workload, mode: EncoderMode) -> Result<(ArmRes
         decode_apply: Duration::ZERO,
         frames: p.frames,
     };
+    let mut last_frame = None;
     for i in 0..p.frames {
         let frame = wl.render(p, i);
         let t = Instant::now();
@@ -227,13 +231,16 @@ fn run_arm(cfg: &BenchConfig, wl: Workload, mode: EncoderMode) -> Result<(ArmRes
             );
         }
         if client.frame() != &frame {
-            bail!(
-                "{} / {}: frame {i} is not bit-exact",
-                wl.name(),
-                mode.name()
-            );
+            if !mode.uses_fovea() {
+                bail!(
+                    "{} / {}: frame {i} is not bit-exact",
+                    wl.name(),
+                    mode.name()
+                );
+            }
+        } else {
+            r.bit_exact_frames += 1;
         }
-        r.bit_exact_frames += 1;
         if mode.uses_cache() && client.cache().ids_by_recency() != enc.mirror().ids_by_recency() {
             r.mirror_in_sync = false;
         }
@@ -257,6 +264,33 @@ fn run_arm(cfg: &BenchConfig, wl: Workload, mode: EncoderMode) -> Result<(ArmRes
         r.copy_pixels += s.copy_pixels;
         r.tile_encodes += s.tile_encodes as u64;
         r.frames_with_motion += u32::from(s.motion.is_some());
+        last_frame = Some(frame);
+    }
+    if mode.uses_fovea()
+        && let Some(final_frame) = last_frame.as_ref()
+    {
+        // Drain any remaining settled lossless upgrades and assert final bit-exactness.
+        for _ in 0..8 {
+            if !enc.has_pending_refinement() {
+                break;
+            }
+            let Some(rf) = enc.refine_settled(128)? else {
+                // Force countdown steps if frames ended mid-motion.
+                let _ = enc.encode(final_frame)?;
+                continue;
+            };
+            let repairs = ship(&mut client, &rf, &mut timing.decode_apply)?;
+            if !repairs.is_empty() {
+                bail!("{} / {}: settle repair {repairs:?}", wl.name(), mode.name());
+            }
+        }
+        if client.frame() != final_frame {
+            bail!(
+                "{} / {}: final settled frame is not bit-exact",
+                wl.name(),
+                mode.name()
+            );
+        }
     }
     let (entries, bytes) = client.cache_high_water();
     r.cache_peak_entries = entries as u64;
@@ -344,9 +378,13 @@ pub fn run(cfg: &BenchConfig) -> Result<BenchOutput> {
     let mut arms = Vec::new();
     let mut timings = Vec::new();
     let mut loss = Vec::new();
+    let mut modes = EncoderMode::ALL.to_vec();
+    if cfg.include_fovea {
+        modes.push(EncoderMode::AetherFovea);
+    }
     for &wl in &cfg.workloads {
         let mut baseline_steady = None;
-        for mode in EncoderMode::ALL {
+        for &mode in &modes {
             let (mut r, t) = run_arm(cfg, wl, mode)
                 .with_context(|| format!("{} / {}", wl.name(), mode.name()))?;
             let base = *baseline_steady.get_or_insert(r.steady_wire_bytes);

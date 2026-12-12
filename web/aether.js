@@ -17,6 +17,7 @@ export class AetherPanel {
     this.lease = null;
     this.auditLog = [];
     this.pendingApprovals = [];
+    this.activeTasks = [];
     this.semanticSubscribed = false;
     this.filterTimer = 0;
     this.build(container);
@@ -65,6 +66,7 @@ export class AetherPanel {
     this.nodesBody = h("tbody");
     this.auditList = h("div", { class: "aether-section-body" });
     this.approvalsBody = h("div", { class: "aether-section-body" });
+    this.tasksBody = h("div", { class: "aether-section-body" });
 
     const body = h(
       "div",
@@ -75,6 +77,7 @@ export class AetherPanel {
         { class: "aether-grid" },
         h("section", { class: "aether-card" }, h("h3", { class: "aether-card-title" }, "Observed Windows"), this.windowsList),
         h("section", { class: "aether-card" }, h("h3", { class: "aether-card-title" }, "Action Audit Trail"), this.auditList),
+        h("section", { class: "aether-card" }, h("h3", { class: "aether-card-title" }, "Active Tasks & Budgets"), this.tasksBody),
         h("section", { class: "aether-card" }, h("h3", { class: "aether-card-title" }, "Pending Approvals"), this.approvalsBody),
       ),
       h(
@@ -169,6 +172,7 @@ export class AetherPanel {
       this.nodes = Array.isArray(meta.nodes) ? meta.nodes : [];
       if (meta.lease) this.lease = meta.lease;
       if (Array.isArray(meta.audit_log)) this.auditLog = meta.audit_log;
+      if (Array.isArray(meta.tasks)) this.activeTasks = meta.tasks;
       this.render();
     } else if (channel === Channel.Action && kind === Kind.LEASE_STATE) {
       if (meta.lease) {
@@ -199,6 +203,12 @@ export class AetherPanel {
     } else if (channel === Channel.Semantic && kind === Kind.SEMANTIC_EVENT) {
       if (this.visible && this.session.ready) this.refresh();
     } else if (channel === Channel.Action && kind === Kind.TASK_UPDATE) {
+      if (meta && meta.task && meta.task.task_id) {
+        const t = meta.task;
+        const idx = this.activeTasks.findIndex(e => e.task_id === t.task_id);
+        if (idx >= 0) this.activeTasks[idx] = t; else this.activeTasks.push(t);
+        this.renderTasks();
+      }
       if (this.visible && this.session.ready) this.refresh();
     } else if (channel === Channel.Action && kind === Kind.APPROVAL_REQUEST) {
       const req = meta;
@@ -279,7 +289,33 @@ export class AetherPanel {
       ),
     );
 
+    this.renderTasks();
     this.renderApprovals();
+  }
+
+  renderTasks() {
+    const tasks = this.activeTasks.filter(t => t.state === "running" || t.state === "queued" || t.state === "waiting_approval");
+    if (!tasks.length) {
+      this.tasksBody.replaceChildren(h("div", { class: "muted small" }, "No active tasks."));
+      return;
+    }
+    this.tasksBody.replaceChildren(
+      ...tasks.map((t) => {
+        const b = t.budget || {};
+        const actionsLabel = `${b.actions_used ?? 0}/${b.max_actions ?? "∞"}`;
+        const obsLabel = `${b.observations_used ?? 0}/${b.max_region_observations ?? "∞"}`;
+        return h(
+          "div",
+          { class: "aether-row" },
+          h("div", { class: "aether-row-main" },
+            h("strong", {}, t.description || t.task_id),
+            h("span", { class: "muted small mono" }, `${t.principal_id} · ${t.state}`),
+          ),
+          h("span", { class: "badge mono small" }, `acts: ${actionsLabel}`),
+          h("span", { class: "badge mono small" }, `obs: ${obsLabel}`),
+        );
+      }),
+    );
   }
 
   renderApprovals() {

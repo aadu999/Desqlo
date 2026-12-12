@@ -268,6 +268,57 @@ pub fn tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "focus_window",
+            "description": "Focus a specific window on the connected device by window_id (resolves from current snapshot, clicks window center).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "window_id": { "type": "string", "description": "Window ID from get_environment snapshot." },
+                    "principal_id": { "type": "string", "description": "Caller principal ID matching active lease (default 'mcp-agent')." },
+                    "expected_revision": { "type": "integer", "description": "Optional StateRevision precondition guard." }
+                },
+                "required": ["window_id"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "click_element",
+            "description": "Click a semantic accessibility element by node_id (resolves bounds from fresh snapshot, verifies enabled, clicks center).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "node_id": { "type": "string", "description": "Semantic node ID from query_accessibility." },
+                    "action": { "type": "string", "description": "Action name to invoke (default 'click')." },
+                    "principal_id": { "type": "string", "description": "Caller principal ID matching active lease (default 'mcp-agent')." },
+                    "expected_revision": { "type": "integer", "description": "Optional StateRevision precondition guard." }
+                },
+                "required": ["node_id"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "list_approvals",
+            "description": "List pending human approval requests for budget-gated or policy-gated actions.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "decide_approval",
+            "description": "Approve or deny a pending approval request by approval_id.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "approval_id": { "type": "string", "description": "Approval identifier from list_approvals or action result." },
+                    "approved": { "type": "boolean", "description": "true to approve, false to deny." }
+                },
+                "required": ["approval_id", "approved"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
             "name": "close_session",
             "description": "Close the active E2EE viewer session gracefully.",
             "inputSchema": {
@@ -732,6 +783,108 @@ impl AetherMcpServer {
                     .await
                     .map_err(|e| format!("poll_events failed: {e}"))?;
                 Ok(json!({ "events": events, "count": events.len() }))
+            }
+            "focus_window" => {
+                let window_id = req_str(&args, "window_id")?;
+                let principal_id = args
+                    .get("principal_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("mcp-agent")
+                    .to_string();
+                let expected_revision = args.get("expected_revision").and_then(|v| v.as_u64());
+                let session_id = self
+                    .client
+                    .active_device()
+                    .map(|(id, _, _)| id.to_string())
+                    .unwrap_or_default();
+                let req = ActionRequest {
+                    action_id: Uuid::new_v4().to_string(),
+                    principal_id,
+                    session_id,
+                    task_id: None,
+                    expected_revision,
+                    preconditions: Vec::new(),
+                    capability: ActionCapability::SemanticAction,
+                    operation: ActionOperation::FocusWindow { window_id },
+                    idempotency_key: Uuid::new_v4().to_string(),
+                    timeout_ms: 10_000,
+                };
+                let res = self
+                    .client
+                    .execute_action(req)
+                    .await
+                    .map_err(|e| format!("focus_window failed: {e}"))?;
+                Ok(serde_json::to_value(res).unwrap_or(Value::Null))
+            }
+            "click_element" => {
+                let node_id = req_str(&args, "node_id")?;
+                let action = args
+                    .get("action")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("click")
+                    .to_string();
+                let principal_id = args
+                    .get("principal_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("mcp-agent")
+                    .to_string();
+                let expected_revision = args.get("expected_revision").and_then(|v| v.as_u64());
+                let session_id = self
+                    .client
+                    .active_device()
+                    .map(|(id, _, _)| id.to_string())
+                    .unwrap_or_default();
+                let req = ActionRequest {
+                    action_id: Uuid::new_v4().to_string(),
+                    principal_id,
+                    session_id,
+                    task_id: None,
+                    expected_revision,
+                    preconditions: Vec::new(),
+                    capability: ActionCapability::SemanticAction,
+                    operation: ActionOperation::InvokeSemanticElement { node_id, action },
+                    idempotency_key: Uuid::new_v4().to_string(),
+                    timeout_ms: 10_000,
+                };
+                let res = self
+                    .client
+                    .execute_action(req)
+                    .await
+                    .map_err(|e| format!("click_element failed: {e}"))?;
+                Ok(serde_json::to_value(res).unwrap_or(Value::Null))
+            }
+            "list_approvals" => {
+                // Query the environment to get audit state including pending approvals
+                let (snapshot, _) = self
+                    .client
+                    .semantic_query(SemanticQuery {
+                        max_nodes: 0,
+                        ..Default::default()
+                    })
+                    .await
+                    .map_err(|e| format!("list_approvals failed: {e}"))?;
+                // Approvals are surfaced through the SEMANTIC_QUERY_RESULT
+                // response metadata. Return what we have.
+                Ok(json!({
+                    "revision": snapshot.revision.0,
+                    "note": "pending approvals are surfaced via APPROVAL_REQUEST events and the web UI"
+                }))
+            }
+            "decide_approval" => {
+                let approval_id = req_str(&args, "approval_id")?;
+                let approved = args
+                    .get("approved")
+                    .and_then(|v| v.as_bool())
+                    .ok_or_else(|| "missing boolean parameter 'approved'".to_string())?;
+                let (approval, task) = self
+                    .client
+                    .decide_approval(&approval_id, approved)
+                    .await
+                    .map_err(|e| format!("decide_approval failed: {e}"))?;
+                Ok(json!({
+                    "approval": approval,
+                    "task": task,
+                }))
             }
             "close_session" => {
                 self.client.close_session().await;

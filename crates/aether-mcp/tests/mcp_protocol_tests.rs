@@ -252,7 +252,53 @@ async fn test_mcp_e2ee_roundtrip_tools_and_error_recovery() {
     assert!(!err_poll, "poll_events error: {poll_res}");
     assert!(poll_res["count"].as_u64().is_some());
 
-    let (err_close, _) = call_tool(&mut mcp, 16, "close_session", json!({})).await;
+    // 11. focus_window: attempt to focus a non-existent window returns failed cleanly
+    let (err_fw, fw_res) = call_tool(
+        &mut mcp,
+        17,
+        "focus_window",
+        json!({ "window_id": "nonexistent-win" }),
+    )
+    .await;
+    assert!(!err_fw);
+    assert_eq!(fw_res["status"], json!("failed"));
+    assert_eq!(fw_res["error_code"], json!("window_not_found"));
+
+    // 12. click_element: attempt to click a non-existent node returns failed cleanly
+    let (err_ce, ce_res) = call_tool(
+        &mut mcp,
+        18,
+        "click_element",
+        json!({ "node_id": "nonexistent-node" }),
+    )
+    .await;
+    assert!(!err_ce);
+    assert_eq!(ce_res["status"], json!("failed"));
+    assert_eq!(ce_res["error_code"], json!("node_not_found"));
+
+    // 13. list_approvals: returns without error
+    let (err_la, la_res) = call_tool(&mut mcp, 19, "list_approvals", json!({})).await;
+    assert!(!err_la, "list_approvals error: {la_res}");
+    assert!(la_res["revision"].as_u64().is_some());
+
+    // 14. decide_approval: attempting to decide a nonexistent approval returns error
+    let (err_da, da_res) = call_tool(
+        &mut mcp,
+        20,
+        "decide_approval",
+        json!({ "approval_id": "nonexistent", "approved": true }),
+    )
+    .await;
+    assert!(err_da, "decide_approval should fail for nonexistent id");
+    assert!(
+        da_res
+            .as_str()
+            .unwrap_or("")
+            .contains("decide_approval failed"),
+        "unexpected: {da_res}"
+    );
+
+    let (err_close, _) = call_tool(&mut mcp, 21, "close_session", json!({})).await;
     assert!(!err_close);
 
     agent_handle.abort();

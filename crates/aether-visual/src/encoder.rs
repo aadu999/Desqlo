@@ -207,6 +207,12 @@ impl VisualEncoder {
         let mut ops = Vec::new();
         let mut rects = Vec::new();
         let mut touched_coords = BTreeSet::new();
+        let prev_pending = if self.cfg.mode.uses_fovea() && !self.pending_refine.is_empty() {
+            Some(self.pending_refine.clone())
+        } else {
+            None
+        };
+        let mut propagated_taints = Vec::new();
         for (kind, m) in copies {
             if stats.motion.is_none() {
                 stats.motion = Some(kind);
@@ -215,10 +221,34 @@ impl VisualEncoder {
             stats.copy_pixels += m.dst.area();
             ops.push(m.to_op());
             rects.push(Some(m.dst));
-            // Drop stale refinement markers under moved regions; the destination got exact pixels.
-            self.pending_refine.retain(|&(x, y), (r, _)| {
-                m.dst.intersect(r).is_none() && !(x >= m.dst.x && y >= m.dst.y)
-            });
+            // Tiles fully inside `m.dst` are overwritten cleanly unless their `src` still held
+            // unrefined JPEG pixels—propagate any `prev_pending` overlaps across the copy vector.
+            self.pending_refine
+                .retain(|_, (r, _)| !m.dst.contains_rect(r));
+            if let Some(prev_map) = prev_pending.as_ref() {
+                let src_rect = Rect::new(m.src_x, m.src_y, m.dst.w, m.dst.h);
+                let dx = m.dx();
+                let dy = m.dy();
+                for (pr, _) in prev_map.values() {
+                    if let Some(ov) = src_rect.intersect(pr) {
+                        let dst_ov = Rect::new(
+                            (ov.x as i64 + dx) as u32,
+                            (ov.y as i64 + dy) as u32,
+                            ov.w,
+                            ov.h,
+                        );
+                        propagated_taints.extend(tiles_covering(
+                            frame.width(),
+                            frame.height(),
+                            dst_ov,
+                        ));
+                    }
+                }
+            }
+        }
+        for t in propagated_taints {
+            self.pending_refine
+                .insert((t.x, t.y), (t, REFINE_SETTLE_FRAMES));
         }
 
         let allow_hybrid_jpeg = self.cfg.mode.uses_fovea() && self.cfg.codec != TileCodec::Raw;
@@ -424,21 +454,32 @@ impl VisualEncoder {
             rects.push(Some(tile));
             return Ok(());
         }
-        // In AetherFovea mode, photographic / gradient tiles (>256 unique colors) encode via
-        // fast JPEG PutTile for fluid motion and queue a crisp WebpLossless DefineTile upgrade
-        // once settled—never poisoning the content-addressed cache with lossy pixels.
+        // In AetherFovea mode, photographic / gradient tiles (>256 unique colors) compare fast JPEG
+        // against cacheable lossless WebP: JPEG is emitted as transient `PutTile` (queued for
+        // settled lossless WebP refinement) only when it genuinely saves wire bytes over WebP,
+        // avoiding double-sends on compressible synthetic gradients.
         if allow_hybrid_jpeg && !force_define && is_photographic_tile(&px) {
-            stats.tile_encodes += 1;
-            stats.put_tiles += 1;
-            self.pending_refine
-                .insert((tile.x, tile.y), (tile, REFINE_SETTLE_FRAMES));
-            ops.push(VisualOp::PutTile {
-                rect: tile,
-                codec: TileCodec::Jpeg,
-                payload: TileCodec::Jpeg.encode(tile.w, tile.h, &px)?,
-            });
-            rects.push(Some(tile));
-            return Ok(());
+            let jpeg_payload = TileCodec::Jpeg.encode(tile.w, tile.h, &px)?;
+            let codec = self.cfg.codec;
+            let use_jpeg = if jpeg_payload.len() >= 1100 {
+                true
+            } else {
+                let webp_check = codec.encode(tile.w, tile.h, &px)?;
+                jpeg_payload.len() * 4 < webp_check.len() * 3
+            };
+            if use_jpeg {
+                stats.tile_encodes += 1;
+                stats.put_tiles += 1;
+                self.pending_refine
+                    .insert((tile.x, tile.y), (tile, REFINE_SETTLE_FRAMES));
+                ops.push(VisualOp::PutTile {
+                    rect: tile,
+                    codec: TileCodec::Jpeg,
+                    payload: jpeg_payload,
+                });
+                rects.push(Some(tile));
+                return Ok(());
+            }
         }
 
         self.pending_refine.remove(&(tile.x, tile.y));

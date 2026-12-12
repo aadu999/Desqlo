@@ -46,6 +46,10 @@ pub enum ActionOperation {
         node_id: String,
         action: String,
     },
+    InvokeSemanticElement {
+        node_id: String,
+        action: String,
+    },
     ClickRectCenter {
         display_idx: u32,
         bounds: Rect,
