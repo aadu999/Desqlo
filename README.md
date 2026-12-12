@@ -22,6 +22,8 @@ It is built for a single owner managing their own machines. It is not a multi-te
 
 ## Features
 
+- **[Parallel AI analysis and independent review](docs/model-workflows.md)** lets you assign text tasks by role, monitor progress and wait for up to eight results before a separate reviewer starts.
+
 - **[Agent discovery and isolated checks](docs/workers.md)** lets you search enrolled PCs by detected CLI and route unattended offline checks to ready workers with a locally pinned image. Both are opt-in.
 
 - **Device quarantine** disconnects live viewers and blocks the device key across enrollments on the same relay. Restore access from the dashboard after verification.

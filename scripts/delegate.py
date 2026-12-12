@@ -46,7 +46,7 @@ def main():
     parser.add_argument("--token-file", type=Path, required=True)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("list")
-    for action in ("claim", "completed", "failed"):
+    for action in ("claim", "progress", "completed", "failed"):
         cmd = commands.add_parser(action)
         cmd.add_argument("task", type=UUID)
         cmd.add_argument("revision", type=int)
@@ -62,9 +62,10 @@ def main():
         if args.action == "claim":
             data["status"] = "running"
         else:
-            data.update(status=args.action, result=sys.stdin.read(4001).strip())
-            if not 0 < len(data["result"].encode()) <= 4000:
-                parser.error("Supply a reviewed summary of up to 4000 bytes on stdin")
+            limit = 500 if args.action == "progress" else 4000
+            data.update(status=args.action, result=sys.stdin.read(limit+1).strip())
+            if not 0 < len(data["result"].encode()) <= limit:
+                parser.error(f"Supply a reviewed summary of up to {limit} bytes on stdin")
         result = request(args.server, token, "/" + str(args.task), data)
     print(json.dumps(result, indent=2, ensure_ascii=True))
 

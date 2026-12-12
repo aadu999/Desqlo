@@ -215,6 +215,20 @@ impl Database {
                 assignee TEXT, status TEXT NOT NULL, result TEXT NOT NULL DEFAULT '',
                 revision INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS model_roles (
+                name TEXT PRIMARY KEY REFERENCES delegates(name) ON DELETE CASCADE,
+                role TEXT NOT NULL CHECK(role IN ('analysis','review'))
+            );
+            CREATE TABLE IF NOT EXISTS model_jobs (
+                task_id TEXT PRIMARY KEY REFERENCES work_items(id) ON DELETE CASCADE,
+                role TEXT NOT NULL, target TEXT
+            );
+            CREATE TABLE IF NOT EXISTS job_inputs (
+                task_id TEXT NOT NULL REFERENCES model_jobs(task_id) ON DELETE CASCADE,
+                source TEXT NOT NULL,
+                PRIMARY KEY(task_id,source)
+            );
+            CREATE INDEX IF NOT EXISTS job_input_source ON job_inputs(source);
             CREATE TABLE IF NOT EXISTS worker_presence (
                 name TEXT PRIMARY KEY REFERENCES delegates(name) ON DELETE CASCADE,
                 image TEXT NOT NULL, seen INTEGER NOT NULL

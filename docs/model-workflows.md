@@ -1,0 +1,73 @@
+# Parallel analysis and independent review
+
+Use the command center to assign text tasks to authenticated workers, combine results and require a second delegate to review them. No enrolled computer or remote viewer is needed. This workflow sends text to a configured model provider. It has no shell, file, desktop, browser or deployment tools.
+
+## Example workflow
+
+1. Create a task called **Risk assessment**. Choose **AI analysis · Automatic** and describe the risks to assess. Include only material the provider is permitted to process.
+2. Create **Coverage plan** the same way. Two available analysis workers can run these tasks concurrently. One worker processes one task at a time.
+3. Create **Independent review**. Choose **AI review** and select both prior tasks under **Wait for results**. Specify acceptance criteria, such as requiring evidence for each conclusion. You can queue the review before either input finishes.
+4. Optionally create an analysis task called **Prepare release notes** and select the review as an input. The notes task receives the review summary. To also share the original analyses, select them explicitly.
+5. Expand **Tasks**. Check the progress text, open a task to see its inputs and read the final answer. The board refreshes every five seconds. Short operations may finish between refreshes.
+
+![Browser form selecting two pending analysis tasks for a named reviewer](images/review-task.png)
+
+| Display | Meaning |
+| --- | --- |
+| Waiting | An input is unfinished or an eligible worker has not claimed the task. |
+| Running | A worker claimed it. The latest progress message replaces the previous one. |
+| Completed | The analysis returned text. |
+| Approved | The review worker reported a positive verdict. This is advisory evidence. |
+| Failed | The reviewer rejected the evidence, or the worker reported a failure. Read the result for details. |
+| Blocked | A prerequisite failed or was cancelled. Descendants cannot run. Cancel the blocked task and create a replacement with corrected inputs. |
+
+A positive review can release dependent **text tasks**. It does not authorize a deployment, privileged action or security policy change. A named reviewer cannot be the recorded author of a direct input. This separates delegate credentials, but does not establish independent people, providers or models. For stronger independence, operate the reviewer in a separate trust domain with different credentials.
+
+## Provision the workers
+
+Upgrade the gateway and scripts together. On the gateway, create separate credentials using the same database as the running service. Use unique names and a private directory outside the repository.
+
+```sh
+umask 077
+mkdir -p "$HOME/.desqlo-inboxes"
+cd "$HOME/.desqlo-inboxes"
+desqlo-server --db /path/to/desqlo.db add-delegate first --role analysis > first.token
+desqlo-server --db /path/to/desqlo.db add-delegate second --role analysis > second.token
+desqlo-server --db /path/to/desqlo.db add-delegate auditor --role review > auditor.token
+```
+
+Transfer each token through your secret manager to its own trusted controller. Use separate owner-only files for the model API key and gateway token. Follow the [inbox rotation and revocation procedure](delegation.md#register-an-inbox). Tokens last 24 hours. Keep the role unchanged during rotation. Revoke before changing roles. Revoking a named worker cancels its running assignments and tasks specifically waiting for it.
+
+On the first controller run the following from the checkout. Replace the example origin and model with a provider you have approved.
+
+```sh
+python3 -B scripts/model_worker.py \
+  --server https://desk.example.com --token-file /private/first.token \
+  --role analysis --model-origin https://model.example.com \
+  --model-key-file /private/model.key --model approved-model \
+  --poll --max-jobs 10
+```
+
+Repeat for the second analyst with its own token. Use `--role review` and the auditor token on the reviewer. Each invocation defaults to one job. Without `--poll` it exits if no eligible work is available. With polling enabled it checks every ten seconds while idle. A local job budget of 1–100 bounds claims per invocation. Configure provider spending limits separately. A task can incur costs even if subsequently cancelled.
+
+### Provider and data boundaries
+
+- The adapter uses Bearer authentication and an OpenAI-compatible `POST /v1/chat/completions` endpoint. Pass the origin without a path. It accepts HTTPS or literal IP loopback HTTP and follows no redirects. Use a provider that accepts `max_tokens` and returns a non-streaming response with a stop finish reason. Review responses must contain a JSON boolean `approved` and a nonempty `summary` string.
+- The worker sends the title, instructions and **selected input titles and results**, including future results of pending tasks. These may contain sensitive or malicious text. Only select material approved for sharing with the recipient and model provider. Automatic selection permits any eligible worker for that role to receive the request. Pin a name to narrow that choice.
+- The worker retains the model key locally. The configured provider receives it as an authorization header. The gateway can read tasks and results and can influence prompts. It cannot configure the worker's model endpoint via a task. No model-generated commands or tool calls are executed.
+- An active role registration makes the option appear in the UI. It does not guarantee a worker is online. Automatic selection uses the first eligible poller. Claims are transactional, respect role and target, and require every selected input to be complete. Model tokens cannot read manual inboxes or advertise Docker images. Each new task can reference up to eight distinct older tasks. Dependencies are immutable and closed inputs are retained while needed for active work.
+- Cancellation rejects later updates. An in-flight provider request may finish. A worker crash or lost network response can leave a running claim. Inspect the controller, cancel the task and create a replacement after checking the provider. There is no automatic replay of an uncertain claim.
+
+## Progress for existing delegates
+
+Use the [delegate helper](delegation.md#claim-and-return-work) to publish an update after claiming a manual task.
+
+```sh
+printf '%s\n' 'Checked two of three suites' | inbox progress "$TASK_ID" "$RUNNING_REVISION"
+```
+
+Each accepted update advances the revision. Use the returned revision on the next update or completion. Progress is limited to 500 UTF-8 bytes and final results to 4000. Progress updates are snapshots and are overwritten by the final result.
+
+## Verification
+
+Run `python3 -B tests/model_worker_test.py` and the [browser suite](../tests/e2e/run.sh). The workflow scenario runs two real Python workers concurrently against a synthetic loopback model service and a temporary Desqlo database. It requires no provider account or enrolled computer.

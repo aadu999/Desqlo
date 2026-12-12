@@ -11,6 +11,7 @@ Welcome to the Desqlo & Desqlo Aether technical documentation hub. Desqlo is a s
 | Guide | Topics Covered |
 |---|---|
 | **[Agent discovery and isolated checks](workers.md)** | Search PCs by CLI, configure workers and route offline checks |
+| **[AI task workflows](model-workflows.md)** | Parallel analysis, authenticated model workers, live progress and review decisions |
 | **[Task delegation](delegation.md)** | Create work without a device session, scoped inboxes and optional Microsoft FreeHand handoff |
 | **[Fleet command center](command-center.md)** | Device search, alerts, JUnit history, phone layout and rollout review |
 | **[Main README](../README.md)** | Quickstart, Dockerless binaries, Cloudflare Tunnel, YubiKey FIDO2 step-up, Security Model |

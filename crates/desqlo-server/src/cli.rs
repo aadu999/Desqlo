@@ -32,7 +32,12 @@ pub enum Commands {
         label: String,
     },
     /// Issue or rotate a named delegate's inbox credential, valid for 24 hours.
-    AddDelegate { name: String },
+    AddDelegate {
+        name: String,
+        /// Restrict this credential to a text-only workflow role.
+        #[arg(long,value_parser=["analysis","review"])]
+        role: Option<String>,
+    },
     /// Immediately disable a delegate and release queued work.
     RevokeDelegate { name: String },
     /// Start the HTTP/WebSocket gateway server.

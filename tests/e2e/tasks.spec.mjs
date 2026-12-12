@@ -2,6 +2,7 @@
 import { test, expect } from "@playwright/test";
 import { randomBytes } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
@@ -20,7 +21,7 @@ test("create and delegate a task without any devices", async ({page}) => {
   const credential = path.join(dir,"token");
   const sockets = [];
   page.on("websocket", ws => sockets.push(ws.url()));
-  let gateway;
+  let gateway, provider;
   try {
     execFileSync(server,[...db,"init-admin","--password",password]);
     fs.writeFileSync(credential,execFileSync(server,[...db,"add-delegate","freehand-lab"]),{mode:0o600});
@@ -53,7 +54,9 @@ test("create and delegate a task without any devices", async ({page}) => {
     const [task] = call(["list"]).tasks;
     const claimed = call(["claim",task.id,String(task.revision)]);
     expect(claimed.status).toBe("running");
-    call(["completed",task.id,String(claimed.revision)],"Two modules need regression coverage.");
+    const progress = call(["progress",task.id,String(claimed.revision)],"Checking coverage");
+    await expect(row).toContainText("Checking coverage");
+    call(["completed",task.id,String(progress.revision)],"Two modules need regression coverage.");
     await expect(row).toContainText("completed");
     await row.click();
     await expect(dialog).toContainText("Two modules need regression coverage.");
@@ -73,8 +76,80 @@ test("create and delegate a task without any devices", async ({page}) => {
       await row.click();
       await expect(dialog).toContainText("Offline check exited with status 0");
     }
+    await page.keyboard.press("Escape");
+    const modelKey = path.join(dir,"provider");
+    fs.writeFileSync(modelKey, "synthetic-key", {mode:0o600});
+    const roles = {first:"analysis", second:"analysis", auditor:"review"};
+    for (const [name,role] of Object.entries(roles)) {
+      fs.writeFileSync(path.join(dir,name),execFileSync(server,[...db,"add-delegate",name,"--role",role]),{mode:0o600});
+    }
+    const received = [];
+    let release;
+    const hold = new Promise(done => { release = done; });
+    provider = createServer(async (req,res) => {
+      let raw = "";
+      for await (const chunk of req) raw += chunk;
+      const body = JSON.parse(raw);
+      const data = JSON.parse(body.messages[1].content);
+      received.push({data,auth:req.headers.authorization,path:req.url,tools:body.tools});
+      if (!data.inputs.length) await hold;
+      const content = data.inputs.length ? JSON.stringify({approved:true,summary:"Both inputs agree."}) : data.title + " findings";
+      res.end(JSON.stringify({choices:[{finish_reason:"stop",message:{content}}]}));
+    });
+    provider.listen(0,"127.0.0.1");
+    await once(provider,"listening");
+    const run = async name => {
+      const child = spawn("python3",["-B",path.join(root,"scripts/model_worker.py"),
+        "--server",loopback,"--token-file",path.join(dir,name),"--role",roles[name],
+        "--model-origin","http://127.0.0.1:"+provider.address().port,
+        "--model-key-file",modelKey,"--model","fixture"],{stdio:"inherit"});
+      const [code] = await once(child,"exit");
+      expect(code).toBe(0);
+    };
+    await page.reload();
+    await expect(page.locator(".tasks summary")).toContainText("active");
+    for (const title of ["Risk assessment","Coverage plan","Independent review"]) {
+      await page.getByRole("button",{name:"New task"}).click();
+      await dialog.getByLabel("Title").fill(title);
+      await dialog.getByLabel("Instructions").fill("Identify gaps and cite evidence.");
+      const review = title === "Independent review";
+      await dialog.getByLabel("Execution").selectOption({label:review ? "AI review · auditor" : "AI analysis · Automatic"});
+      if (review) {
+        await dialog.getByRole("checkbox",{name:/Risk assessment/}).check();
+        await dialog.getByRole("checkbox",{name:/Coverage plan/}).check();
+        if (process.env.DESQLO_DOCS_CAPTURE === "1") {
+          await dialog.screenshot({path:path.join(root,"docs/images/review-task.png")});
+        }
+      }
+      await dialog.getByRole("button",{name:"Create task"}).click();
+      await expect(row).toContainText(title);
+    }
+    await run("auditor");
+    expect(received).toHaveLength(0);
+    const parallel = Promise.all([run("first"),run("second")]);
+    try {
+      await expect.poll(()=>received.length).toBe(2);
+      await expect(page.getByText("Preparing analysis",{exact:false})).toHaveCount(2);
+    } finally {
+      release();
+      await parallel;
+    }
+    await run("auditor");
+    expect(received).toHaveLength(3);
+    for (const request of received) {
+      expect(request.auth).toBe("Bearer synthetic-key");
+      expect(request.path).toBe("/v1/chat/completions");
+      expect(request.tools).toBeUndefined();
+    }
+    expect(received[2].data.inputs.map(i=>i.result).sort()).toEqual(["Coverage plan findings","Risk assessment findings"]);
+    const reviewRow = page.locator(".task-row").filter({hasText:"Independent review"});
+    await expect(reviewRow).toContainText("approved");
+    await reviewRow.click();
+    await expect(dialog).toContainText("Both inputs agree.");
     expect(sockets).toEqual([]);
   } finally {
+    provider?.closeAllConnections();
+    provider?.close();
     if (gateway && gateway.exitCode === null) {
       const exited = once(gateway,"exit");
       gateway.kill();

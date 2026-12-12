@@ -826,6 +826,82 @@ async fn delegation_without_devices_is_scoped_and_replay_safe() {
     revoke(&db, "freehand").await.unwrap();
     assert_eq!(call("/api/tasks", "owner", job).await.0, 409);
     assert_eq!(call("/api/delegate", &first, Value::Null).await.0, 401);
+    use desqlo_server::tasks::issue_role;
+    let a = issue_role(&db, "alpha", Some("analysis")).await.unwrap();
+    let b = issue_role(&db, "beta", Some("analysis")).await.unwrap();
+    let r = issue_role(&db, "judge", Some("review")).await.unwrap();
+    assert!(issue(&db, "alpha").await.is_err());
+    let pull = json!({"role":"analysis"});
+    let review = json!({"role":"review"});
+    assert_eq!(call("/api/delegate/next", &a, review.clone()).await.0, 401);
+    assert_eq!(
+        call("/api/delegate/next", &other, pull.clone()).await.0,
+        401
+    );
+    assert_eq!(call("/api/delegate", &a, Value::Null).await.0, 401);
+    let job = json!({"title":"Plan","instructions":"Explain","role":"analysis"});
+    let (_, one) = call("/api/tasks", "owner", job.clone()).await;
+    let (_, two) = call("/api/tasks", "owner", job).await;
+    let gate = json!({"title":"Check","instructions":"Compare","role":"review","depends_on":[one["id"],two["id"]]});
+    assert_eq!(call("/api/tasks", "owner", gate).await.0, 200);
+    let (x, y) = tokio::join!(
+        call("/api/delegate/next", &a, pull.clone()),
+        call("/api/delegate/next", &b, pull.clone())
+    );
+    assert_eq!((x.0, y.0), (200, 200));
+    assert_ne!(x.1["task"]["id"], y.1["task"]["id"]);
+    assert_eq!(
+        call("/api/delegate/next", &a, pull.clone()).await.1["task"],
+        Value::Null
+    );
+    for (who, item) in [(&a, x.1), (&b, y.1)] {
+        assert_eq!(
+            call("/api/delegate/next", &r, review.clone()).await.1["task"],
+            Value::Null
+        );
+        let path = format!("/api/delegate/{}", item["task"]["id"].as_str().unwrap());
+        let note = json!({"status":"progress","result":"Working","revision":1});
+        assert_eq!(call(&path, &r, note.clone()).await.0, 409);
+        assert_eq!(call(&path, who, note.clone()).await.0, 200);
+        assert_eq!(call(&path, who, note).await.0, 409);
+        assert_eq!(
+            call(
+                &path,
+                who,
+                json!({"status":"completed","result":"Done","revision":2})
+            )
+            .await
+            .0,
+            200
+        );
+    }
+    let (_, claimed) = call("/api/delegate/next", &r, review).await;
+    assert_eq!(claimed["task"]["inputs"].as_array().unwrap().len(), 2);
+    let review_id = claimed["task"]["id"].as_str().unwrap();
+    let after = json!({"role":"analysis","depends_on":[review_id],"title":"Later","instructions":"Follow-up"});
+    assert_eq!(call("/api/tasks", "owner", after).await.0, 200);
+    assert_eq!(
+        call(
+            &format!("/api/delegate/{review_id}"),
+            &r,
+            json!({"status":"failed","result":"Incomplete","revision":1})
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        call("/api/delegate/next", &b, pull).await.1["task"],
+        Value::Null
+    );
+    let board = call("/api/tasks", "owner", Value::Null).await.1;
+    assert!(
+        board["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["title"] == "Later" && t["blocked"] == true)
+    );
     db.insert_test_passkey("key", "synthetic", "mock", "{}")
         .await
         .unwrap();

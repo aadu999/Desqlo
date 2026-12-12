@@ -4,7 +4,7 @@ Sign in to the web command center. Select **+ New task**, enter a title and inst
 
 ![Creating a task in the command center with the synthetic freehand-lab inbox selected](images/new-task.png)
 
-For unattended fixed checks, see [isolated workers](workers.md). The manual workflow below remains available independently.
+For text-only model workers, see [parallel analysis and independent review](model-workflows.md). For unattended fixed checks, see [isolated workers](workers.md). The manual workflow below remains available independently.
 
 Expand **Tasks** to review work. Select a draft to assign it, or select queued work to change its delegate before it is claimed. The board refreshes every five seconds. Reopen a task to see its latest details. If a write times out, check the board before retrying.
 
@@ -16,7 +16,7 @@ Expand **Tasks** to review work. Select a draft to assign it, or select queued w
 | Completed or failed | Open the task to read the delegate's submitted summary. Verify the evidence separately. |
 | Cancelled | Desqlo rejects subsequent updates. Stop any external process separately. |
 
-The board is for a single owner. It stores up to 100 active tasks and displays up to 200 total records. On creation it prunes closed history to the latest 100. Titles are limited to 120 UTF-8 bytes and instructions and results to 4000 bytes each. Owner writes honor the configured WebAuthn step-up policy. The gateway stores task text in SQLite and can read it. Keep credentials and sensitive output out of this queue. Existing in-session Aether tasks have a separate lifecycle.
+The board is for a single owner. It stores up to 100 active tasks and displays up to 200 total records. On creation it prunes closed history to the latest 100 plus inputs retained for active workflows. Titles are limited to 120 UTF-8 bytes and instructions and results to 4000 bytes each. Owner writes honor the configured WebAuthn step-up policy. The gateway stores task text in SQLite and can read it. Keep credentials and sensitive output out of this queue. Existing in-session Aether tasks have a separate lifecycle.
 
 ## Register an inbox
 
@@ -82,7 +82,7 @@ python3 /opt/desqlo/scripts/freehand_task.py /inbox/task.json --freehand /absolu
 
 ## API for other controllers
 
-Owner sessions use `GET /api/tasks`, `POST /api/tasks` and `POST /api/tasks/{id}`. Delegate clients send an Authorization Bearer token to `GET /api/delegate` and `POST /api/delegate/{id}`. Updates include the current numeric `revision`, a `status` of `running`, `completed` or `failed`, and a nonempty `result` on terminal updates. An inbox grants no shell authority. Other engineering clients can use this same controller interface with distinct tokens.
+Owner sessions use `GET /api/tasks`, `POST /api/tasks` and `POST /api/tasks/{id}`. Delegate clients send an Authorization Bearer token to `GET /api/delegate` and `POST /api/delegate/{id}`. Updates include the current numeric `revision`, a `status` of `running`, `progress`, `completed` or `failed`, and a nonempty `result` on terminal updates. An inbox grants no shell authority. Other engineering clients can use this same controller interface with distinct tokens.
 
 ## Follow-up engineering
 

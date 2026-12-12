@@ -10,7 +10,7 @@ The screenshots show the real web client in Chromium with synthetic API response
 
 ## Assign work
 
-Select **+ New task** to save a draft or choose a registered delegate. The queue works independently of device sessions. [Set up a delegate inbox or hand off a task to Microsoft FreeHand](delegation.md).
+Select **+ New task** to save a draft or choose a registered delegate. The queue works independently of device sessions. [Run parallel analyses and request an independent review](model-workflows.md) with role-specific workers. [Set up a delegate inbox or hand off a task to Microsoft FreeHand](delegation.md).
 
 ![New task dialog showing title, instructions and a delegate inbox](images/new-task.png)
 

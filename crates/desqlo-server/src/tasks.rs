@@ -19,6 +19,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/tasks", get(board).post(create))
         .route("/api/tasks/{id}", post(edit))
         .route("/api/delegate", get(inbox))
+        .route("/api/delegate/next", post(next_model_job))
         .route("/api/delegate/heartbeat", post(heartbeat))
         .route("/api/delegate/{id}", post(progress))
         .layer(DefaultBodyLimit::max(16384))
@@ -34,6 +35,17 @@ pub fn routes() -> Router<AppState> {
 }
 
 pub async fn issue(db: &Database, name: &str) -> Result<String, AuthError> {
+    issue_role(db, name, None).await
+}
+
+pub async fn issue_role(
+    db: &Database,
+    name: &str,
+    role: Option<&str>,
+) -> Result<String, AuthError> {
+    if !matches!(role, None | Some("analysis" | "review")) {
+        return Err(AuthError::BadRequest("Invalid role".into()));
+    }
     if !(1..=40).contains(&name.len())
         || !name
             .bytes()
@@ -43,10 +55,36 @@ pub async fn issue(db: &Database, name: &str) -> Result<String, AuthError> {
             "Use 1–40 letters, digits, underscores or hyphens".into(),
         ));
     }
+    let mut tx = db
+        .pool()
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(DbError::from)?;
+    let old: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT role FROM delegates LEFT JOIN model_roles USING(name) WHERE name=?",
+    )
+    .bind(name)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(DbError::from)?;
+    if old.is_some_and(|r| r.as_deref() != role) {
+        return Err(AuthError::Conflict(
+            "Revoke the existing delegate before changing its role".into(),
+        ));
+    }
     let token = crate::db::generate_token_hex(32)?;
     sqlx::query("INSERT INTO delegates VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET secret_hash=excluded.secret_hash,expires=excluded.expires")
         .bind(name).bind(Sha256::digest(token.as_bytes()).to_vec()).bind(unix_now_secs()+86400)
-        .execute(db.pool()).await.map_err(DbError::from)?;
+        .execute(&mut *tx).await.map_err(DbError::from)?;
+    if let Some(role) = role {
+        sqlx::query("INSERT OR IGNORE INTO model_roles VALUES(?,?)")
+            .bind(name)
+            .bind(role)
+            .execute(&mut *tx)
+            .await
+            .map_err(DbError::from)?;
+    }
+    tx.commit().await.map_err(DbError::from)?;
     Ok(token)
 }
 
@@ -65,12 +103,18 @@ pub async fn revoke(db: &Database, name: &str) -> Result<(), DbError> {
     .bind(name)
     .execute(&mut *tx)
     .await?;
+    sqlx::query("UPDATE work_items SET status='cancelled',revision=revision+1,updated=? WHERE status='waiting' AND id IN (SELECT task_id FROM model_jobs WHERE target=?)")
+        .bind(unix_now_secs()).bind(name).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
 }
 
 fn task(row: SqliteRow) -> Value {
     json!({
+        "role":row.try_get::<String,_>("role").ok(),
+        "target":row.try_get::<String,_>("target").ok(),
+        "depends_on":row.try_get::<String,_>("deps").ok().map(|v|v.split(',').map(String::from).collect::<Vec<_>>()).unwrap_or_default(),
+        "blocked":row.try_get::<bool,_>("blocked").unwrap_or(false),
         "image": row.try_get::<Option<String>,_>("image").ok().flatten(),
         "id": row.get::<String,_>("id"),
         "title": row.get::<String,_>("title"),
@@ -89,21 +133,37 @@ async fn board(
     _: AuthenticatedSession,
 ) -> Result<Json<Value>, AuthError> {
     let workers: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM delegates WHERE expires>? ORDER BY name")
+        sqlx::query_scalar("SELECT name FROM delegates WHERE expires>? AND name NOT IN (SELECT name FROM model_roles) ORDER BY name")
             .bind(unix_now_secs())
             .fetch_all(s.db.pool())
             .await
             .map_err(DbError::from)?;
+    let models = sqlx::query(
+        "SELECT name,role FROM model_roles JOIN delegates USING(name) WHERE expires>? ORDER BY name",
+    )
+        .bind(unix_now_secs()).fetch_all(s.db.pool()).await.map_err(DbError::from)?
+        .into_iter()
+        .map(|r| json!({"name": r.get::<String,_>("name"), "role": r.get::<String,_>("role")}))
+        .collect::<Vec<_>>();
     let runners=sqlx::query(
         "SELECT name,image,seen,EXISTS(SELECT 1 FROM work_items WHERE assignee=name AND status IN ('queued','running')) AS busy
          FROM worker_presence JOIN delegates USING(name) WHERE expires>? AND seen>? ORDER BY name")
         .bind(unix_now_secs()).bind(unix_now_secs()-45).fetch_all(s.db.pool()).await.map_err(DbError::from)?
         .into_iter().map(|r|json!({"name":r.get::<String,_>("name"),"image":r.get::<String,_>("image"),"busy":r.get::<bool,_>("busy")})).collect::<Vec<_>>();
     let rows = sqlx::query(
-        "SELECT *, (SELECT image FROM isolated_jobs WHERE task_id=id) AS image FROM work_items ORDER BY status IN ('draft','queued','running') DESC,updated DESC,rowid DESC LIMIT 200")
+        "WITH RECURSIVE blocked(id) AS (
+            SELECT id FROM work_items WHERE status IN ('failed','cancelled')
+            UNION
+            SELECT i.task_id FROM job_inputs i JOIN blocked b ON i.source=b.id
+            JOIN work_items child ON child.id=i.task_id WHERE child.status='waiting'
+         )
+         SELECT w.*,m.role,m.target,(SELECT image FROM isolated_jobs WHERE task_id=w.id) AS image,
+         (SELECT group_concat(source) FROM job_inputs WHERE task_id=w.id) AS deps,
+         (w.status='waiting' AND w.id IN (SELECT id FROM blocked)) AS blocked
+         FROM work_items w LEFT JOIN model_jobs m ON m.task_id=w.id ORDER BY status IN ('draft','queued','running','waiting') DESC,updated DESC,w.rowid DESC LIMIT 200")
         .fetch_all(s.db.pool()).await.map_err(DbError::from)?;
     Ok(Json(
-        json!({"runners":runners,"delegates":workers,"tasks":rows.into_iter().map(task).collect::<Vec<_>>()}),
+        json!({"models":models,"runners":runners,"delegates":workers,"tasks":rows.into_iter().map(task).collect::<Vec<_>>()}),
     ))
 }
 
@@ -114,6 +174,9 @@ struct NewTask {
     instructions: String,
     assignee: Option<String>,
     image: Option<String>,
+    role: Option<String>,
+    #[serde(default)]
+    depends_on: Vec<String>,
 }
 
 fn valid(text: &str, max: usize) -> bool {
@@ -145,6 +208,42 @@ async fn create(
             .await
             .map_err(DbError::from)?;
     let mut assignee = input.assignee;
+    let role = input.role.as_deref();
+    if !matches!(role, None | Some("analysis" | "review"))
+        || (role.is_some() && input.image.is_some())
+        || (role.is_none() && !input.depends_on.is_empty())
+        || (role == Some("review") && input.depends_on.is_empty())
+        || input.depends_on.len() > 8
+        || input
+            .depends_on
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            != input.depends_on.len()
+    {
+        return Err(AuthError::BadRequest(
+            "Select a valid model role and up to eight distinct inputs. Review requires an input."
+                .into(),
+        ));
+    }
+    let mut target = None;
+    if let Some(role) = role {
+        target = assignee.take();
+        let eligible: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM delegates JOIN model_roles USING(name)
+            WHERE expires>? AND role=? AND (? IS NULL OR name=?))",
+        )
+        .bind(now)
+        .bind(role)
+        .bind(&target)
+        .bind(&target)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(DbError::from)?;
+        if !eligible {
+            return Err(changed());
+        }
+    }
     if let Some(image) = &input.image {
         // Choose only fresh workers with this exact local image. Never fall back to manual work.
         assignee=Some(sqlx::query_scalar::<_,String>(
@@ -156,15 +255,42 @@ async fn create(
             .fetch_optional(&mut *tx).await.map_err(DbError::from)?
             .ok_or_else(||AuthError::Conflict("No idle worker for that image".into()))?);
     }
+    let initial = match (role.is_some(), assignee.is_some()) {
+        (true, _) => "waiting",
+        (_, true) => "queued",
+        _ => "draft",
+    };
     let row = sqlx::query(
         "INSERT INTO work_items(id,title,instructions,assignee,status,created,updated)
-        SELECT ?,?,?,?,?,?,? WHERE (? IS NULL OR EXISTS(SELECT 1 FROM delegates WHERE name=? AND expires>?))
-        AND (SELECT count(*) FROM work_items WHERE status IN ('draft','queued','running')) < 100 RETURNING *")
+        SELECT ?,?,?,?,?,?,? WHERE (? IS NULL OR EXISTS(SELECT 1 FROM delegates WHERE name=? AND expires>? AND name NOT IN (SELECT name FROM model_roles)))
+        AND (SELECT count(*) FROM work_items WHERE status IN ('draft','queued','running','waiting')) < 100 RETURNING *")
         .bind(Uuid::new_v4().to_string()).bind(input.title.trim()).bind(input.instructions.trim()).bind(&assignee)
-        .bind(if assignee.is_some() { "queued" } else { "draft" }).bind(now).bind(now)
+        .bind(initial).bind(now).bind(now)
         .bind(&assignee).bind(&assignee).bind(now).fetch_optional(&mut *tx).await.map_err(DbError::from)?
         .ok_or_else(||AuthError::Conflict("Delegate unavailable or 100 active tasks reached".into()))?;
     let mut created = task(row);
+    if let Some(role) = role {
+        let id = created["id"].as_str().unwrap();
+        sqlx::query("INSERT INTO model_jobs VALUES(?,?,?)")
+            .bind(id)
+            .bind(role)
+            .bind(&target)
+            .execute(&mut *tx)
+            .await
+            .map_err(DbError::from)?;
+        for parent in &input.depends_on {
+            let inserted=sqlx::query("INSERT INTO job_inputs SELECT ?,id FROM work_items WHERE id=? AND id<>?
+                AND status NOT IN ('failed','cancelled') AND (?<>'review' OR ? IS NULL OR assignee IS NOT ?)")
+                .bind(id).bind(parent).bind(id).bind(role).bind(&target).bind(&target)
+                .execute(&mut *tx).await.map_err(DbError::from)?;
+            if inserted.rows_affected() != 1 {
+                return Err(changed());
+            }
+        }
+        created["role"] = json!(role);
+        created["target"] = json!(target);
+        created["depends_on"] = json!(input.depends_on);
+    }
     if let Some(image) = input.image {
         sqlx::query("INSERT INTO isolated_jobs VALUES (?,?)")
             .bind(created["id"].as_str())
@@ -177,6 +303,7 @@ async fn create(
     sqlx::query(
         "DELETE FROM work_items WHERE id IN (
           SELECT id FROM work_items WHERE status IN ('completed','failed','cancelled')
+          AND id NOT IN (SELECT source FROM job_inputs JOIN work_items ON task_id=id WHERE status IN ('waiting','running'))
           ORDER BY updated DESC,rowid DESC LIMIT -1 OFFSET 100)",
     )
     .execute(&mut *tx)
@@ -203,10 +330,10 @@ async fn edit(
     let updated = match input {
         Edit::Assign { revision, assignee } => sqlx::query(
             "UPDATE work_items SET assignee=?,status='queued',revision=revision+1,updated=?
-            WHERE id=? AND revision=? AND status IN ('draft','queued') AND NOT EXISTS (SELECT 1 FROM isolated_jobs WHERE task_id=id) AND EXISTS(SELECT 1 FROM delegates WHERE name=? AND expires>?)")
+            WHERE id=? AND revision=? AND status IN ('draft','queued') AND NOT EXISTS (SELECT 1 FROM isolated_jobs WHERE task_id=id) AND EXISTS(SELECT 1 FROM delegates WHERE name=? AND expires>? AND name NOT IN (SELECT name FROM model_roles))")
             .bind(&assignee).bind(now).bind(id).bind(revision).bind(&assignee).bind(now).execute(s.db.pool()).await,
         Edit::Cancel { revision } => sqlx::query(
-            "UPDATE work_items SET status='cancelled',revision=revision+1,updated=? WHERE id=? AND revision=? AND status IN ('draft','queued','running')")
+            "UPDATE work_items SET status='cancelled',revision=revision+1,updated=? WHERE id=? AND revision=? AND status IN ('draft','queued','running','waiting')")
             .bind(now).bind(id).bind(revision).execute(s.db.pool()).await,
     }
     .map_err(DbError::from)?;
@@ -229,7 +356,7 @@ fn credential(headers: &HeaderMap) -> Result<Vec<u8>, AuthError> {
 async fn inbox(State(s): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, AuthError> {
     let mut tx = s.db.pool().begin().await.map_err(DbError::from)?;
     let name: String =
-        sqlx::query_scalar("SELECT name FROM delegates WHERE secret_hash=? AND expires>?")
+        sqlx::query_scalar("SELECT name FROM delegates WHERE secret_hash=? AND expires>? AND name NOT IN (SELECT name FROM model_roles)")
             .bind(credential(&headers)?)
             .bind(unix_now_secs())
             .fetch_optional(&mut *tx)
@@ -260,9 +387,10 @@ async fn progress(
     headers: HeaderMap,
     Json(input): Json<Update>,
 ) -> Result<Json<Value>, AuthError> {
-    let before = match input.status.as_str() {
-        "running" if input.result.is_empty() => "queued",
-        "completed" | "failed" if valid(&input.result, 4000) => "running",
+    let (before, after) = match input.status.as_str() {
+        "running" if input.result.is_empty() => ("queued", "running"),
+        "progress" if valid(&input.result, 500) => ("running", "running"),
+        "completed" | "failed" if valid(&input.result, 4000) => ("running", input.status.as_str()),
         _ => {
             return Err(AuthError::BadRequest(
                 "Claim first and provide a short result on completion or failure".into(),
@@ -273,7 +401,7 @@ async fn progress(
     let row = sqlx::query(
         "UPDATE work_items SET status=?,result=?,updated=?,revision=revision+1
         WHERE id=? AND revision=? AND status=? AND (SELECT image FROM isolated_jobs WHERE task_id=id) IS ? AND assignee=(SELECT name FROM delegates WHERE secret_hash=? AND expires>?) RETURNING *")
-        .bind(input.status).bind(input.result).bind(now).bind(id).bind(input.revision).bind(before).bind(input.image)
+        .bind(after).bind(input.result).bind(now).bind(id).bind(input.revision).bind(before).bind(input.image)
         .bind(credential(&headers)?).bind(now).fetch_optional(s.db.pool()).await.map_err(DbError::from)?.ok_or_else(changed)?;
     Ok(Json(task(row)))
 }
@@ -302,7 +430,7 @@ async fn heartbeat(
     let now = unix_now_secs();
     let name: String = sqlx::query_scalar(
         "INSERT INTO worker_presence(name,image,seen)
-         SELECT name,?,? FROM delegates WHERE secret_hash=? AND expires>?
+         SELECT name,?,? FROM delegates WHERE secret_hash=? AND expires>? AND name NOT IN (SELECT name FROM model_roles)
          ON CONFLICT(name) DO UPDATE SET image=excluded.image, seen=excluded.seen RETURNING name",
     )
     .bind(h.image)
@@ -314,4 +442,79 @@ async fn heartbeat(
     .map_err(DbError::from)?
     .ok_or_else(|| AuthError::Unauthorized("Delegate expired or revoked".into()))?;
     Ok(Json(json!({"name":name})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pull {
+    role: String,
+}
+
+// Claim and select evidence in one snapshot. Only previously created items can be
+// dependencies, and the input set is immutable, so cycles cannot be introduced.
+async fn next_model_job(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<Pull>,
+) -> Result<Json<Value>, AuthError> {
+    let secret = credential(&headers)?;
+    let mut tx =
+        s.db.pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(DbError::from)?;
+    let now = unix_now_secs();
+    let name: String = sqlx::query_scalar(
+        "SELECT name FROM delegates JOIN model_roles USING(name)
+         WHERE secret_hash=? AND expires>? AND role=?",
+    )
+    .bind(secret)
+    .bind(now)
+    .bind(&request.role)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(DbError::from)?
+    .ok_or_else(|| AuthError::Unauthorized("Active worker role required".into()))?;
+    let row = sqlx::query(
+        "UPDATE work_items SET status='running',assignee=?,updated=?,revision=revision+1
+         WHERE id=(
+           SELECT w.id FROM work_items w JOIN model_jobs j ON j.task_id=w.id
+           WHERE w.status='waiting' AND j.role=? AND (j.target IS NULL OR j.target=?)
+             AND NOT EXISTS (SELECT 1 FROM work_items WHERE assignee=? AND status='running')
+             AND NOT EXISTS (
+               SELECT 1 FROM job_inputs i LEFT JOIN work_items p ON i.source=p.id
+               WHERE i.task_id=w.id AND (p.status IS NOT 'completed'
+                 OR (j.role='review' AND p.assignee=?)))
+           ORDER BY w.created,w.rowid LIMIT 1
+         ) RETURNING *",
+    )
+    .bind(&name)
+    .bind(now)
+    .bind(&request.role)
+    .bind(&name)
+    .bind(&name)
+    .bind(&name)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(DbError::from)?;
+    let Some(row) = row else {
+        tx.commit().await.map_err(DbError::from)?;
+        return Ok(Json(json!({"task":null})));
+    };
+    let mut item = task(row);
+    let sources = sqlx::query(
+        "SELECT p.id,p.title,p.result FROM work_items p JOIN job_inputs i ON p.id=i.source
+         WHERE i.task_id=? ORDER BY p.rowid",
+    )
+    .bind(item["id"].as_str())
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(DbError::from)?;
+    let evidence:Vec<_>=sources.into_iter().map(|r| json!({
+        "id":r.get::<String,_>("id"),"title":r.get::<String,_>("title"),"result":r.get::<String,_>("result")
+    })).collect();
+    item["role"] = json!(request.role);
+    item["inputs"] = json!(evidence);
+    tx.commit().await.map_err(DbError::from)?;
+    Ok(Json(json!({"task":item})))
 }

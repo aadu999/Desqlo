@@ -652,3 +652,13 @@ body.mobile-fullscreen .desktop-stage.fullscreen {
 .tasks .worker-presence:not(:empty) { padding: 0 0 14px; }
 .task-form .select { min-width: 0; max-width: 100%; }
 .task-form small:empty { display: none; }
+.task-state.blocked { color: var(--warn); }
+.task-state.waiting { color: #cbb0ff; }
+.task-name { display: grid; gap: 3px; min-width: 0; }
+.task-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-inputs { display: grid; gap: 4px; margin: 0; min-width: 0; border: 1px solid var(--border-strong); border-radius: 10px; max-height: 190px; overflow: auto; }
+.task-inputs label { display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; }
+.task-inputs input { flex: none; width: 17px; height: 17px; accent-color: #69e3c2; }
+.task-output:not(:empty) { border-inline-start: 3px solid #69e3c2; padding-inline-start: 12px; }
+.task-output:empty { display: none; }
+.task-state.approved { color: var(--ok); }
