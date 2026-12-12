@@ -37,6 +37,8 @@ pub enum Workload {
     CodeEditorScroll,
     /// A window dragged diagonally across a gradient wallpaper.
     WindowDrag,
+    /// Dual independently moving regions: scrolling code pane + dragged rich-color (>256) preview card.
+    RichMediaMotion,
 }
 
 impl Workload {
@@ -47,17 +49,26 @@ impl Workload {
         Self::WindowDrag,
     ];
 
+    pub const ALL_WITH_FOVEA: [Workload; 5] = [
+        Self::IdleDesktop,
+        Self::TerminalTyping,
+        Self::CodeEditorScroll,
+        Self::WindowDrag,
+        Self::RichMediaMotion,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::IdleDesktop => "idle_desktop",
             Self::TerminalTyping => "terminal_typing",
             Self::CodeEditorScroll => "code_editor_scroll",
             Self::WindowDrag => "window_drag",
+            Self::RichMediaMotion => "rich_media_motion",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|w| w.name() == name)
+        Self::ALL_WITH_FOVEA.into_iter().find(|w| w.name() == name)
     }
 
     pub fn description(self) -> &'static str {
@@ -74,6 +85,9 @@ impl Workload {
             Self::WindowDrag => {
                 "file-manager window dragged by (+11, +5) px/frame over a gradient wallpaper next to a static terminal"
             }
+            Self::RichMediaMotion => {
+                "simultaneous scrolling code pane and dragged >256-color photographic card, settling over trailing static frames"
+            }
         }
     }
 
@@ -85,6 +99,7 @@ impl Workload {
             Self::TerminalTyping => terminal_typing(&mut c, p, i),
             Self::CodeEditorScroll => code_editor_scroll(&mut c, p, i),
             Self::WindowDrag => window_drag(&mut c, p, i),
+            Self::RichMediaMotion => rich_media_motion(&mut c, p, i),
         }
         c.frame
     }
@@ -696,6 +711,75 @@ fn window_drag(c: &mut Canvas, p: &WorkloadParams, i: u32) {
         FILES_BG,
     );
     draw_file_list(c, files, &mut rng);
+}
+
+fn rich_media_motion(c: &mut Canvas, p: &WorkloadParams, i: u32) {
+    let (w, h) = (c.w(), c.h());
+    c.wallpaper();
+    c.panel(&clock(p, 0));
+
+    // Settle during the last 3 frames so foveated refinement can converge to bit-exact.
+    let active_limit = p.frames.saturating_sub(4).max(1);
+    let step = i.min(active_limit);
+
+    // Left half: scrolling code editor window.
+    let ed_outer = Rect::new(
+        scale(w, 2, 100),
+        PANEL_H + 8,
+        scale(w, 46, 100),
+        h - PANEL_H - 16,
+    );
+    let ed = c.window(ed_outer, "editor.rs", EDITOR_BG);
+    if !ed.is_empty() {
+        let mut rng = SplitMix64::new(p.seed ^ 0xA11CE);
+        let scroll_y = step * scale(h, 19, 1080).max(1);
+        for line_idx in 0..(ed.h / 18 + 60) {
+            let line = code_line(&mut rng);
+            let py = ed.y as i64 + 6 + (line_idx as i64 * 18) - scroll_y as i64;
+            if py + 16 < ed.y as i64 || py >= ed.bottom() as i64 {
+                continue;
+            }
+            let mut x = ed.x as i64 + 10;
+            for (tok, col) in &line {
+                c.text(x, py, tok, *col, EDITOR_BG, ed);
+                x += tok.len() as i64 * 8;
+            }
+        }
+    }
+
+    // Right half: dragged >256-color natural photographic preview card + moving scrubber.
+    let vx = scale(w, 9, 1920).max(1);
+    let vy = scale(h, 6, 1080).max(1);
+    let card_x = scale(w, 52, 100) + step.min(18) * vx;
+    let card_y = PANEL_H + 18 + step.min(18) * vy;
+    let card_w = scale(w, 34, 100);
+    let card_h = scale(h, 46, 100);
+    let card = c.window(
+        Rect::new(card_x, card_y, card_w, card_h),
+        "Preview.png",
+        TERM_BG,
+    );
+    if !card.is_empty() {
+        let img_h = card.h.saturating_sub(14);
+        for py in card.y..(card.y + img_h) {
+            for px in card.x..card.right() {
+                let lx = (px - card.x) as f32 / card.w.max(1) as f32;
+                let ly = (py - card.y) as f32 / img_h.max(1) as f32;
+                let r = (128.0 + 115.0 * (lx * 9.0 + ly * 4.0).sin()) as u8;
+                let g = (128.0 + 115.0 * (ly * 11.0 - lx * 3.0).cos()) as u8;
+                let b = (110.0 + 110.0 * ((lx + ly) * 7.0).sin()) as u8;
+                c.frame.set_pixel(px, py, [r, g, b, 255]);
+            }
+        }
+        // Moving video timeline scrubber along the bottom 14px of the card.
+        let bar = Rect::new(card.x, card.y + img_h, card.w, card.h - img_h);
+        c.fill(bar, TABBAR_BG);
+        let knob_w = (bar.w * step / active_limit.max(1)).max(4);
+        c.fill(
+            Rect::new(bar.x, bar.y + 4, knob_w, bar.h.saturating_sub(8)),
+            [59, 130, 246, 255],
+        );
+    }
 }
 
 #[cfg(test)]

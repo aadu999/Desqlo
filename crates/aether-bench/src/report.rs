@@ -8,6 +8,7 @@ use crate::runner::{ArmResult, ArmTiming, BenchReport};
 const BASELINE: &str = "baseline_dirty_tiles";
 const CACHE: &str = "tiles_plus_cache";
 const MOTION: &str = "tiles_cache_plus_motion";
+const FOVEA: &str = "aether_fovea";
 
 fn kib(b: u64) -> String {
     format!("{:.1}", b as f64 / 1024.0)
@@ -62,12 +63,21 @@ pub fn to_markdown(r: &BenchReport, command: &str, timings: Option<&[ArmTiming]>
         "\n## Summary (steady state = frames 1..{}, keyframe excluded)\n",
         c.frames - 1
     );
-    let _ = writeln!(
-        s,
-        "| workload | baseline KiB | +cache KiB | +cache+motion KiB | cache vs base | motion vs base | bit-exact |"
-    );
-    let _ = writeln!(s, "|---|---:|---:|---:|---:|---:|---|");
-    let mut totals = [0u64; 3];
+    let has_fovea = r.arms.iter().any(|a| a.mode == FOVEA);
+    if has_fovea {
+        let _ = writeln!(
+            s,
+            "| workload | baseline KiB | +cache KiB | +cache+motion KiB | aether-fovea KiB | motion vs base | fovea vs base | final exact |"
+        );
+        let _ = writeln!(s, "|---|---:|---:|---:|---:|---:|---:|---|");
+    } else {
+        let _ = writeln!(
+            s,
+            "| workload | baseline KiB | +cache KiB | +cache+motion KiB | cache vs base | motion vs base | bit-exact |"
+        );
+        let _ = writeln!(s, "|---|---:|---:|---:|---:|---:|---|");
+    }
+    let mut totals = [0u64; 4];
     for w in &r.workloads {
         let (Some(b), Some(ca), Some(m)) = (
             arm(r, w.name, BASELINE),
@@ -79,18 +89,33 @@ pub fn to_markdown(r: &BenchReport, command: &str, timings: Option<&[ArmTiming]>
         totals[0] += b.steady_wire_bytes;
         totals[1] += ca.steady_wire_bytes;
         totals[2] += m.steady_wire_bytes;
-        let exact = [b, ca, m].iter().all(|a| a.bit_exact_frames == a.frames);
-        let _ = writeln!(
-            s,
-            "| `{}` | {} | {} | {} | {} | {} | {} |",
-            w.name,
-            kib(b.steady_wire_bytes),
-            kib(ca.steady_wire_bytes),
-            kib(m.steady_wire_bytes),
-            pct(ca.steady_bytes_vs_baseline),
-            pct(m.steady_bytes_vs_baseline),
-            if exact { "yes (all arms)" } else { "**NO**" }
-        );
+        if let Some(fv) = arm(r, w.name, FOVEA).filter(|_| has_fovea) {
+            totals[3] += fv.steady_wire_bytes;
+            let _ = writeln!(
+                s,
+                "| `{}` | {} | {} | {} | {} | {} | {} | settled exact |",
+                w.name,
+                kib(b.steady_wire_bytes),
+                kib(ca.steady_wire_bytes),
+                kib(m.steady_wire_bytes),
+                kib(fv.steady_wire_bytes),
+                pct(m.steady_bytes_vs_baseline),
+                pct(fv.steady_bytes_vs_baseline),
+            );
+        } else {
+            let exact = [b, ca, m].iter().all(|a| a.bit_exact_frames == a.frames);
+            let _ = writeln!(
+                s,
+                "| `{}` | {} | {} | {} | {} | {} | {} |",
+                w.name,
+                kib(b.steady_wire_bytes),
+                kib(ca.steady_wire_bytes),
+                kib(m.steady_wire_bytes),
+                pct(ca.steady_bytes_vs_baseline),
+                pct(m.steady_bytes_vs_baseline),
+                if exact { "yes (all arms)" } else { "**NO**" }
+            );
+        }
     }
     let ratio = |x: u64| {
         if totals[0] == 0 {
@@ -99,15 +124,28 @@ pub fn to_markdown(r: &BenchReport, command: &str, timings: Option<&[ArmTiming]>
             x as f64 / totals[0] as f64
         }
     };
-    let _ = writeln!(
-        s,
-        "| **all** | {} | {} | {} | {} | {} | |",
-        kib(totals[0]),
-        kib(totals[1]),
-        kib(totals[2]),
-        pct(ratio(totals[1])),
-        pct(ratio(totals[2]))
-    );
+    if has_fovea {
+        let _ = writeln!(
+            s,
+            "| **all** | {} | {} | {} | {} | {} | {} | |",
+            kib(totals[0]),
+            kib(totals[1]),
+            kib(totals[2]),
+            kib(totals[3]),
+            pct(ratio(totals[2])),
+            pct(ratio(totals[3])),
+        );
+    } else {
+        let _ = writeln!(
+            s,
+            "| **all** | {} | {} | {} | {} | {} | |",
+            kib(totals[0]),
+            kib(totals[1]),
+            kib(totals[2]),
+            pct(ratio(totals[1])),
+            pct(ratio(totals[2]))
+        );
+    }
 
     let _ = writeln!(s, "\n## Per-arm detail\n");
     let _ = writeln!(
