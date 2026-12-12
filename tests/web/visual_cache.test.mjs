@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { Channel, Kind, decodePacket, encodePacket } from "../../web/protocol.js";
-import { TileLRU, decodeVisualFrame } from "../../web/desktop.js";
+import { TileLRU, decodeVisualFrame, VisualCacheClient } from "../../web/desktop.js";
 
 // ---- protocol.js: channel / kind constants ----
 
@@ -288,4 +288,54 @@ test("decodeVisualFrame returns null for mismatched op count", () => {
 
 test("decodeVisualFrame returns null for empty input", () => {
   assert.equal(decodeVisualFrame(new Uint8Array(0)), null);
+});
+
+test("VisualCacheClient resolves intra-frame DefineTile->RefTile and fires onFramePainted", async () => {
+  const sent = [];
+  const puts = [];
+  const prevImageData = globalThis.ImageData;
+  globalThis.ImageData = class {
+    constructor(data, width, height) {
+      this.data = data;
+      this.width = width;
+      this.height = height;
+    }
+  };
+  try {
+    const fakeCtx = {
+      canvas: { width: 4, height: 2 },
+      putImageData: (_img, x, y) => puts.push([x, y]),
+      getImageData: () => ({ data: new Uint8ClampedArray(4), width: 1, height: 1 }),
+    };
+    let chain = Promise.resolve();
+    let acks = 0;
+    const client = new VisualCacheClient(
+      { ready: true, send: (ch, kind, meta) => sent.push({ ch, kind, meta }) },
+      fakeCtx,
+      (step) => {
+        chain = chain.then(step);
+      },
+      { onFramePainted: () => { acks++; } },
+    );
+    const px = new Uint8Array([10, 20, 30, 255]);
+    const payload = buildFrame(
+      [
+        { tag: 2, x: 0, y: 0, w: 1, h: 1, id: FAKE_ID, codec: 0, payload: px },
+        { tag: 3, x: 2, y: 0, id: FAKE_ID },
+      ],
+      1,
+    );
+    client.handlePacket({
+      kind: Kind.TILE_OP_BATCH,
+      meta: { display_idx: 0, width: 4, height: 2, part: 0, parts: 1, frame_id: 42 },
+      payload,
+    });
+    await chain;
+    assert.deepEqual(puts, [[0, 0], [2, 0]]);
+    assert.equal(acks, 1);
+    assert.equal(sent.filter((s) => s.kind === Kind.VISUAL_REPAIR_REQUEST).length, 0);
+  } finally {
+    if (prevImageData === undefined) delete globalThis.ImageData;
+    else globalThis.ImageData = prevImageData;
+  }
 });
