@@ -24,6 +24,7 @@ use image::ExtendedColorType;
 use image::codecs::webp::WebPEncoder;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 use crate::input::{InputBackend, InputEvent, MouseButton};
 use crate::semantic::SemanticObserver;
@@ -249,6 +250,7 @@ impl AetherRuntime {
                         let _ = self.refresh().await;
                         let snapshot = self.graph.snapshot();
                         let nodes = self.graph.query(&req.query);
+                        self.task_store.expire_due(now_ms());
                         let audit_tail: Vec<AuditRecord> =
                             self.audit_log.iter().rev().take(25).cloned().collect();
                         let _ = sender
@@ -342,7 +344,14 @@ impl AetherRuntime {
                 packet_kind::TASK_UPDATE => {
                     if let Ok(meta) = packet.parse_meta::<TaskUpdateMeta>() {
                         let ts = now_ms();
-                        let (ok, error, task_json) = if meta.query {
+                        self.task_store.expire_due(ts);
+                        let (ok, error, task_json) = if meta.task_id.trim().is_empty()
+                            || meta.task_id.len() > 256
+                            || meta.principal_id.len() > 256
+                            || meta.description.len() > 4096
+                        {
+                            (false, Some("invalid task metadata".into()), json!(null))
+                        } else if meta.query {
                             match self.task_store.get_task(&meta.task_id) {
                                 Some(task) => {
                                     (true, None, serde_json::to_value(task).unwrap_or_default())
@@ -483,14 +492,79 @@ impl AetherRuntime {
         input: Option<&dyn InputBackend>,
         desktop: Option<&DesktopHandle>,
     ) -> ActionResult {
-        if let Some(cached) = self.journal.get(&req.idempotency_key) {
-            return cached.clone();
+        let revision = self.graph.revision().0;
+        if req.action_id.trim().is_empty()
+            || req.action_id.len() > 256
+            || req.principal_id.trim().is_empty()
+            || req.principal_id.len() > 256
+            || req
+                .task_id
+                .as_ref()
+                .is_some_and(|id| id.trim().is_empty() || id.len() > 256)
+        {
+            return Self::failed(
+                &req.action_id,
+                revision,
+                "invalid_action_identity",
+                "identifiers must be 1 to 256 bytes",
+            );
+        }
+        if req.idempotency_key.trim().is_empty() || req.idempotency_key.len() > 256 {
+            return Self::failed(
+                &req.action_id,
+                revision,
+                "invalid_idempotency_key",
+                "provide a nonempty key of at most 256 bytes",
+            );
+        }
+        // Action IDs correlate individual transport attempts. The operation, authority,
+        // target and preconditions must remain identical across attempts.
+        let binding: [u8; 32] = Sha256::digest(
+            serde_json::to_vec(&(
+                &req.principal_id,
+                &req.session_id,
+                &req.task_id,
+                req.expected_revision,
+                &req.preconditions,
+                req.capability,
+                &req.operation,
+                req.timeout_ms,
+            ))
+            .expect("typed action fields are JSON serializable"),
+        )
+        .into();
+        match self.journal.get(&req.idempotency_key, binding) {
+            Ok(None) => {}
+            Ok(Some(cached)) if self.policy.evaluate(&req) == PolicyVerdict::Allow => {
+                let mut result = cached.clone();
+                result.action_id.clone_from(&req.action_id);
+                return result;
+            }
+            other => {
+                use aether_state::journal::RetryError;
+                let (code, reason) = match other {
+                    Err(RetryError::Conflict) => (
+                        "idempotency_conflict",
+                        "retry differs from the recorded action",
+                    ),
+                    Err(RetryError::ResultExpired) => (
+                        "result_expired",
+                        "cached result expired, action was not repeated",
+                    ),
+                    Ok(_) => ("policy_denied", "current policy disallows this retry"),
+                };
+                let mut res = Self::failed(&req.action_id, revision, code, reason);
+                res.status = ActionStatus::Rejected;
+                self.record_audit(&req, false, &res, now_ms());
+                return res;
+            }
         }
 
         let _ = self.refresh().await;
         let snapshot = self.graph.snapshot();
         let ts = now_ms();
 
+        self.task_store.expire_due(ts);
         if let Some(id) = &req.task_id
             && !self.task_store.get_task(id).is_some_and(|t| {
                 t.state == TaskState::Running && t.principal_id == req.principal_id
@@ -908,7 +982,8 @@ impl AetherRuntime {
         };
 
         self.record_audit(&req, true, &res, ts);
-        self.journal.record(req.idempotency_key, res.clone());
+        self.journal
+            .record(req.idempotency_key, binding, res.clone());
         res
     }
 

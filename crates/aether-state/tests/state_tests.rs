@@ -145,16 +145,28 @@ fn test_idempotency_journal_deduplicates_and_bounds_fifo() {
         artifact_bounds: None,
     };
 
-    journal.record("k1", make("a1", 2));
-    journal.record("k2", make("a2", 3));
-    assert_eq!(journal.get("k1").unwrap().action_id, "a1");
+    journal.record("k1", [0; 32], make("a1", 2));
+    journal.record("k2", [0; 32], make("a2", 3));
+    assert_eq!(journal.get("k1", [0; 32]).unwrap().unwrap().action_id, "a1");
+
+    assert!(journal.get("k2", [1; 32]).is_err());
+    journal.record("k2", [1; 32], make("different", 99));
+    assert_eq!(journal.get("k2", [0; 32]).unwrap().unwrap().action_id, "a2");
 
     // Adding k3 evicts oldest k1 cleanly
-    journal.record("k3", make("a3", 4));
+    journal.record("k3", [0; 32], make("a3", 4));
     assert_eq!(journal.len(), 2);
-    assert!(journal.get("k1").is_none());
-    assert_eq!(journal.get("k2").unwrap().action_id, "a2");
-    assert_eq!(journal.get("k3").unwrap().action_id, "a3");
+    assert!(journal.get("k1", [0; 32]).unwrap().is_none());
+    assert_eq!(journal.get("k2", [0; 32]).unwrap().unwrap().action_id, "a2");
+    assert_eq!(journal.get("k3", [0; 32]).unwrap().unwrap().action_id, "a3");
+    let mut large = make("a4", 5);
+    large.artifact_webp_b64 = Some("x".repeat(16 * 1024 * 1024));
+    journal.record("k4", [0; 32], large);
+    assert!(matches!(
+        journal.get("k3", [0; 32]),
+        Err(aether_state::journal::RetryError::ResultExpired)
+    ));
+    assert!(journal.get("k4", [0; 32]).is_err());
 }
 
 #[test]

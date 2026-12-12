@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail};
 use desqlo_proto::{
@@ -141,8 +141,53 @@ impl HostProfile {
     }
 }
 
+/// An absolute operator deadline also capped by elapsed time in this process.
+/// A clock rollback cannot extend an active grant.
+#[derive(Clone, Copy)]
+struct OperatorDeadline {
+    until: SystemTime,
+    limit: Instant,
+    unix_secs: u64,
+}
+
+impl OperatorDeadline {
+    fn new(unix_secs: u64) -> Result<Self> {
+        let until = UNIX_EPOCH
+            .checked_add(Duration::from_secs(unix_secs))
+            .context("operator deadline out of range")?;
+        let remaining = until.duration_since(SystemTime::now()).unwrap_or_default();
+        let limit = Instant::now()
+            .checked_add(remaining)
+            .context("operator deadline out of range")?;
+        Ok(Self {
+            until,
+            limit,
+            unix_secs,
+        })
+    }
+
+    fn remaining(self) -> Duration {
+        self.limit.saturating_duration_since(Instant::now()).min(
+            self.until
+                .duration_since(SystemTime::now())
+                .unwrap_or_default(),
+        )
+    }
+
+    async fn wait(self) {
+        loop {
+            let remaining = self.remaining();
+            if remaining.is_zero() {
+                return;
+            }
+            tokio::time::sleep(remaining.min(Duration::from_secs(1))).await;
+        }
+    }
+}
+
 pub struct AgentRuntime {
     profile: HostProfile,
+    deadline: Option<OperatorDeadline>,
     config: AgentConfig,
     config_path: PathBuf,
     signing_key: SigningKey,
@@ -170,6 +215,7 @@ impl AgentRuntime {
         let (status_tx, status_rx) = mpsc::unbounded_channel();
         Ok(Self {
             profile,
+            deadline: None,
             config,
             config_path,
             signing_key,
@@ -243,9 +289,34 @@ impl AgentRuntime {
         available
     }
 
+    /// Set an absolute UTC cutoff. This can only restrict a locally granted operator profile.
+    pub fn with_operator_deadline(mut self, unix_secs: u64) -> Result<Self> {
+        if self.profile != HostProfile::TrustedOperator {
+            bail!("operator deadline requires DESQLO_HOST_PROFILE=trusted-operator");
+        }
+        self.deadline = Some(OperatorDeadline::new(unix_secs)?);
+        Ok(self)
+    }
+
     /// Connects to the server forever, reconnecting with exponential backoff.
     pub async fn run_forever(mut self) -> Result<()> {
         self.probe_desktop().await;
+        if let Some(deadline) = self.deadline {
+            // Cancel the whole connection, including stalled sends or reconnect sleeps.
+            // ActiveSession::drop closes the dispatcher and releases session resources.
+            tokio::select! {
+                biased;
+                _ = deadline.wait() => {}
+                result = self.run_connections() => return result,
+            }
+            self.profile = HostProfile::Observer;
+            self.deadline = None;
+            tracing::info!("operator deadline reached, switching to observer access");
+        }
+        self.run_connections().await
+    }
+
+    async fn run_connections(&mut self) -> Result<()> {
         let mut backoff = Duration::from_secs(1);
         loop {
             let started = Instant::now();
@@ -448,6 +519,7 @@ impl AgentRuntime {
         let sender = SessionSender::new(session_id, send, out);
         let (inbound_tx, inbound_rx) = mpsc::channel(MAX_PENDING_PACKETS);
         let ctx = SessionContext {
+            deadline: self.deadline,
             profile: self.profile,
             sender: sender.clone(),
             desktop: self.desktop.clone(),
@@ -631,6 +703,7 @@ impl Drop for ActiveSession {
 }
 
 struct SessionContext {
+    deadline: Option<OperatorDeadline>,
     profile: HostProfile,
     sender: SessionSender,
     desktop: SharedDesktop,
@@ -718,7 +791,8 @@ struct FrameAckMeta {
 }
 
 async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::Receiver<FramePacket>) {
-    let (shell_tx, mut shell_rx) = mpsc::unbounded_channel();
+    // PTY readers run on dedicated threads. Backpressure caps buffered output at 2 MiB.
+    let (shell_tx, mut shell_rx) = mpsc::channel(64);
     let desktop = current_desktop(&ctx.desktop);
     let visual: SharedVisualCaps = Arc::new(Mutex::new(None));
     let input_focus = Arc::new(InputFocus::new());
@@ -743,7 +817,7 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::Receiver<FramePa
     let caps = ctx.profile.capabilities(desktop.is_some());
     let displays = desktop.as_ref().map(|d| d.displays()).unwrap_or_default();
 
-    let (screen_tx, screen_rx) = mpsc::unbounded_channel();
+    let (screen_tx, screen_rx) = mpsc::channel(64);
     res.streamer = desktop.as_ref().map(|d| {
         tokio::spawn(run_screen_streamer(
             ctx.sender.clone(),
@@ -762,6 +836,7 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::Receiver<FramePa
             packet_kind::SESSION_INFO,
             json!({
                 "hostname": ctx.hostname,
+                "operator_until": ctx.deadline.map(|deadline| deadline.unix_secs),
                 "os": local_os(),
                 "capabilities": caps,
                 "extensions": [
@@ -812,10 +887,14 @@ async fn handle_packet(
     files: &FilesHandler,
     aether: &mut crate::aether::AetherRuntime,
     desktop: Option<&DesktopHandle>,
-    screen_tx: &mpsc::UnboundedSender<ScreenCmd>,
+    screen_tx: &mpsc::Sender<ScreenCmd>,
     packet: FramePacket,
 ) {
-    if !ctx.profile.permits(packet.channel, packet.kind) {
+    if ctx
+        .deadline
+        .is_some_and(|deadline| deadline.remaining().is_zero())
+        || !ctx.profile.permits(packet.channel, packet.kind)
+    {
         return;
     }
     match packet.channel {
@@ -868,7 +947,7 @@ async fn handle_packet(
                 _ => None,
             };
             if let Some(cmd) = cmd {
-                let _ = screen_tx.send(cmd);
+                let _ = screen_tx.send(cmd).await;
             }
         }
         Channel::Semantic | Channel::Action => {
@@ -1245,7 +1324,7 @@ async fn run_screen_streamer(
     status_tx: mpsc::UnboundedSender<RuntimeEvent>,
     visual: SharedVisualCaps,
     input_focus: Arc<InputFocus>,
-    mut cmds: mpsc::UnboundedReceiver<ScreenCmd>,
+    mut cmds: mpsc::Receiver<ScreenCmd>,
 ) {
     let mut state = StreamState::new();
     let mut next_frame_id: u64 = 1;
@@ -1764,7 +1843,7 @@ mod tests {
         let f = fixture(Mode::Ok, 0);
         let (sender, mut rx, mut recv) = test_sender(256);
         let (status_tx, mut status_rx) = mpsc::unbounded_channel();
-        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (cmd_tx, cmd_rx) = mpsc::channel(64);
         let streamer = tokio::spawn(run_screen_streamer(
             sender.clone(),
             f.handle.clone(),
@@ -1775,7 +1854,7 @@ mod tests {
             cmd_rx,
         ));
 
-        cmd_tx.send(ScreenCmd::Select(99)).unwrap();
+        cmd_tx.try_send(ScreenCmd::Select(99)).unwrap();
         let list = next_packet(&mut rx, &mut recv).await.expect("DISPLAY_LIST");
         assert_eq!(list.kind, packet_kind::DISPLAY_LIST);
         assert_eq!(
@@ -1795,7 +1874,7 @@ mod tests {
         );
 
         // Switching to a valid display works normally.
-        cmd_tx.send(ScreenCmd::Select(0)).unwrap();
+        cmd_tx.try_send(ScreenCmd::Select(0)).unwrap();
         let list = next_packet_where(&mut rx, &mut recv, "DISPLAY_LIST", |p| {
             p.kind == packet_kind::DISPLAY_LIST
         })
@@ -1813,7 +1892,7 @@ mod tests {
         let f = fixture(Mode::Ok, MAX_CAPTURE_ERRORS - 5);
         let (sender, mut rx, mut recv) = test_sender(256);
         let (status_tx, mut status_rx) = mpsc::unbounded_channel();
-        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (cmd_tx, cmd_rx) = mpsc::channel(64);
         let streamer = tokio::spawn(run_screen_streamer(
             sender.clone(),
             f.handle.clone(),
@@ -1823,7 +1902,7 @@ mod tests {
             Arc::new(InputFocus::new()),
             cmd_rx,
         ));
-        cmd_tx.send(ScreenCmd::Select(0)).unwrap();
+        cmd_tx.try_send(ScreenCmd::Select(0)).unwrap();
         next_packet_where(&mut rx, &mut recv, "FRAME_END", |p| {
             p.kind == packet_kind::FRAME_END
         })
@@ -1839,7 +1918,7 @@ mod tests {
         let f = fixture(Mode::Transient, 0);
         let (sender, _rx, _) = test_sender(256);
         let (status_tx, mut status_rx) = mpsc::unbounded_channel();
-        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (cmd_tx, cmd_rx) = mpsc::channel(64);
         let streamer = tokio::spawn(run_screen_streamer(
             sender,
             f.handle.clone(),
@@ -1849,7 +1928,7 @@ mod tests {
             Arc::new(InputFocus::new()),
             cmd_rx,
         ));
-        cmd_tx.send(ScreenCmd::Select(0)).unwrap();
+        cmd_tx.try_send(ScreenCmd::Select(0)).unwrap();
         let event = tokio::time::timeout(Duration::from_secs(20), status_rx.recv())
             .await
             .expect("desktop never reported lost");
@@ -1868,7 +1947,7 @@ mod tests {
 
         let (sender, mut rx, mut recv) = test_sender(256);
         let (status_tx, mut status_rx) = mpsc::unbounded_channel();
-        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (cmd_tx, cmd_rx) = mpsc::channel(64);
         let streamer = tokio::spawn(run_screen_streamer(
             sender,
             f.handle.clone(),
@@ -1878,7 +1957,7 @@ mod tests {
             Arc::new(InputFocus::new()),
             cmd_rx,
         ));
-        cmd_tx.send(ScreenCmd::Select(0)).unwrap();
+        cmd_tx.try_send(ScreenCmd::Select(0)).unwrap();
         next_packet_where(&mut rx, &mut recv, "FRAME_END", |p| {
             p.kind == packet_kind::FRAME_END
         })
@@ -1886,7 +1965,7 @@ mod tests {
 
         let before = f.calls.load(Ordering::SeqCst);
         *f.mode.lock().unwrap() = Mode::Lost;
-        cmd_tx.send(ScreenCmd::Ack(u64::MAX)).unwrap();
+        cmd_tx.try_send(ScreenCmd::Ack(u64::MAX)).unwrap();
         let event = tokio::time::timeout(Duration::from_secs(2), status_rx.recv())
             .await
             .expect("closed session not reported promptly");
@@ -1903,7 +1982,7 @@ mod tests {
         let f = fixture(Mode::Lost, 0);
         let (sender, _rx, _) = test_sender(256);
         let (status_tx, mut status_rx) = mpsc::unbounded_channel();
-        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (cmd_tx, cmd_rx) = mpsc::channel(64);
         let _streamer = tokio::spawn(run_screen_streamer(
             sender,
             f.handle.clone(),
@@ -1913,7 +1992,7 @@ mod tests {
             Arc::new(InputFocus::new()),
             cmd_rx,
         ));
-        cmd_tx.send(ScreenCmd::Select(1)).unwrap();
+        cmd_tx.try_send(ScreenCmd::Select(1)).unwrap();
         let event = tokio::time::timeout(Duration::from_secs(2), status_rx.recv())
             .await
             .expect("closed session not reported promptly");
@@ -1940,6 +2019,7 @@ mod tests {
         let (sender, mut rx, mut recv) = test_sender(256);
         let (status_tx, _status_rx) = mpsc::unbounded_channel();
         let ctx = SessionContext {
+            deadline: None,
             profile: HostProfile::TrustedOperator,
             sender: sender.clone(),
             desktop: f.shared.clone(),

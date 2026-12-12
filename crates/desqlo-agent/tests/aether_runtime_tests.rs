@@ -99,7 +99,7 @@ fn env_with_window(win_id: &str, app: &str, btn_enabled: bool) -> ObservedEnviro
 async fn test_aether_runtime_preconditions_idempotency_and_human_takeover() {
     let observer = Arc::new(MockObserver::new(env_with_window("win-1", "Editor", true)));
     let mut rt = AetherRuntime::new(observer.clone());
-    let (shell_tx, _shell_rx) = mpsc::unbounded_channel();
+    let (shell_tx, _shell_rx) = mpsc::channel(64);
     let mut shells = ShellManager::new(shell_tx);
     let input = RecordingInput::default();
 
@@ -185,6 +185,22 @@ async fn test_aether_runtime_preconditions_idempotency_and_human_takeover() {
 
     // Even if window focus changes now, replaying the same idempotency key returns the cached Succeeded result
     observer.set(env_with_window("win-2", "Browser", false));
+    let mut retried = cmd_req.clone();
+    retried.action_id = "new-attempt".into();
+    let cached = rt
+        .execute_action(retried.clone(), &mut shells, Some(&input))
+        .await;
+    assert_eq!(cached.status, ActionStatus::Succeeded);
+    assert_eq!(cached.action_id, "new-attempt");
+    retried.operation = ActionOperation::ObserveSnapshot;
+    let changed = rt.execute_action(retried, &mut shells, Some(&input)).await;
+    assert_eq!(changed.error_code.as_deref(), Some("idempotency_conflict"));
+    let mut different = cmd_req.clone();
+    different.principal_id = "another".into();
+    let changed = rt
+        .execute_action(different, &mut shells, Some(&input))
+        .await;
+    assert_eq!(changed.status, ActionStatus::Rejected);
     let res2 = rt.execute_action(cmd_req, &mut shells, Some(&input)).await;
     assert_eq!(res2.status, ActionStatus::Succeeded);
     assert_eq!(res2.action_id, "act-sh");
@@ -283,7 +299,7 @@ impl CaptureBackend for MockCapture {
 async fn test_observe_region_clamps_and_encodes_webp() {
     let observer = Arc::new(MockObserver::new(env_with_window("win-1", "Editor", true)));
     let mut rt = AetherRuntime::new(observer);
-    let (tx, _rx) = mpsc::unbounded_channel();
+    let (tx, _rx) = mpsc::channel(64);
     let mut shells = ShellManager::new(tx);
     let handle = DesktopHandle {
         kind: "mock",
@@ -337,7 +353,7 @@ async fn test_observe_region_clamps_and_encodes_webp() {
 async fn test_task_budget_enforcement_in_runtime() {
     let observer = Arc::new(MockObserver::new(env_with_window("win-1", "Editor", true)));
     let mut rt = AetherRuntime::new(observer);
-    let (tx, _rx) = mpsc::unbounded_channel();
+    let (tx, _rx) = mpsc::channel(64);
     let mut shells = ShellManager::new(tx);
 
     let _ = rt.refresh().await;
@@ -420,7 +436,7 @@ async fn test_task_budget_enforcement_in_runtime() {
 async fn test_approval_gating_in_runtime() {
     let observer = Arc::new(MockObserver::new(env_with_window("win-1", "Editor", true)));
     let mut rt = AetherRuntime::new(observer);
-    let (tx, _rx) = mpsc::unbounded_channel();
+    let (tx, _rx) = mpsc::channel(64);
     let mut shells = ShellManager::new(tx);
 
     let _ = rt.refresh().await;
@@ -519,7 +535,7 @@ async fn test_approval_gating_in_runtime() {
 async fn test_policy_denial_in_runtime() {
     let observer = Arc::new(MockObserver::new(env_with_window("win-1", "Editor", true)));
     let mut rt = AetherRuntime::new(observer);
-    let (tx, _rx) = mpsc::unbounded_channel();
+    let (tx, _rx) = mpsc::channel(64);
     let mut shells = ShellManager::new(tx);
 
     let _ = rt.refresh().await;
@@ -589,7 +605,7 @@ async fn test_policy_denial_in_runtime() {
 async fn test_destructive_command_approval_gate_via_policy() {
     let observer = Arc::new(MockObserver::new(env_with_window("win-1", "Editor", true)));
     let mut rt = AetherRuntime::new(observer);
-    let (tx, _rx) = mpsc::unbounded_channel();
+    let (tx, _rx) = mpsc::channel(64);
     let mut shells = ShellManager::new(tx);
 
     let _ = rt.refresh().await;
@@ -642,7 +658,7 @@ async fn test_destructive_command_approval_gate_via_policy() {
 async fn test_invoke_semantic_element_in_runtime() {
     let observer = Arc::new(MockObserver::new(env_with_window("win-1", "Editor", true)));
     let mut rt = AetherRuntime::new(observer);
-    let (tx, _rx) = mpsc::unbounded_channel();
+    let (tx, _rx) = mpsc::channel(64);
     let mut shells = ShellManager::new(tx);
     let input = RecordingInput::default();
 

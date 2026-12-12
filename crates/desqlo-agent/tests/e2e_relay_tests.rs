@@ -809,3 +809,62 @@ async fn test_e2e_agent_server_viewer() {
     let _ = agent_task.await;
     server.handle.abort();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn operator_deadline_ends_live_session_and_reconnects_as_observer() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let dir = TempDir::new().unwrap();
+    let server = start_server(dir.path()).await;
+    let addr = server.addr;
+    let cookie = login_cookie(addr).await;
+    let token = cli::add_device(&server.db, "temporary").await.unwrap();
+    let config = tokio::task::spawn_blocking(move || {
+        enroll_agent(&format!("http://{addr}"), &token, Some("temp-host"))
+    })
+    .await
+    .unwrap()
+    .unwrap()
+    .config;
+    let id = config.device_id.clone();
+    let pinned = config.signing_key().unwrap().verifying_key();
+    let until = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 5;
+    let runtime = AgentRuntime::with_profile(
+        config,
+        dir.path().join("agent.json"),
+        false,
+        desqlo_agent::session::HostProfile::TrustedOperator,
+    )
+    .unwrap()
+    .with_operator_deadline(until)
+    .unwrap();
+    let agent = tokio::spawn(runtime.run_forever());
+    wait_device_online(addr, &cookie, &id).await;
+    let mut ws = connect_viewer(addr, &id, &cookie).await;
+    let (mut session, _) = handshake(&mut ws, &new_session_id("temporary"), &pinned).await;
+    let info = meta(&recv_packet(&mut ws, &mut session).await);
+    assert_eq!(info["operator_until"], until);
+    assert_eq!(info["capabilities"], json!(["shell", "files"]));
+    tokio::time::timeout(WAIT, async {
+        while recv_wire_within(&mut ws, WAIT).await.unwrap().is_some() {}
+        loop {
+            let device = wait_device_online(addr, &cookie, &id).await;
+            if device["capabilities"] == json!(["observer"]) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("operator session did not end");
+    let mut ws = connect_viewer(addr, &id, &cookie).await;
+    let (mut session, _) = handshake(&mut ws, &new_session_id("restricted"), &pinned).await;
+    let info = meta(&recv_packet(&mut ws, &mut session).await);
+    assert!(info["operator_until"].is_null());
+    assert_eq!(info["capabilities"], json!(["observer"]));
+    agent.abort();
+    server.handle.abort();
+}
