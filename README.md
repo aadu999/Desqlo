@@ -10,6 +10,8 @@ It is built for a single owner managing their own machines. It is not a multi-te
 
 **Engineering team** — [Parallel development in Codex, Copilot, Antigravity and OpenCode](docs/parallel-engineering.md). See the [local fleet policy](docs/aether.md#local-fleet-policy) for the MCP device pinning requirement.
 
+**Mobile preview** — [Build the iOS and Android inventory clients](mobile/README.md). These experimental apps use the existing owner login and do not support remote control. See the [next Aether Guard assignment](docs/aether-guard.md#next-agent-assignment).
+
 ## Features
 
 - **Device quarantine** disconnects live viewers and blocks the device key across enrollments on the same relay. Restore access from the dashboard after verification.

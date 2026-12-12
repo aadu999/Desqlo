@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+cargo build --locked --no-default-features -p desqlo-server -p desqlo-agent
+bin="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import sys,json; print(json.load(sys.stdin)["target_directory"])')/debug"
+tmp=$(mktemp -d)
+cleanup() {
+  if [[ -n ${pid:-} ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" || true; fi
+  rm -rf -- "$tmp"
+}
+trap cleanup EXIT
+port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
+base="http://127.0.0.1:$port"
+password="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+server=("$bin/desqlo-server" --db "$tmp/fixture.db")
+"${server[@]}" init-admin --password "$password" >/dev/null
+token=$("${server[@]}" add-device mobile-fixture | tail -1 | tr -d '[:space:]')
+"${server[@]}" serve --listen "127.0.0.1:$port" >"$tmp/server.log" 2>&1 &
+pid=$!
+for i in {1..80}; do
+  kill -0 "$pid"
+  if curl -fsS "$base/" >/dev/null 2>&1; then break; fi
+  sleep 0.1
+done
+kill -0 "$pid"
+"$bin/desqlo-agent" --config "$tmp/agent.json" enroll --server "$base" --token "$token" --name fixture >/dev/null
+TEST_PORT="$port" TEST_PASSWORD="$password" cargo test --locked --manifest-path mobile/core/Cargo.toml gateway_roundtrip -- --ignored
