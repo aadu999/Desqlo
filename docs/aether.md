@@ -11,23 +11,24 @@ Desqlo Aether extends the self-hosted Desqlo gateway and agent so both humans an
 
 | Crate | Purpose |
 |---|---|
-| `crates/aether-state` | Pure, no-I/O deterministic state engine: `EnvironmentGraph`, `StateRevision`, `Provenance` firewall, `ControlLease`, `Precondition` checks, `IdempotencyJournal`, and bounded `TaskStore` / `TaskBudget` / `ApprovalRequest`. |
+| `crates/aether-state` | Pure, no-I/O deterministic state engine: `EnvironmentGraph`, `StateRevision`, `Provenance` firewall, `ControlLease`, `Precondition` checks, `IdempotencyJournal`, bounded `TaskStore`, and `ExecutionPolicy`. |
 | `crates/aether-mcp` | MCP `stdio` server exposing enrolled Desqlo devices to Claude Code, OpenCode, Codex, and Antigravity CLI. |
 | `crates/aether-visual` | Content-addressed `64×64` tile cache, binary op wire codec (`VisualEncoder` / `ClientFramebuffer`), `EncoderMode::AetherFovea` (multi-region verified `CopyRect`, foveated focus sorting, hybrid motion JPEG + settled lossless WebP refinement), and selective tile repair. |
-| `crates/aether-bench` | Deterministic synthetic `1920×1080` ablation harness comparing baseline dirty tiles vs `+cache` vs `+cache+motion` and packet-loss repair. |
+| `crates/aether-bench` | Deterministic synthetic `1920×1080` ablation harness comparing baseline dirty tiles, `+cache`, `+cache+motion`, `AetherFovea`, and packet-loss repair. |
 
 ## Wire Channels (`docs/protocol.md`)
 
 - **Channels `1..=5`**: `Control`, `Desktop`, `Input`, `Shell`, `Files` (unchanged Desqlo human viewer channels).
-- **Channel `6` (`Channel::Semantic`)**: versioned environment snapshots, bounded AT-SPI accessibility queries (`MAX_QUERY_NODES = 256`), and provenance metadata (`HostNative`, `Accessibility`, `Terminal`, `Degraded`, etc.).
-- **Channel `7` (`Channel::Action`)**: time-bounded `ControlLease` negotiation, `HUMAN_TAKEOVER`, `ACTION_REQUEST`, and verified `ACTION_RESULT`.
+- **Channel `6` (`Channel::Semantic`)**: versioned environment snapshots, bounded AT-SPI accessibility queries (`MAX_QUERY_NODES = 256`), live `SEMANTIC_SUBSCRIBE` / `SEMANTIC_DELTA` / `SEMANTIC_EVENT`, and provenance metadata (`HostNative`, `Accessibility`, `Terminal`, `Degraded`, etc.).
+- **Channel `7` (`Channel::Action`)**: time-bounded `ControlLease` negotiation, `HUMAN_TAKEOVER`, `ACTION_REQUEST` / `ACTION_RESULT`, `TASK_UPDATE`, and `APPROVAL_REQUEST` / `APPROVAL_DECISION`.
 
 ## Safety & Collaboration Model
 
 1. **Human precedence (`HUMAN_TAKEOVER`)**: any direct human keyboard/mouse activity on `Channel::Input` or an explicit takeover frame immediately revokes an `AgentOnly` lease, sends `ReleaseAll`, and rejects subsequent agent desktop actions with `LeaseDenied`.
-2. **Precondition gating**: actions can assert `expected_revision`, `FocusedWindowId`, or `ElementEnabled` against a fresh host observation so stale screenshots/coordinates cannot click a newly opened dialog.
-3. **Bounded idempotency**: `ACTION_REQUEST` carries an `idempotency_key`; retries within the bounded 512-entry FIFO `IdempotencyJournal` replay the prior `ActionResult` without re-executing side effects.
-4. **Degraded mode**: on headless Linux (`--no-default-features`), Raspberry Pi CLI nodes, or macOS (where AT-SPI is absent), `SemanticObserver` returns `Provenance::Degraded` within 350 ms and `terminal_execute`, `list_files`, `read_file`, and `write_file` keep working normally.
+2. **Execution Governance (`ExecutionPolicy`)**: evaluates every `ActionRequest` before budget/execution—enforcing `allowed_capabilities`, filesystem `allowed_roots`, `blocked_command_prefixes`, and automatic `RequireApproval` gates for destructive operations.
+3. **Precondition gating**: actions can assert `expected_revision`, `FocusedWindowId`, or `ElementEnabled` against a fresh host observation so stale screenshots/coordinates cannot click a newly opened dialog.
+4. **Bounded idempotency**: `ACTION_REQUEST` carries an `idempotency_key`; retries within the bounded 512-entry FIFO `IdempotencyJournal` replay the prior `ActionResult` without re-executing side effects.
+5. **Degraded mode**: on headless Linux (`--no-default-features`), Raspberry Pi CLI nodes, or macOS (where AT-SPI is absent), `SemanticObserver` returns `Provenance::Degraded` within 350 ms and `terminal_execute`, `list_files`, `read_file`, and `write_file` keep working normally.
 
 ## Using `aether-mcp` with AI Agents
 
@@ -77,7 +78,9 @@ Example MCP client configuration (`mcp_config.json` / `.mcp.json`):
 | `observe_region` | Capture a bounded lossless WebP screenshot crop around `{x, y, width, height}` without streaming the full screen. |
 | `acquire_lease` / `release_lease` | Manage agent desktop input lease (`agent_only`, `human_observing_agent`, `collaborative`). |
 | `execute_action` | Run leased, precondition-checked `observe_snapshot`, `click_rect_center`, `type_text`, or `terminal_command`. |
+| `focus_window` / `click_element` | Focus a window or activate an accessibility node directly by `node_id` (`InvokeSemanticElement`) using host-resolved bounds. |
 | `create_task` / `get_task_status` | Create a durable bounded task (`TaskBudget` limits on actions, observations, timeout, and optional approval gate) and query its lifecycle state (`Queued`, `Running`, `WaitingApproval`, `Completed`, `Failed`, etc.). |
+| `list_approvals` / `decide_approval` | Inspect pending approval requests gated by `ExecutionPolicy` or `require_approval`, and record grant/deny decisions. |
 | `subscribe_events` / `poll_events` | Subscribe to live `SEMANTIC_DELTA` / `SEMANTIC_EVENT` changes and drain buffered events non-blockingly. |
 | `terminal_execute` | Execute a command inside an interactive remote PTY shell and return captured output. |
 | `list_files` / `read_file` / `write_file` | Browse directories and read/write file chunks with the agent OS user's permissions. |

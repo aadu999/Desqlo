@@ -55,7 +55,7 @@ dependencies = [
 
 [[package]]
 name = "aether-bench"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aether-visual",
  "anyhow",
@@ -66,7 +66,7 @@ dependencies = [
 
 [[package]]
 name = "aether-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aether-state",
  "anyhow",
@@ -90,7 +90,7 @@ dependencies = [
 
 [[package]]
 name = "aether-state"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dirs",
  "serde",
@@ -100,7 +100,7 @@ dependencies = [
 
 [[package]]
 name = "aether-visual"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "image",
  "sha2 0.11.3",
@@ -1089,7 +1089,7 @@ dependencies = [
 
 [[package]]
 name = "desqlo-agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aether-state",
  "aether-visual",
@@ -1127,7 +1127,7 @@ dependencies = [
 
 [[package]]
 name = "desqlo-proto"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes-gcm",
  "ed25519-dalek",
@@ -1143,7 +1143,7 @@ dependencies = [
 
 [[package]]
 name = "desqlo-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "axum",

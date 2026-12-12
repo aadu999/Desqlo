@@ -1,11 +1,28 @@
 # Desqlo Principal Handover
 
-**Last Updated:** 2026-12-12 (session 5 — Desqlo Aether Sprint 2: Aether-Fovea GPU Streaming, iPhone/Mobile UX & Durable Agentic Runtime)
-**Active Repo:** `/home/adarsh/Work/Desqlo` (`feat/aether-sprint2` -> PR to `main`, remote `git@github.com:aadu999/Desqlo.git`)
+**Last Updated:** 2026-12-12 (session 6 — Desqlo Aether Sprint 3: `ExecutionPolicy`, Semantic Element Actions, 1080p `AetherFovea` Benchmark, Mobile Docs & `v0.2.0` Release Prep)
+**Active Repo:** `/home/adarsh/Work/Desqlo` (`feat/aether-sprint3` -> PR #9 to `main`, remote `git@github.com:aadu999/Desqlo.git`)
 **GitHub CLI:** `~/.local/bin/gh` (`v2.107.0`, logged in as `aadu999`)
-**Published Release:** `v0.1.0` (`50bb718`, 25 assets incl. Ubuntu `24.04`/`22.04` `amd64`, Ubuntu `24.04` `arm64`, Raspberry Pi `rpi-arm64` & `rpi-armv7` `.deb` + tarballs, macOS `aarch64` & `x86_64`, `aether-mcp`, `SHA256SUMS`)
+**Published Release:** `v0.1.0` (`50bb718`, 25 assets) -> preparing **`v0.2.0`** (`0.2.0` bumped in `Cargo.toml`)
 
-## Session 5 outcome (latest)
+## Session 6 outcome (latest)
+- **Aether Sprint 3 (OpenCode Governance Track + Antigravity Benchmark/Docs Track):**
+  - **Execution Governance & Semantic Actions (`feat/sprint3-governance`, `7eac20b`):**
+    - `crates/aether-state/src/policy.rs`: Added `ExecutionPolicy` + `PolicyVerdict` (`Allow`, `RequireApproval`, `Deny`) enforcing `allowed_capabilities`, `allowed_roots` canonicalization, `blocked_command_prefixes`, and automatic destructive approval gates.
+    - `crates/aether-state/src/action.rs` + `crates/desqlo-agent/src/aether.rs`: Added `ActionOperation::InvokeSemanticElement { node_id, action }`, host execution for `FocusWindow` and `InvokeSemanticElement` (bounds/enabled verification -> click center), and policy pre-checks before budget consumption.
+    - `crates/aether-mcp` (`client.rs`, `tools.rs`, `mcp_protocol_tests.rs`): Added MCP tools `focus_window`, `click_element`, `list_approvals`, and `decide_approval`.
+    - `web/aether.js`: Added live **Active Tasks & Budgets** panel updated from `TASK_UPDATE` and `SEMANTIC_QUERY_RESULT`.
+  - **Aether-Fovea Bugfix, 1080p Benchmark & Mobile Docs (`feat/sprint3-bench-ui`, `f81574a`):**
+    - Fixed `CopyRect` `pending_refine` taint propagation in `crates/aether-visual/src/encoder.rs` (moving JPEG-compressed source tiles across `CopyRect` now propagates refinement tracking to destination tiles, guaranteeing 100% bit-exact convergence at rest) and optimized `plan_motion_multi` in `motion.rs` to skip redundant passes when `CopyRect #1` already explains `>= 70%` of dirty tiles (`2.2×–2.5×` faster encoding).
+    - Added `Workload::RichMediaMotion` and `--fovea` arm in `crates/aether-bench`, generating `research/results/sprint2-ablation.{md,json}` (`1920×1080 × 60` frames): **`AetherFovea`** cuts steady-state wire bytes across all 5 workloads to **14.7%** overall (**`1320.6 KiB` = `17.1%` vs `4305.6 KiB` single-motion = `55.7%` on `rich_media_motion`**) and converges 100% bit-exact.
+    - Captured live `390×844` iPhone fullscreen + floating shortcut dock screenshot (`docs/images/ui-mobile-desktop.png`), updated `docs/images/aether-ablation.svg`, `docs/README.md`, and `docs/aether.md`.
+- **Verification on combined `feat/aether-sprint3` (`v0.2.0`, `--locked`):**
+  - `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo check -p desqlo-agent --no-default-features --all-targets`, and `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` passed (`0`).
+  - **127/127 Rust tests** passed (`aether-bench` 6, `aether-mcp` 1, `aether-state` 18, `aether-visual` 29, `desqlo-agent` 41, `desqlo-proto` 14, `desqlo-server` 18).
+  - **42/42 Web Node tests** passed (`node --test tests/web/*.test.mjs`).
+  - **Playwright Chrome E2E** (`DESQLO_E2E_CHANNEL=chrome tests/e2e/run.sh`) passed (`1 passed (29.2s)`, all 23 steps incl. `390x844` mobile iOS fallback & shortcut dock).
+
+## Session 5 outcome
 - **Aether Sprint 2 (Antigravity Aether-Fovea/Mobile Track + OpenCode Agentic Track):**
   - **Aether-Fovea Adaptive Streaming & GPU Compositor (`feat/aether-sprint2-fovea`, `21331f2`):**
     - `crates/aether-visual` (`codec.rs`, `motion.rs`, `encoder.rs`, `lib.rs`): Added `TileCodec::Jpeg = 2` (q80), multi-region disjoint motion planner `plan_motion_multi` + `clip_disjoint` (up to 4 simultaneous `CopyRect`s), and `EncoderMode::AetherFovea` (foveated Manhattan-distance priority around cursor focus, exact lossless WebP for `<=256`-color UI/text tiles, fast JPEG during motion for rich photographic tiles, and 2-frame settled lossless WebP `DefineTile` refinement via `refine_settled`).
