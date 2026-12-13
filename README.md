@@ -139,15 +139,32 @@ Use a [verified release archive](#verify-a-release) containing the wizard, or bu
 python3 scripts/setup_wizard.py
 ```
 
-1. **Gateway** starts the local console at `http://localhost:8090`. Set an admin password, sign in and register a security key. For an existing gateway run the wizard on the gateway machine with `--db /path/to/gateway.db` as the database owner. This mode only issues codes for the existing database.
+Drag the top bar to move the borderless window. Use Ctrl+1 for Server, Ctrl+2 for Agent and Ctrl+3 for Linux Workspaces. Add `--native-frame` for system window controls.
+
+1. **Server** starts the local console at `http://localhost:8090`. Set an admin password, sign in and register a security key. For an existing gateway run the wizard on the gateway machine with `--db /path/to/gateway.db` as the database owner. This mode only issues codes for the existing database.
 2. Enter a device name and create a pairing code. Keep the screen private. Each code grants one enrollment for five minutes. Generating a replacement or closing the window leaves the previous code valid until used or expired.
-3. On the destination, open **Add this computer**. Verify the gateway address independently. Use a trusted HTTPS origin for another machine. The local gateway only accepts loopback connections. Focus the token field, scan with a keyboard-style QR reader or paste the token privately, then confirm enrollment. The QR contains only the token. Anyone with it can race to enroll. Never send it to an online decoder or a chat.
-4. Compare the displayed fingerprint on first connection. **Detect local agent tools** previews supported launchers locally. Select the reporting checkbox before starting the agent to share those names. The agent refreshes discovery about once per minute. [Discovery limitations](docs/workers.md#find-agent-tools) apply.
+3. On the destination, open **Agent**. Verify the gateway address independently. Use a trusted HTTPS origin for another machine. The local gateway only accepts loopback connections. Focus the token field, scan with a keyboard-style QR reader or paste the token privately, then confirm enrollment. The QR contains only the token. Anyone with it can race to enroll. Never send it to an online decoder or a chat.
+4. Compare the displayed fingerprint on first connection. **Detect local tools** previews supported launchers locally. Select the reporting checkbox before starting the agent to share those names. The agent refreshes discovery about once per minute. [Discovery limitations](docs/workers.md#find-agent-tools) apply.
 5. **Start view-only agent** shares the screen when capture is available. Close the window to stop the processes it launched. Existing services are independent. Stop any previous agent instance before using this mode.
+
+![Server setup and device pairing](docs/images/setup-server.png)
 
 ![The host wizard with local launcher discovery and sharing turned off](docs/images/setup.png)
 
 Use `--bin-dir /trusted/bin` to choose the binary directory. By default the wizard checks the bundle, the checkout's release build, the quickstart install and PATH. Without the QR package, the private text token still works. For CLI automation use `desqlo-server add-device --pair LABEL` and supply the token on a private pipe to `desqlo-agent enroll --server https://gateway.example.org --token-stdin`. Run `desqlo-agent inspect` for a local JSON preview of build support and detected tools. It does not test capture permission.
+
+### Persistent Linux workspaces
+
+Use **Workspaces** to start a separate desktop without a physical monitor. The host must stay awake. This does not unlock or mirror the physical desktop. Use a desktop-enabled Linux bundle with Xvfb, xauth, D-Bus and Xfce. On Debian or Ubuntu install them with `sudo apt install xvfb xauth dbus-daemon xfce4 xfce4-terminal`.
+
+1. Create a unique pairing code on **Server** for each workspace. In **Workspaces**, type a short name such as `design-lab`, enter the trusted gateway address and token, then choose **Pair workspace**. Compare the fingerprint on first connection.
+2. Choose the resolution and optionally a locally installed launcher. **Start workspace** opens a view-only desktop. Launchers start in a terminal in the workspace’s own Projects folder. No provider credentials are copied. Interactive tools requiring sign-in or input may need separate provisioning.
+3. Open the gateway console and select the enrolled device. **Running** describes the local session. Check online status separately in the console. For access after closing setup, use an independently running gateway. Closing setup stops its local server and ordinary agent.
+4. Reopen setup, select the saved name and choose **Stop workspace** after saving work. Files under `~/.local/share/desqlo/workspaces/<name>/home` and enrollment survive restarts. Sessions do not start automatically after reboot and may end at logout.
+
+All desktops run as the same Linux user. Separate homes and display sessions help organize work, but processes can still access files available to that account, including other identities. Use a dedicated OS account or VM for untrusted work. Only start trusted launchers.
+
+![Linux workspace configuration with resolution and startup choices](docs/images/workspaces.png)
 
 ## Verify a release
 

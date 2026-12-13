@@ -28,5 +28,15 @@ exec xvfb-run -a -s "-screen 0 ${size}x24 -nolisten tcp -noreset" dbus-run-sessi
   }
   trap cleanup EXIT
   trap "exit 130" INT TERM HUP
+  if [[ ${DESQLO_NAMED_WORKSPACE:-} == 1 ]]; then
+    if [[ -n ${DESQLO_WORKSPACE_TOOL:-} ]]; then
+      case "$DESQLO_WORKSPACE_TOOL" in
+        codex|claude|copilot|opencode|freehand|antigravity|gemini) ;;
+        *) exit 2 ;;
+      esac
+      xfce4-terminal --disable-server --working-directory="$HOME/Projects" --execute "$DESQLO_WORKSPACE_TOOL" &
+    fi
+    touch "$XDG_RUNTIME_DIR/ready"
+  fi
   wait -n "$desktop" "$agent"
 ' desqlo-virtual "$agent"

@@ -49,71 +49,89 @@ def binary(name, directory):
 
 
 def run(args):
-    from tkinter import Tk, StringVar, BooleanVar, Canvas, ttk, messagebox, simpledialog
-    window = Tk()
-    window.title("Desqlo · Setup")
-    window.geometry("640x740")
-    window.minsize(600, 710)
-    theme = ttk.Style()
-    theme.theme_use("clam")
-    bg, panel, accent, ink = "#101820", "#1c2a37", "#6de1c4", "#edf3f8"
-    theme.configure(".", background=bg, foreground=ink, font=("DejaVu Sans", 10))
-    theme.configure("TNotebook", borderwidth=0, tabmargins=0)
-    theme.configure("TNotebook.Tab", background=panel, padding=(14, 9))
-    theme.map("TNotebook.Tab", foreground=[("selected", accent)], background=[("selected", bg)])
-    theme.configure("TEntry", foreground=ink, fieldbackground=panel, insertcolor=ink,
-                    bordercolor=panel, lightcolor=panel, darkcolor=panel, padding=7)
-    theme.configure("TButton", background=accent, foreground=bg, padding=(12, 7), borderwidth=0)
-    theme.map("TButton", background=[("active", "#9ef5de"), ("pressed", "#5fcfb4")])
-    theme.map("TCheckbutton", background=[("active", panel)])
-    theme.configure("TCheckbutton", indicatorbackground=panel, indicatorforeground=accent)
+    import tkinter as tk
+    from tkinter import ttk, messagebox, simpledialog
+    from setup_ui import Shell, BG, TEXT, MINT, row, label, field, button
+
+    ui = Shell(args.native_frame)
+    window = ui.root
     folder = Path.home() / ".local/share/desqlo/quickstart"
     db = args.db or folder / "gateway.db"
     server = binary("desqlo-server", args.bin_dir)
     agent = binary("desqlo-agent", args.bin_dir)
-    children = []
-    area = ttk.Frame(window, padding=24)
-    area.pack(fill="both", expand=True)
-    ttk.Label(area, text="Desqlo   /   Setup", font=("DejaVu Sans", 17, "bold")).pack(anchor="w")
-    tabs = ttk.Notebook(area)
-    tabs.pack(fill="both", expand=True, pady=12)
-    gateway, host = (ttk.Frame(tabs, padding=16) for _ in range(2))
-    tabs.add(gateway, text="  Gateway  ")
-    tabs.add(host, text="  Add this computer  ")
+    children = {}
+    gateway = ui.page("Server", "Your gateway", "Run a private console on this computer and pair devices with a single-use code.")
+    host = ui.page("Agent", "Share this computer", "Connect to your gateway and choose what the owner can see. Remote control stays off.")
 
-    def label(parent, text):
-        ttk.Label(parent, text=text, wraplength=500, justify="left").pack(anchor="w", pady=5)
+    def hint(parent, text):
+        item = label(parent, text, 13, wraplength=555)
+        item.pack(fill="x", pady=(7, 10))
+        return item
 
-    def entry(parent, value="", secret=False):
-        field = ttk.Entry(parent, show="•" if secret else "", exportselection=False)
-        field.insert(0, value)
-        field.pack(fill="x", pady=4)
-        return field
+    def heading(parent, text):
+        label(parent, text, 18, TEXT, True).pack(fill="x", pady=(13, 4))
 
-    def button(parent, text, fn):
+    def notice(parent):
+        item = label(parent, color=MINT, wraplength=550)
+        item.pack(fill="x", pady=(7, 2))
+        return lambda text:item.configure(text=text)
+
+    def action(parent, text, fn, primary=False):
         def guarded():
             try:
                 fn()
             except FileNotFoundError:
-                messagebox.showerror("Missing program", "Use a Desqlo release archive or specify --bin-dir.")
+                messagebox.showerror("Missing component", "Check your installation and --bin-dir.", parent=window)
             except (OSError, subprocess.SubprocessError, ImportError, KeyError, ValueError, SystemExit) as exc:
-                messagebox.showerror("Setup stopped", str(exc))
-        ttk.Button(parent, text=text, command=guarded).pack(anchor="w", pady=6)
+                messagebox.showerror("Setup stopped", str(exc), parent=window)
+        return button(parent, text, guarded, primary)
 
-    def launch(program, env):
+    def launch(key, program, env, status, control, start_label, stop_label):
         proc = subprocess.Popen(program, env=env)
-        children.append(proc)
+        children[key] = proc
+        control.configure(text=stop_label)
+
         def monitor():
+            if children.get(key) != proc:
+                return
             if proc.poll() is None:
                 window.after(1000, monitor)
-            elif proc.returncode:
-                messagebox.showerror("Process stopped", "Check the terminal for configuration or port errors.")
+                return
+            children.pop(key)
+            control.configure(text=start_label)
+            if key == "server":
+                port.configure(state="normal")
+            status("Stopped. Check the terminal for details." if proc.returncode else "Stopped.")
         window.after(1000, monitor)
-        return proc
 
-    def start():
-        if any(p.poll() is None and p.args[0] == server for p in children):
-            raise ValueError("The local gateway is already running.")
+    def stop(key):
+        child = children.pop(key)
+        if child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+
+    def port_url():
+        value = port.get().strip()
+        if not value.isascii() or not value.isdecimal() or not 1024 <= int(value) <= 65535:
+            raise ValueError("Choose a port from 1024 to 65535.")
+        return f"http://localhost:{int(value)}"
+
+    local_url = "http://localhost:8090"
+    destination = None
+
+    def gateway_toggle():
+        nonlocal local_url
+        if "server" in children:
+            stop("server")
+            port.configure(state="normal")
+            start_btn.configure(text="Start server")
+            status("Server stopped. Your account and devices are saved.")
+            return
+        url = port_url()
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         quickstart.private(folder)
 
@@ -124,13 +142,20 @@ def run(args):
             return value
 
         quickstart.initialize(server, folder, prompt)
-        launch([server, "--db", db, "serve", "--listen", "127.0.0.1:8090", "--rp-id", "localhost",
-                "--rp-origin", "http://localhost:8090"], dict(os.environ, DESQLO_REQUIRE_STEPUP="true"))
-        status.set("Open http://localhost:8090 as admin and register a security key.")
+        launch("server", [server, "--db", db, "serve", "--listen", "127.0.0.1:"+str(urlsplit(url).port),
+                          "--rp-id", "localhost", "--rp-origin", url],
+               dict(os.environ, DESQLO_REQUIRE_STEPUP="true"), status, start_btn, "Start server", "Stop server")
+        port.configure(state="disabled")
+        status(f"Starting {url} · Sign in as admin and register a security key.")
+        for entry in (address, destination):
+            if entry is not None and entry.get() == local_url:
+                entry.delete(0, "end")
+                entry.insert(0, url)
+        local_url = url
 
     def issue():
         if not db.is_file() or db.is_symlink():
-            raise ValueError("Start the gateway first or select an existing gateway database.")
+            raise ValueError("Start the server first or select an existing gateway database.")
         if not args.db:
             quickstart.private(folder)
             quickstart.private(db)
@@ -140,96 +165,223 @@ def run(args):
                                         text=True, timeout=15).strip()
         if not TOKEN.fullmatch(token):
             raise ValueError("Check gateway version.")
-        ticket.delete(0, "end")
-        ticket.insert(0, token)
-        canvas.delete("all")
-        if issue.timer:
-            window.after_cancel(issue.timer)
-        def expire():
-            ticket.delete(0, "end")
-            canvas.delete("all")
-            issue.timer = None
-        issue.timer = window.after(300000, expire)
+        popup = tk.Toplevel(window, bg=BG, padx=24, pady=20)
+        popup.title("Private pairing code")
+        popup.transient(window)
+        popup.grab_set()
+        heading(popup, name.get().strip())
+        hint(popup, "Single use · Expires in five minutes. Closing this view does not revoke the code.")
         try:
             matrix = qr_matrix(token)
         except ImportError:
-            canvas.create_text(130, 90, width=230, text="QR support unavailable. Install python3-qrcode or transfer the token privately.")
-            return
-        scale = 260 // len(matrix)
-        offset = (260 - scale * len(matrix)) // 2
-        for y, row in enumerate(matrix):
-            for x, dark in enumerate(row):
-                if dark:
-                    a, b = offset+x*scale, offset+y*scale
-                    canvas.create_rectangle(a, b, a+scale, b+scale, fill="black", width=0)
+            hint(popup, "Install python3-qrcode for QR support or transfer the token privately.")
+        else:
+            scale = 260 // len(matrix)
+            side = scale * len(matrix)
+            canvas = tk.Canvas(popup, width=side, height=side, bg="white", highlightthickness=0)
+            canvas.pack(pady=12)
+            for y, line in enumerate(matrix):
+                for x, dark in enumerate(line):
+                    if dark:
+                        canvas.create_rectangle(x*scale, y*scale, (x+1)*scale, (y+1)*scale, fill="black", width=0)
+        code = field(row(popup), "Private token", token, width=65)
+        code.configure(state="readonly")
+        button(row(popup, (18, 0)), "Done", popup.destroy, True)
+        popup.after(300000, popup.destroy)
+        popup.bind("<Escape>", lambda e:popup.destroy())
 
-    issue.timer = None
-    status = StringVar(value="Existing gateway database" if args.db else "Local only · Closing this window stops processes started here.")
-    ttk.Label(gateway, textvariable=status, wraplength=490).pack(anchor="w")
+    heading(gateway, "Local server" if not args.db else "Existing server")
     if not args.db:
-        button(gateway, "Start local gateway", start)
-    label(gateway, "Device name")
-    name = entry(gateway)
-    button(gateway, "Create five-minute pairing code", issue)
-    label(gateway, "Keep this single-use code private. Earlier codes remain valid until used or expired.")
-    ticket = entry(gateway)
-    canvas = Canvas(gateway, width=260, height=260, bg="white", highlightthickness=0)
-    canvas.pack()
+        server_line = row(gateway, (8, 0))
+        port = field(server_line, "Port", "8090", width=7)
+        start_btn = action(server_line, "Start server", gateway_toggle, True)
+        start_btn.pack_configure(anchor="s")
+    status = notice(gateway)
+    if args.db:
+        status("Pairing only · " + str(db))
+    else:
+        status("Local only · http://localhost:8090")
+        port.bind("<KeyRelease>", lambda e:status("Local only · http://localhost:" + port.get().strip()))
+        hint(gateway, "Closing setup stops this server. Use a managed HTTPS gateway for other computers.")
+    heading(gateway, "Pair a device")
+    hint(gateway, "Create one code for each computer or workspace. Only someone you trust should see it.")
+    name = field(row(gateway, (2, 14)), "Device name")
+    action(row(gateway), "Create pairing code", issue)
+    hint(gateway, "Codes expire after five minutes. Verify the fingerprint when connecting for the first time.")
 
-    label(host, "1    Confirm the gateway address. Localhost works only on this computer.")
-    address = entry(host, "http://localhost:8090")
-    label(host, "2    Scan with a keyboard-style QR reader or paste the private token.")
-    secret = entry(host, secret=True)
-    result = StringVar()
-    def enroll():
-        url = origin(address.get())
-        token = secret.get().strip()
+    def enroll(url, token, config=None):
+        url = origin(url)
         if not TOKEN.fullmatch(token):
-            raise ValueError("Invalid pairing token.")
-        if not messagebox.askokcancel("Confirm gateway", f"Enroll this computer with {url}?"):
-            return
-        secret.delete(0, "end")
-        output = subprocess.check_output([agent, "enroll", "--server", url, "--token-stdin"],
+            raise ValueError("Scan or paste a valid pairing token.")
+        if not messagebox.askokcancel("Confirm gateway", f"Enroll with {url}?", parent=window):
+            return None
+        cmd = [agent] + (["--config", config] if config else [])
+        output = subprocess.check_output([*cmd, "enroll", "--server", url, "--token-stdin"],
                                          input=token, text=True, timeout=45)
-        result.set("Compare this fingerprint on first connection\n" + output.strip().splitlines()[-1])
+        return output.strip().splitlines()[-1].strip()
 
-    button(host, "Enroll this computer", enroll)
-    ttk.Label(host, textvariable=result, wraplength=485).pack(anchor="w")
-    preview = StringVar()
+    def pair(config=None):
+        token = secret.get().strip()
+        secret.delete(0, "end")
+        fingerprint = enroll(address.get(), token, config)
+        if fingerprint:
+            result("Compare on first connection · " + fingerprint)
+        return fingerprint
+
     def inspect():
         data = json.loads(subprocess.check_output([agent, "inspect"], timeout=10))
-        preview.set(("Desktop build" if data["desktop"] else "Headless build (no desktop capture)") +
-                    " · Launchers found locally\n" + (", ".join(data["launchers"]) or "None detected"))
-    label(host, "3    Preview supported AI tools before sharing their names.")
-    button(host, "Detect local agent tools", inspect)
-    ttk.Label(host, textvariable=preview, wraplength=485).pack(anchor="w")
-    share = BooleanVar()
-    ttk.Checkbutton(host, text="Report supported launcher names to the gateway", variable=share).pack(anchor="w", pady=10)
+        preview(("Desktop build" if data["desktop"] else "Headless build · No desktop capture") +
+                "   /   " + (", ".join(data["launchers"]) or "No supported launchers found"))
 
     def observe():
-        if any(p.poll() is None and p.args[0] == agent for p in children):
-            raise ValueError("Agent already running here.")
+        if "agent" in children:
+            stop("agent")
+            observe_btn.configure(text="Start view-only agent")
+            share_box.configure(state="normal")
+            agent_status("Agent stopped.")
+            return
         env = dict(os.environ, DESQLO_HOST_PROFILE="observer", DESQLO_DISCOVER_AGENTS=str(int(share.get())))
         env.pop("DESQLO_OPERATOR_UNTIL", None)
-        launch([agent, "run"], env)
-    button(host, "Start view-only agent", observe)
-    label(host, "When capture is available, the owner can view screen contents. Close this window to stop the agent. No background service is installed.")
+        def stopped(text):
+            share_box.configure(state="normal")
+            agent_status(text)
+        launch("agent", [agent, "run"], env, stopped, observe_btn, "Start view-only agent", "Stop agent")
+        share_box.configure(state="disabled")
+        agent_status("Agent process started. Verify connectivity in the console.")
+
+    fields = row(host)
+    address = field(fields, "Gateway address", "http://localhost:8090", width=23)
+    secret = field(fields, "Pairing token", secret=True, width=19)
+    hint(host, "Use HTTPS for a remote server. Paste the code or scan it with a keyboard-style reader.")
+    action(row(host), "Pair this computer", pair)
+    result = notice(host)
+    heading(host, "Agent discovery")
+    actions = row(host, (7, 0))
+    action(actions, "Detect local tools", inspect)
+    share = tk.BooleanVar()
+    share_box = ttk.Checkbutton(actions, text="Share launcher names", variable=share)
+    share_box.pack(side="left")
+    preview = notice(host)
+    preview("Local preview only. Sharing is optional.")
+    heading(host, "View-only session")
+    hint(host, "Already paired? Start here. The owner can see your screen when capture is available. Closing setup stops this agent.")
+    observe_btn = action(row(host), "Start view-only agent", observe, True)
+    agent_status = notice(host)
+
+    if sys.platform.startswith("linux") and (ROOT / "scripts/virtual-desktop.sh").is_file():
+        import workspaces as ws
+        page = ui.page("Workspaces", "Virtual desktops", "Keep independent Linux desktops running after setup closes. Each needs its own pairing code.")
+        workspace_name = tk.StringVar()
+
+        def choose(line, title, values, variable=None, editable=False):
+            frame = tk.Frame(line, bg=BG)
+            frame.pack(side="left", expand=True, fill="x", padx=(0, 12))
+            label(frame, title, 13, TEXT, True).pack(fill="x", pady=(0,8))
+            box = ttk.Combobox(frame, values=values, state="normal" if editable else "readonly",
+                               textvariable=variable, width=14)
+            box.pack(fill="x")
+            if values:
+                box.current(0)
+            return box
+
+        options = row(page)
+        selector = choose(options,"Workspace name",[],workspace_name,True)
+        size = choose(options,"Resolution",ws.SIZES)
+        size.current(1)
+        tool = choose(options,"Open at startup",["Desktop only", *[t for t in ws.TOOLS if shutil.which(t)]])
+        hint(page, "Type a new name or select a saved workspace. Launchers open locally with a separate home. No credentials are copied.")
+        pairing = row(page, (8, 0))
+        destination = field(pairing, "Gateway address", address.get(), width=23)
+        pairing_code = field(pairing, "New pairing token", secret=True, width=19)
+        pairing_anchor = tk.Frame(page, bg=BG, height=1)
+        pairing_anchor.pack(fill="x")
+        info = notice(page)
+        buttons = row(page, (10, 0))
+        processes = {}
+
+        def manage():
+            key = workspace_name.get().strip()
+            if key not in ws.names():
+                target = ws.identity(key)
+                token = pairing_code.get().strip()
+                pairing_code.delete(0, "end")
+                fingerprint = enroll(destination.get(), token, target)
+                if fingerprint:
+                    messagebox.showinfo("Compare on first connection", fingerprint, parent=window)
+                    refresh()
+                return
+            if ws.status(key):
+                if messagebox.askokcancel("Stop desktop", f"Stop {key}? Save open work first. Running applications will close.",parent=window):
+                    ws.stop(key)
+            else:
+                chosen = tool.get() if tool.current()>0 else ""
+                processes[key] = ws.start(key,agent,size.get(),chosen)
+            refresh()
+
+        main_btn = action(buttons, "Pair workspace", manage, True)
+        heading(page, "Saved workspaces")
+        summary = hint(page, "")
+        hint(page, "View only · Files survive restarts. Desktops share this Linux account. Use separate accounts or VMs for untrusted work.")
+
+        def refresh(*_):
+            try:
+                refresh_state()
+            except (ValueError, OSError, SystemExit) as exc:
+                main_btn.configure(state="disabled")
+                info(str(exc))
+
+        def refresh_state():
+            main_btn.configure(state="normal")
+            saved = ws.names()
+            selector.configure(values=saved)
+            key = workspace_name.get().strip()
+            states = {name:ws.status(name) for name in saved}
+            active = states.get(key)
+            main_btn.configure(text="Pair workspace" if key not in saved else "Stop workspace" if active else "Start workspace")
+            if key in saved:
+                pairing_code.delete(0, "end")
+                pairing.pack_forget()
+            elif not pairing.winfo_manager():
+                pairing.pack(fill="x", pady=(8, 0), before=pairing_anchor)
+            if active and "size" in active:
+                size.set(active["size"])
+                tool.set(active["tool"] or "Desktop only")
+            for control in (size,tool):
+                control.configure(state="disabled" if active else "readonly")
+            info("Ready to pair" if key not in saved else "Paired · " + ("Stopped" if not active else active["state"]))
+            lines = [name+"    ·    "+(item["state"]+"   "+item.get("size","")+"   "+item.get("tool","") if item else "Stopped")
+                     for name,item in states.items()]
+            summary.configure(text="\n".join(lines) or "Paired desktops will appear here.")
+
+        def tick():
+            for key,proc in list(processes.items()):
+                if proc.poll() is not None:
+                    del processes[key]
+                    if proc.returncode:
+                        messagebox.showerror("Workspace stopped", f"Check Xvfb, Xfce and the enrollment for {key}.", parent=window)
+            refresh()
+            window.after(1500,tick)
+
+        def selection_changed(*_):
+            # Never carry a launcher selection over to another desktop.
+            tool.current(0)
+            size.current(1)
+            refresh()
+
+        workspace_name.trace_add("write", selection_changed)
+        tick()
+    ui.show("Server")
     try:
         window.mainloop()
     finally:
-        for child in reversed(children):
-            if child.poll() is None:
-                child.terminate()
-                try:
-                    child.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    child.kill()
-                    child.wait()
+        for key in list(children):
+            stop(key)
 
 
 if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--native-frame", action="store_true", help="Use system window controls")
     parser.add_argument("--db", type=Path, help="Issue tokens for an existing managed gateway database")
     parser.add_argument("--bin-dir", type=Path, help="Directory of trusted agent and gateway executables")
     try:

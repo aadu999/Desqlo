@@ -178,7 +178,7 @@ jobs:
              "target/${{ matrix.target }}/release/aether-mcp" "dist/$name/bin/"
           cp README.md docs/aether.md "dist/$name/"
           mkdir -p "dist/$name/scripts"
-          cp scripts/{quickstart,setup_wizard}.py "dist/$name/scripts/"
+          cp scripts/{quickstart,setup_wizard,setup_ui}.py "dist/$name/scripts/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
       - uses: actions/upload-artifact@v4
         with:
