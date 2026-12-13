@@ -26,7 +26,7 @@ jobs:
                sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends --fix-missing \
                  pkg-config clang libclang-dev \
                  libpipewire-0.3-dev libspa-0.2-dev \
-                 libxkbcommon-dev libdbus-1-dev; then
+                 libxkbcommon-dev libdbus-1-dev xvfb xauth x11-xserver-utils; then
               break
             fi
             if [ "$attempt" -eq 3 ]; then
@@ -52,6 +52,10 @@ jobs:
         run: cargo check -p desqlo-agent --no-default-features --all-targets
       - name: Test workspace
         run: cargo test --workspace
+      - name: Capture a private virtual display
+        run: scripts/test-virtual-display.sh
+      - name: Setup and worker tests
+        run: python3 -B -m unittest discover -s tests -p '*_test.py'
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
