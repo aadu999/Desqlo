@@ -50,6 +50,23 @@ test("command center search, keyboard controls and responsive layout", async ({ 
   await page.goto("http://localhost:3099/");
   const cards = page.locator(".device-card:visible");
   await expect(cards).toHaveCount(6);
+  const compact = page.getByRole("button", {name:"Compact list"});
+  await compact.click();
+  await page.reload();
+  await expect(compact).toHaveAttribute("aria-pressed","true");
+  await expect(cards).toHaveCount(6);
+  for (const width of [1280, 980, 390, 320]) {
+    await page.setViewportSize({width,height:800});
+    expect(await page.locator(".dashboard").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(cards.first().getByText("✓ Verified")).toBeVisible();
+    await expect(cards.first().getByRole("button", {name:"Connect"})).toBeEnabled();
+  }
+  await page.setViewportSize({width:1280,height:800});
+  if (process.env.DESQLO_DOCS_CAPTURE === "1") {
+    await page.locator(".device-grid").screenshot({path:path.join(root,"docs/images/compact.png")});
+  }
+  await page.getByRole("button", {name:"Card view"}).click();
+  await expect(compact).toHaveAttribute("aria-pressed","false");
   await expect(page.locator(".fleet-history")).not.toContainText("false");
   await expect(page.locator(".fleet-alerts")).toContainText("2 openings in 30 days");
   await page.locator(".incident-history summary").click();

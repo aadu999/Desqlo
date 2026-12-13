@@ -47,9 +47,9 @@ export function commandCenter(resetFilters, investigate, ask, recover) {
   const incidents=h("details",{class:"incident-history"},incidentSummary,incidentRows);
   const status = h("span", { class: "small muted" }, "Checking fleet…");
   const root = h("section", { class: "fleet" },
-    h("div", { class: "section-head" }, h("h1", {}, "Command center"), status),
-    stats, issues, incidents, history,
-    h("button",{class:"btn btn-sm",onclick:()=>recover()},"Recovery log"));
+    h("div", { class: "section-head" }, h("div", {class:"fleet-title"}, h("h1", {}, "Command center"), status)),
+    stats, issues, h("div", {class:"fleet-actions"}, incidents, history,
+    h("button",{class:"btn btn-sm",onclick:()=>recover()}, icon("clock"), "Recovery log")));
   let previous;
   let lastRuns;
   function jump(d) {
@@ -79,7 +79,8 @@ export function commandCenter(resetFilters, investigate, ask, recover) {
     const memory=incidentHistory(devices);
     incidents.classList.toggle("hidden",!memory.rows.length);
     const repeats=[...memory.counts.values()].filter(n=>n>1).length;
-    incidentSummary.textContent="Incident history · "+memory.rows.length+" recorded · "+repeats+" recurring in 30 days";
+    incidentSummary.replaceChildren("Incident history (" + memory.rows.length + ")",
+      h("span", {class:"recurrence"}, " · " + repeats + " recurring in 30 days"));
     incidentRows.replaceChildren(...memory.rows.slice(0,50).map(r=>h("div",{class:"fleet-row"},
       host(r.device),h("strong",{},describeAlert(r.alert)),
       h("time",{class:"muted"},new Date(r.opened*1000).toLocaleString()),
@@ -118,6 +119,10 @@ export function commandCenter(resetFilters, investigate, ask, recover) {
 }
 
 const icons = {
+  spark: "M10 4Q11 12 19 13Q11 14 10 22Q9 14 1 13Q9 12 10 4ZM19 2v6m-3-3h6",
+  clock: "M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5m4-1v5l4 2",
+  grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+  list: "M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12",
   monitor: "M4 4h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V6q0-2 2-2M12 18v3m-4 0h8",
   pulse: "M2 12h5l3-9 4 18 3-9h5",
   bell: "M18 9a6 6 0 0 0-12 0c0 6-3 6-3 8h18c0-2-3-2-3-8M10 21h4",
@@ -145,8 +150,26 @@ export function deviceFilters(grid) {
     ...[["all","All devices"],["online","Online"],["offline","Offline"],["alerts","Needs attention"],["quarantined","Quarantined"]]
       .map(([value,label]) => h("option", {value}, label)));
   const count = h("span", { class: "fleet-count", role: "status" });
+  const layouts = h("div", {class:"layouts", role:"group", "aria-label":"Device layout"});
+  function layout(mode) {
+    grid.classList.toggle("compact", mode === "list");
+    for (const button of layouts.children) {
+      button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+    }
+  }
+  for (const mode of ["grid", "list"]) {
+    const title = mode === "grid" ? "Card view" : "Compact list";
+    layouts.append(h("button", {type:"button", class:"btn", title, "aria-label":title, dataset:{mode},
+      onclick: () => {
+        layout(mode);
+        try { localStorage.setItem("desqlo.layout", mode); } catch { /* session only */ }
+      }}, icon(mode)));
+  }
+  let initial;
+  try { initial = localStorage.getItem("desqlo.layout"); } catch { /* storage blocked */ }
+  layout(initial === "list" ? "list" : "grid");
   const root = h("div", { class: "device-tools" }, h("h2", {}, "Devices"), count, h("span", {class:"spacer"}),
-    h("label", { class: "fleet-search" }, icon("search"), input), select);
+    h("label", { class: "fleet-search" }, icon("search"), input), select, layouts);
   const empty = h("div", {class:"empty"}, "No matching devices. ", h("button", { class:"btn", onclick: () => { reset(); input.focus(); } }, "Clear filters"));
   let devices = [];
   function apply() {

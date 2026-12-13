@@ -4,9 +4,13 @@ Open the Desqlo web app and sign in. The dashboard checks inventory every five s
 
 ![Browser command center with a failed integration suite on Build runner](images/command-center.png)
 
+Use **Compact list** next to the search and filter controls to compare more hosts at once. **Card view** restores the grid. Desqlo remembers the choice in this browser when local storage is available. Both views keep the same identity checks, quarantine controls and search filters.
+
+![Compact list with device capabilities, pinned identities and connection controls](images/compact.png)
+
 The screenshots show the real web client in Chromium with synthetic API responses. The phone screenshot uses the browser layout.
 
-<img src="images/command-center-phone.png" width="320" alt="Phone layout with a fleet alert, search, filter and connection controls">
+<img src="images/command-center-phone.png" width="320" alt="Phone layout with a fleet alert, search, filters and layout controls">
 
 ## Assign work
 

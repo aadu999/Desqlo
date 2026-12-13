@@ -53,6 +53,10 @@ test("create and delegate a task without any devices", async ({page}) => {
     const data={origin,model:"fixture",question:"test",evidence:"none"};
     expect((await page.request.post(base+"/api/advisor",{data})).status()).toBe(401);
     await page.goto(base);
+    await expect(page.getByRole("heading",{name:"Sign in to your fleet"})).toBeVisible();
+    if (process.env.DESQLO_DOCS_CAPTURE === "1") {
+      await page.screenshot({path:path.join(root,"docs/images/ui-login.png")});
+    }
     await page.locator('input[name="password"]').fill(password);
     await page.getByRole("button",{name:"Sign in",exact:true}).click();
     await expect(page.getByText("No devices enrolled yet.")).toBeVisible();

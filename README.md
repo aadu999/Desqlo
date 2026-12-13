@@ -41,7 +41,7 @@ Open **Test history → Investigate** on a failed or empty run to prepare an una
 
 [Product comparison and pilot plan](docs/product-strategy.md)
 
-See which machines need attention, inspect recent test results and jump from an alert to the affected host. [Set up JUnit reporting, unattended alerts and MCP rollout checks](docs/command-center.md). The optional reports are visible to the relay. Rollout checks are advisory.
+Switch between cards and a [compact fleet list](docs/command-center.md) on desktop or mobile. Inspect recent test results and jump from an alert to the affected host. [Set up JUnit reporting, unattended alerts and MCP rollout checks](docs/command-center.md). The optional reports are visible to the relay. Rollout checks are advisory.
 
 ![Desqlo command center in Chromium with synthetic devices and a failing integration suite](docs/images/command-center.png)
 

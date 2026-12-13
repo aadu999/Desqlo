@@ -49,16 +49,22 @@ function leaveViews() {
 }
 
 function logoMark() {
+  return h("img", { class: "logo-mark", src: "/favicon.svg", alt: "" });
+}
+
+// Decorative linework, independent of telemetry.
+function contours() {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", "0 0 32 32");
-  svg.setAttribute("class", "logo-mark");
+  svg.setAttribute("viewBox", "0 0 920 200");
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("class", "contours");
   svg.setAttribute("aria-hidden", "true");
-  const rect = document.createElementNS(ns, "rect");
-  Object.entries({ x: 3, y: 5, width: 26, height: 18, rx: 4, fill: "none", stroke: "currentColor", "stroke-width": 2.5 }).forEach(([k, v]) => rect.setAttribute(k, v));
-  const path = document.createElementNS(ns, "path");
-  Object.entries({ d: "M11 28h10M16 23v5M12 14l3 3 5-6", fill: "none", stroke: "currentColor", "stroke-width": 2.5, "stroke-linecap": "round", "stroke-linejoin": "round" }).forEach(([k, v]) => path.setAttribute(k, v));
-  svg.append(rect, path);
+  for (let i = 0; i < 34; i++) {
+    const line = document.createElementNS(ns, "path");
+    line.setAttribute("d", `M0 ${80+i*4} C210 ${-110+i*8} 265 ${315-i*7} 465 ${110-i*2} S735 ${45+i*10} 920 ${5+i*4}`);
+    svg.append(line);
+  }
   return svg;
 }
 
@@ -87,7 +93,7 @@ function showLogin(message) {
     error,
     submit,
   );
-  const keyButton = h("button", { class: "btn btn-block btn-key", type: "button" }, "🔑 Sign in with security key");
+  const keyButton = h("button", { class: "btn btn-block btn-key", type: "button" }, icon("key"), "Sign in with security key");
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     error.textContent = "";
@@ -118,12 +124,12 @@ function showLogin(message) {
   clear(appRoot).append(
     h(
       "main",
-      { class: "login-view" },
+      { class: "login-view" }, contours(),
       h(
         "div",
         { class: "login-card" },
         brand(),
-        h("p", { class: "muted login-sub" }, "Self-hosted remote desktop, shell & files — end-to-end encrypted."),
+        h("h1", {}, "Sign in to your fleet"),
         form,
         webauthn ? h("div", { class: "divider" }, h("span", {}, "or")) : null,
         webauthn ? keyButton : null,
@@ -174,15 +180,15 @@ function showDashboard() {
   const tasks = taskBoard(ensureStepUp);
   let fleet = [];
   const center = commandCenter(filters.reset, tasks.investigate, data=>askDesqlo(ensureStepUp,data,tasks.fromAdvice),incident=>recoveryLog(ensureStepUp,tasks,incident));
-  center.root.querySelector(".section-head").append(
-    h("button",{class:"btn",onclick:()=>askDesqlo(ensureStepUp,overview(fleet,tasks.inventory()),tasks.fromAdvice,fleet.map(d=>d.label))},"Ask Desqlo"),tasks.create);
+  center.root.querySelector(".fleet-actions").prepend(tasks.root);
+  center.root.querySelector(".section-head").append(contours(),
+    h("button",{class:"btn",onclick:()=>askDesqlo(ensureStepUp,overview(fleet,tasks.inventory()),tasks.fromAdvice,fleet.map(d=>d.label))},icon("spark"),"Ask Desqlo"),tasks.create);
   clear(appRoot).append(
     appHeader(),
     h(
       "main",
       { class: "dashboard" },
       center.root,
-      tasks.root,
       banner,
       filters.root,
       grid,
