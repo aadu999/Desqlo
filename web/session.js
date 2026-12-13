@@ -3,7 +3,7 @@
 import { ViewerHandshake } from "./crypto.js";
 import { Channel, Kind, decodeBinaryEnvelope, decodePacket, encodeBinaryEnvelope, encodePacket } from "./protocol.js";
 
-const PING_INTERVAL_MS = 25000;
+const PING_INTERVAL_MS = 5000;
 const HANDSHAKE_TIMEOUT_MS = 15000;
 const BACKOFF_MS = [1000, 2000, 4000, 8000, 15000, 30000];
 
@@ -56,6 +56,11 @@ export class RemoteSession extends EventTarget {
     this.pingTimer = null;
     this.handshakeTimer = null;
     this.generation = 0;
+    this.directDisabled = false;
+    this.direct = null;
+    this.switched = false;
+    this.samples = [];
+    this.probes = new Map();
   }
 
   start() {
@@ -205,6 +210,7 @@ export class RemoteSession extends EventTarget {
         this.attempt = 0;
         this.setStatus("ready", "End-to-end encrypted");
         this.emit("ready");
+        this.sendKeepalives();
         break;
       case "SessionClosed":
         if (msg.session_id === this.sessionId) {
@@ -263,15 +269,82 @@ export class RemoteSession extends EventTarget {
       if (packet.kind === Kind.KEEPALIVE_PING) {
         this.send(Channel.Control, Kind.KEEPALIVE_PONG, packet.metaJson || "{}");
       } else if (packet.kind === Kind.KEEPALIVE_PONG) {
-        const t = Number(packet.meta?.t);
-        if (Number.isFinite(t)) this.emit("latency", { ms: Math.max(0, Date.now() - t) });
+        const id = packet.meta?.t;
+        const start = this.probes.get(id);
+        if (start === undefined) return;
+        this.probes.delete(id);
+        const ms = Math.round(performance.now() - start);
+        this.samples.push(ms);
+        if (this.samples.length > 24) this.samples.shift();
+        this.reportNetwork();
+      } else if (packet.kind === Kind.DIRECT_BARRIER) {
+        this.switchDownlink();
       } else if (packet.kind === Kind.SESSION_INFO) {
         this.observer = packet.meta?.capabilities?.includes("observer") === true;
-        this.emit("info", packet.meta);
+        const {direct, ...info} = packet.meta;
+        this.emit("info", info);
+        if (direct && this.observer) this.tryDownlink(direct);
       }
       return;
     }
     this.emit("packet", packet);
+  }
+
+  reportNetwork() {
+    const sorted = [...this.samples].sort((a,b) => a-b);
+    this.emit("latency", {
+      route: this.switched ? "Direct ↓" : "Relay",
+      ms: this.samples.at(-1),
+      p95: sorted[Math.ceil(sorted.length * .95) - 1],
+      count: sorted.length, queued: this.bufferedAmount,
+    });
+  }
+
+  tryDownlink({url, ticket}) {
+    const allowed = document.querySelector('meta[name="desqlo-downlink"]')?.content;
+    if (!allowed || url !== allowed || this.directDisabled || this.direct ||
+        typeof ticket !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(ticket)) return;
+    if (url.startsWith("ws:") && !["localhost","127.0.0.1"].includes(location.hostname)) return;
+    let socket;
+    try { socket = new WebSocket(url); } catch { return; }
+    this.direct = socket;
+    socket.binaryType = "arraybuffer";
+    const timer = setTimeout(() => socket.close(), 8000);
+    socket.onopen = () => {
+      if (this.direct === socket && this.ready) socket.send(ticket);
+    };
+    socket.onmessage = event => {
+      if (this.direct !== socket || !this.switched) return;
+      if (!(event.data instanceof ArrayBuffer)) return this.relayFallback();
+      this.onEnvelope(new Uint8Array(event.data));
+    };
+    socket.onclose = () => {
+      clearTimeout(timer);
+      if (this.direct !== socket) return;
+      this.direct = null;
+      if (this.switched) this.relayFallback();
+    };
+    this.directTimer = timer;
+  }
+
+  switchDownlink() {
+    if (!this.direct || this.direct.readyState !== WebSocket.OPEN || this.switched) {
+      this.relayFallback();
+      return;
+    }
+    clearTimeout(this.directTimer);
+    this.switched = true;
+    this.direct.send("ready");
+    this.probes.clear();
+    this.samples = [];
+    this.reportNetwork();
+    this.sendKeepalives();
+  }
+
+  relayFallback() {
+    // Never splice streams after packet loss. Get fresh keys and recheck access.
+    this.directDisabled = true;
+    this.ws?.close(4004, "Downlink unavailable");
   }
 
   /** Encrypt and send an application packet. Returns false if no session is ready. */
@@ -300,7 +373,19 @@ export class RemoteSession extends EventTarget {
   sendKeepalives() {
     if (this.ws?.readyState !== WebSocket.OPEN) return;
     this.ws.send(JSON.stringify({ type: "Ping" }));
-    if (this.ready) this.send(Channel.Control, Kind.KEEPALIVE_PING, { t: Date.now() });
+    if (!this.ready) return;
+    const now = performance.now();
+    if (this.switched) {
+      if (this.probes.size && now - this.probes.values().next().value >= 15000) {
+        this.relayFallback();
+        return;
+      }
+      this.send(Channel.Control, Kind.DIRECT_HEARTBEAT);
+    }
+    if (this.probes.size >= 6) this.probes.delete(this.probes.keys().next().value);
+    const t = Date.now();
+    this.probes.set(t, now);
+    this.send(Channel.Control, Kind.KEEPALIVE_PING, {t});
   }
 
   scheduleReconnect(reason) {
@@ -315,6 +400,13 @@ export class RemoteSession extends EventTarget {
   }
 
   cleanupSocket() {
+    clearTimeout(this.directTimer);
+    const direct = this.direct;
+    this.direct = null;
+    this.switched = false;
+    direct?.close();
+    this.samples = [];
+    this.probes.clear();
     clearInterval(this.pingTimer);
     clearTimeout(this.handshakeTimer);
     this.pingTimer = null;

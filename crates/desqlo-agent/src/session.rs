@@ -29,6 +29,8 @@ use crate::shell::{ShellEvent, ShellManager};
 use crate::tile_encoder::TileEncoder;
 
 pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(25);
+mod direct;
+
 const AUTH_TIMEOUT: Duration = Duration::from_secs(15);
 const OUTBOUND_CAPACITY: usize = 256;
 const TILE_SIZE: u32 = 64;
@@ -615,7 +617,8 @@ impl DesktopEnv {
 #[derive(Clone)]
 pub struct SessionSender {
     session_id: Arc<str>,
-    cipher: Arc<tokio::sync::Mutex<SendCipher>>,
+    route: Arc<tokio::sync::Mutex<direct::Route>>,
+    heartbeat: watch::Sender<Instant>,
     out: mpsc::Sender<RelayWireMsg>,
     closed: Arc<watch::Sender<bool>>,
 }
@@ -624,7 +627,8 @@ impl SessionSender {
     fn new(session_id: &str, cipher: SendCipher, out: mpsc::Sender<RelayWireMsg>) -> Self {
         Self {
             session_id: Arc::from(session_id),
-            cipher: Arc::new(tokio::sync::Mutex::new(cipher)),
+            route: Arc::new(tokio::sync::Mutex::new(direct::Route::new(cipher))),
+            heartbeat: watch::channel(Instant::now()).0,
             out,
             closed: Arc::new(watch::Sender::new(false)),
         }
@@ -637,14 +641,17 @@ impl SessionSender {
         }
         let mut closed = self.closed.subscribe();
         let send = async {
-            let mut cipher = self.cipher.lock().await;
+            let mut route = self.route.lock().await;
             if self.is_closed() {
                 return false;
             }
-            let Ok(envelope) = cipher.encrypt(&packet.encode_packet()) else {
+            let Ok(envelope) = route.cipher.encrypt(&packet.encode_packet()) else {
                 return false;
             };
-            self.out
+            route
+                .downlink
+                .as_ref()
+                .unwrap_or(&self.out)
                 .send(RelayWireMsg::RelayEnvelope {
                     session_id: self.session_id.to_string(),
                     envelope,
@@ -859,12 +866,14 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::Receiver<FramePa
         ))
     });
 
+    let offer = direct::offer(&ctx.sender, ctx.profile).await;
     ctx.sender
         .send_json(
             Channel::Control,
             packet_kind::SESSION_INFO,
             json!({
                 "hostname": ctx.hostname,
+                "direct": offer,
                 "operator_until": ctx.deadline.map(|deadline| deadline.unix_secs),
                 "os": local_os(),
                 "capabilities": caps,
@@ -928,7 +937,9 @@ async fn handle_packet(
     }
     match packet.channel {
         Channel::Control => {
-            if packet.kind == packet_kind::KEEPALIVE_PING {
+            if packet.kind == packet_kind::DIRECT_HEARTBEAT {
+                ctx.sender.heartbeat.send_replace(Instant::now());
+            } else if packet.kind == packet_kind::KEEPALIVE_PING {
                 let pong = FramePacket {
                     channel: Channel::Control,
                     kind: packet_kind::KEEPALIVE_PONG,

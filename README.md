@@ -72,7 +72,8 @@ It is built for a single owner managing their own machines. It is not a multi-te
 - **Files**: a breadcrumb file browser with chunked upload and download (≤ 256 KiB chunks, drag and drop supported), new folder, rename, and delete. Everything runs with the agent user's OS permissions.
 - **Headless fallback**: if no desktop is available (headless host, locked or logged-out session, consent declined, or a headless build), the agent stays online with Aether and, in trusted-operator mode, **Shell + Files**.
 - **Auth**: an Argon2id owner password, plus optional YubiKey / FIDO2 security keys (WebAuthn) that can be required as a step-up before opening sessions.
-- **Single port, outbound only**: the server only needs to be reachable over HTTPS/WSS (port 443 through a tunnel). Agents need no open ports.
+- **Outbound-only by default**. Agents need no open ports. The gateway needs HTTPS/WSS reachability.
+- **[Direct observer downlink](docs/direct-downlink.md)**. Optionally deliver encrypted screen updates over a reachable private WSS endpoint. Requests stay on the authenticated relay. Select the route in the workspace header for recent round trips and upload queue readings.
 - **Aether Semantic, Task & Action Plane (`aether-mcp` + Browser Aether Tab)**: expose active windows, Linux AT-SPI accessibility trees, real-time `SEMANTIC_SUBSCRIBE` / `SEMANTIC_DELTA` streams, targeted lossless WebP crops (`observe_region`), session-local `TaskStore` budgets (`TaskBudget`), human approval gates (`APPROVAL_REQUEST` / `APPROVAL_DECISION`), and leased execution tools to AI agents over E2EE—with instant **Take Over Control** (`HUMAN_TAKEOVER`) and **Approve / Deny** buttons in the browser UI.
 - **No external dependencies at runtime**: the web UI is plain HTML/CSS/ES modules embedded in the server binary. It uses no CDNs, analytics, or third-party calls.
 

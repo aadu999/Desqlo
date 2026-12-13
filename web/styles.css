@@ -770,3 +770,15 @@ body.mobile-fullscreen .desktop-stage.fullscreen {
   .layouts { grid-column: 2; grid-row: 1; justify-self: end; }
   .layouts .btn { width: 44px; }
 }
+
+.latency[hidden] { display: none; }
+.ws-title .latency { color: #72e6c0; padding-inline: 8px; border: 0; }
+.network-metrics { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit,minmax(110px,1fr)); }
+.network-metrics strong { display: block; font-size: 19px; font-variant-numeric: tabular-nums; }
+.network-chart { display: flex; gap: 4px; align-items: end; margin-top: 20px; background: #0c1018; padding: 12px; border-radius: 10px; }
+.network-chart meter { writing-mode: vertical-lr; direction: rtl; height: 90px; width: 12px; min-width: 0; }
+.network-chart meter::-webkit-meter-optimum-value { background: #72e6c0; }
+@media (max-width: 720px) {
+  .ws-title { flex-wrap: wrap; }
+  .ws-title .e2ee-badge { max-width: 100%; }
+}

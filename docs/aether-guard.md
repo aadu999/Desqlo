@@ -44,7 +44,7 @@ Task state, leases, audit entries and approvals live in one session. Time waitin
 
 ## Relay and browser protections
 
-See [session controls](protocol.md#browser-and-session-controls) for origin configuration, live logout, expiry and packet limits. The embedded client restricts scripts and connections to the same origin, forbids framing and enforces Trusted Types in supporting browsers. These headers are served by the gateway. A malicious gateway could replace both headers and application code.
+See [session controls](protocol.md#browser-and-session-controls) for origin configuration, live logout, expiry and packet limits. The embedded client restricts scripts and connections to the same origin by default, forbids framing and enforces Trusted Types in supporting browsers. An explicitly configured [observer downlink](direct-downlink.md) adds one WebSocket destination to the connection policy. These headers are served by the gateway. A malicious gateway could replace both headers and application code.
 
 ## Next agent assignment
 

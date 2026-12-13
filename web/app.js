@@ -461,7 +461,12 @@ class Workspace {
 
   build() {
     this.e2eeBadge = h("span", { class: "e2ee-badge pending" }, "Connecting…");
-    this.latency = h("span", { class: "muted mono latency" });
+    this.networkBody = h("div", {class:"network-body"});
+    this.network = h("dialog", {class:"task-dialog network-dialog", "aria-label":"Network diagnostics"},
+      h("h2", {}, "Network diagnostics"), this.networkBody,
+      h("button", {class:"btn", onclick:()=>this.network.close()}, "Close"));
+    this.latency = h("button", {class:"btn btn-sm latency", type:"button",
+      "aria-label":"Network diagnostics", hidden:true, onclick:()=>this.network.showModal()});
     const titleBlock = h(
       "div",
       { class: "ws-title" },
@@ -476,7 +481,7 @@ class Workspace {
     this.tabBar = h("div", { class: "tabs", role: "tablist" });
     this.panelHost = h("div", { class: "panel-host" });
     clear(appRoot).append(
-      appHeader([titleBlock, disconnect]),
+      appHeader([titleBlock, disconnect]), this.network,
       h("main", { class: "workspace" }, this.banner, this.tabBar, this.panelHost),
     );
     this.syncPanels();
@@ -557,12 +562,32 @@ class Workspace {
     });
     s.addEventListener("lost", () => {
       for (const panel of Object.values(this.panels)) panel.onSessionLost();
-      this.latency.textContent = "";
+      this.network.close();
+      this.latency.hidden = true;
     });
     s.addEventListener("packet", (e) => this.route(e.detail));
     s.addEventListener("info", (e) => this.onInfo(e.detail));
     s.addEventListener("latency", (e) => {
-      this.latency.textContent = `${e.detail.ms} ms`;
+      const {route, ms, p95, count, queued} = e.detail;
+      this.latency.hidden = false;
+      this.latency.textContent = count ? `${route} · ${ms} ms` : route;
+      this.latency.title = count
+        ? `Encrypted round trip · p95 ${p95} ms over ${count} probes · ${queued} bytes queued for upload`
+        : "Measuring encrypted round trip";
+      const levels = this.session.samples;
+      const peak = Math.max(...levels,1);
+      const metric = (title, value) => h("div", {}, h("span", {class:"muted"}, title), h("strong", {}, value));
+      this.networkBody.replaceChildren(
+        h("p", {}, route === "Relay" ? "Both directions use the relay." :
+          "Replies arrive directly from the agent. Requests still use the relay."),
+        h("div", {class:"network-metrics"},
+          metric("Round trip", count ? ms + " ms" : "…"),
+          metric("95th percentile", count ? p95 + " ms" : "…"),
+          metric("Upload queue", queued + " B")),
+        h("div", {class:"network-chart", "aria-hidden":"true"},
+          levels.map(value => h("meter", {min:0,max:peak,value,title:value+" ms"}))),
+        h("p", {class:"muted small"}, count + " of 24 recent encrypted probes · newest on the right. Times include browser and agent processing."),
+      );
     });
   }
 

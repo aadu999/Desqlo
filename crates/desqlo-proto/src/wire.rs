@@ -126,6 +126,8 @@ pub mod packet_kind {
     pub const HANDSHAKE_ACK: u8 = 4;
     pub const SESSION_INFO: u8 = 5;
     pub const CAPABILITY_NEGOTIATE: u8 = 6;
+    pub const DIRECT_BARRIER: u8 = 7;
+    pub const DIRECT_HEARTBEAT: u8 = 8;
 
     // Semantic channel (6)
     pub const SEMANTIC_SNAPSHOT: u8 = 1;

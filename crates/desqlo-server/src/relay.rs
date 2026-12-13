@@ -976,7 +976,58 @@ async fn serve_embedded_asset(uri: Uri) -> Response {
     StatusCode::NOT_FOUND.into_response()
 }
 
-fn asset_response(path: &str, bytes: Vec<u8>) -> Response {
+// Restrict the optional CSP exception to one canonical WebSocket endpoint.
+// No wildcards, credentials, query strings, fragments or arbitrary paths.
+fn downlink_url(raw: &str) -> Option<&str> {
+    let url = url::Url::parse(raw).ok()?;
+    if raw.len() > 300
+        || url.as_str() != raw
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.path() != "/desqlo/downlink"
+        || !url
+            .host_str()?
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
+        || !(url.scheme() == "wss" || (url.scheme() == "ws" && url.host_str() == Some("127.0.0.1")))
+    {
+        return None;
+    }
+    Some(raw)
+}
+
+#[test]
+fn strict_downlink_destination() {
+    for origin in ["wss://studio.example", "ws://127.0.0.1:9191"] {
+        assert!(downlink_url(&format!("{origin}/desqlo/downlink")).is_some());
+    }
+    for origin in [
+        "ws://studio.example",
+        "wss://*.example",
+        "wss://user@studio.example",
+        "wss://studio.example?x=",
+        "wss://example; script-src *",
+        "https://studio.example",
+    ] {
+        assert!(downlink_url(&format!("{origin}/desqlo/downlink")).is_none());
+    }
+}
+
+fn asset_response(path: &str, mut bytes: Vec<u8>) -> Response {
+    let configured = std::env::var("DESQLO_DIRECT_URL").unwrap_or_default();
+    let direct = (path == "index.html")
+        .then(|| downlink_url(&configured))
+        .flatten();
+    if let Some(url) = direct {
+        bytes = String::from_utf8_lossy(&bytes)
+            .replace(
+                "</head>",
+                &format!(r#"<meta name="desqlo-downlink" content="{url}"></head>"#),
+            )
+            .into_bytes();
+    }
     let mime = mime_guess::from_path(path).first_or_octet_stream();
     let content_type = HeaderValue::from_str(mime.as_ref())
         .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"));
@@ -994,9 +1045,15 @@ fn asset_response(path: &str, bytes: Vec<u8>) -> Response {
         HeaderValue::from_static("no-referrer"),
     );
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
-    ));
+    let policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'";
+    let csp = match direct {
+        Some(url) => HeaderValue::from_str(
+            &policy.replace("connect-src 'self'", &format!("connect-src 'self' {url}")),
+        )
+        .expect("validated endpoint"),
+        None => HeaderValue::from_static(policy),
+    };
+    headers.insert(header::CONTENT_SECURITY_POLICY, csp);
     if path == "index.html" {
         response
             .headers_mut()

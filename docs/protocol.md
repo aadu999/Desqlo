@@ -93,6 +93,10 @@ Channels: `1 Screen`, `2 Input`, `3 Shell`, `4 Files`, `5 Control`, `6 Semantic`
 | 1    | KEEPALIVE_PING | ↔   | `{"t": <ms>}` — peer replies with PONG echoing `t`                                |
 | 2    | KEEPALIVE_PONG | ↔   | `{"t": <ms>}`                                                                     |
 | 5    | SESSION_INFO   | a→v | `{"hostname","os","capabilities":[string],"displays":[DisplayInfo],"operator_until":unix_seconds_or_null}` sent right after the handshake. Observer sessions include `observer` and omit `shell` and `files`. |
+| 7    | DIRECT_BARRIER | a→v | Final encrypted packet via relay before switching the observer downlink. |
+| 8    | DIRECT_HEARTBEAT | v→a | Encrypted relay heartbeat every five seconds during direct mode. |
+
+[Optional observer downlink](direct-downlink.md) adds `direct` to SESSION_INFO, either null or an object containing `url` and a single-use `ticket` (32 random bytes encoded as unpadded base64url). The browser checks the URL against its page configuration. The agent accepts one loopback WebSocket with the configured Origin and path within ten seconds, requiring the ticket in its first text message. While holding the session send lock it queues DIRECT_BARRIER on the relay and redirects subsequent encrypted envelopes to a bounded eight-message queue. The browser decrypts the barrier before sending the literal text `ready` on the direct socket. The agent waits up to eight seconds before abandoning the switch. Only existing binary envelopes flow downstream. The sequence and keys continue unchanged until teardown. A new handshake is required for fallback after switching.
 
 `DisplayInfo = {"index": u32, "name": str, "width": u32, "height": u32, "is_primary": bool}`.
 
