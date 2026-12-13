@@ -1,4 +1,4 @@
-import { supervisor } from "./supervision.js";
+import { supervisor, permitted } from "./supervision.js";
 import { missionPicker, workflows, ratingLabel } from "./mission.js";
 import { api } from "./api.js";
 import { h, toast } from "./ui.js";
@@ -33,7 +33,7 @@ export function taskBoard(stepUp) {
       if (request !== generation || !root.isConnected) return;
       delegates = data.delegates;
       runners = data.runners || [];
-      models = data.models || [];
+      models = permitted(data.models || [],data.routing);
       const tasks = inventory = data.tasks;
       const key = JSON.stringify(data);
       if (key === previous) return;
@@ -41,7 +41,7 @@ export function taskBoard(stepUp) {
       presence.replaceChildren(...runners.map(r => h("span",{class:"badge",title:r.image},r.name," · ",r.busy?"Busy":"Ready"," · ",r.image.slice(7,19))));
       for (const m of models) {
         const title = m.last_poll ? "Last poll " + new Date(m.last_poll*1000).toLocaleString() : "No poll since registration";
-        presence.append(h("span",{class:"badge",title},m.name," · ",m.role," · ",m.state,ratingLabel(m)));
+        presence.append(h("span",{class:"badge",title},m.name," · ",m.role," · ",m.state,ratingLabel(m),m.cents ? " · $"+(m.cents/100).toFixed(2) : ""));
       }
       const name = document.activeElement?.dataset?.task;
       const count = monitor.update(data);
@@ -162,7 +162,7 @@ export function taskBoard(stepUp) {
       instructions.disabled = !!choice?.image;
       instructions.placeholder = choice?.image ? "Runs the fixed image check. No task text is sent into the container." : "Describe the goal, constraints and expected result.";
       note.textContent = choice?.role
-        ? "The worker sends this task and selected results to its model provider. Review requires at least one input. Keep secrets out."
+        ? (models.some(m=>m.cents) ? "Gateway spending limits apply. "+(choice.name ? "Pinned to "+choice.name+". " : "Adaptive selection among approved "+choice.role+" workers. ") : "")+"The worker sends this task and selected results to its model provider. Review requires at least one input. Keep secrets out."
         : choice?.image ? "Pinned image " + choice.image : "";
     };
     const error = h("div", {role:"alert", class:"form-error"});

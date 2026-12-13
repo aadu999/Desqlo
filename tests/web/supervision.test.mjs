@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { outlook, spend } from "../../web/supervision.js";
+import { outlook, spend, permitted } from "../../web/supervision.js";
 
 test("risk outlook counts shared downstream work once and preserves independent review",()=>{
   const task={id:"a",role:"analysis",status:"running",mission:"m",assignee:"first"};
@@ -26,4 +26,26 @@ test("UTC windows charge only counted claims and reject missing or invalid price
   for (const analysis of ["","-1","Infinity","1e3","0.00123"]) {
     assert.equal(spend(usage,30,7,{...rates,analysis}).usd,null);
   }
+});
+
+test("routing distinguishes exhausted allowances from disallowed identities",()=>{
+  const models=["low","high","different"].map(name=>({name,role:"analysis",state:"Recently polled"}));
+  const routing={daily_cents:100,spent_cents:90,workers:[
+    {name:"low",role:"analysis",cents:10},{name:"high",role:"analysis",cents:20},
+    {name:"different",role:"review",cents:1}
+  ]};
+  assert.deepEqual(permitted(models,routing).map(m=>m.name),["low","high"]);
+  const task={id:"a",role:"analysis",status:"waiting",target:"high"};
+  const data={tasks:[task],models,routing};
+  const [risk]=outlook(data);
+  assert.equal(risk.reason,"budget");
+  assert.equal(risk.alternate.name,"low");
+  task.target="different";
+  assert.equal(outlook(data)[0].reason,"policy");
+  task.target=null;
+  assert.deepEqual(outlook(data),[]);
+  routing.spent_cents=100;
+  assert.equal(outlook(data)[0].alternate,undefined);
+  task.scheduled=true;
+  assert.deepEqual(outlook(data),[]);
 });

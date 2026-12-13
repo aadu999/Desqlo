@@ -207,6 +207,7 @@ impl LoginRateLimiter {
 
 #[derive(Clone)]
 pub struct AppState {
+    pub(crate) routing: Option<Arc<crate::routing::Policy>>,
     pub db: Database,
     pub config: ServerConfig,
     pub webauthn: Arc<Webauthn>,
@@ -234,6 +235,7 @@ impl AppState {
         Ok(Self {
             db,
             config,
+            routing: crate::routing::Policy::load()?.map(Arc::new),
             webauthn: Arc::new(webauthn),
             pending_ceremonies: Arc::new(DashMap::new()),
             online_devices: Arc::new(DashMap::new()),

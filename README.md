@@ -4,6 +4,8 @@ Desqlo is a self-hosted remote access & agentic computing platform written in Ru
 
 ## Fleet command center
 
+[Enable adaptive routing](docs/model-workflows.md#adaptive-routing) to choose among approved AI workers by availability, owner ratings, workload and cost. Set a daily allowance for model claims on the gateway.
+
 [Supervise missions](docs/model-workflows.md#mission-supervision) from **Tasks**. See which delays put the most downstream work at risk, review alternate workers and estimate AI worker costs over 1, 7 or 30 days.
 
 ![Mission supervision with synthetic workers and claim estimates](docs/images/supervision.png)

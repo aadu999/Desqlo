@@ -230,11 +230,22 @@ async fn board(
          FROM work_items w LEFT JOIN model_jobs m ON m.task_id=w.id LEFT JOIN model_schedule s ON s.task_id=w.id LEFT JOIN model_feedback f ON f.task_id=w.id ORDER BY status IN ('draft','queued','running','waiting') DESC,updated DESC,w.rowid DESC LIMIT 200").bind(now).bind(now-300)
         .fetch_all(s.db.pool()).await.map_err(DbError::from)?;
     let risks = supervision(&s.db, now).await.map_err(DbError::from)?;
+    let routing = if let Some(policy) = &s.routing {
+        let spent = sqlx::query_scalar::<_, i64>("SELECT cents FROM model_spend WHERE day=?")
+            .bind(now / 86400)
+            .fetch_optional(s.db.pool())
+            .await
+            .map_err(DbError::from)?
+            .unwrap_or_default();
+        json!({"daily_cents":policy.daily_cents,"spent_cents":spent,"workers":policy.workers})
+    } else {
+        Value::Null
+    };
     let usage=sqlx::query_as::<_,(i64,String,i64)>("SELECT day,role,claims FROM worker_claims WHERE day BETWEEN ? AND ? ORDER BY day DESC,role")
         .bind(now/86400-29).bind(now/86400).fetch_all(s.db.pool()).await.map_err(DbError::from)?
         .into_iter().map(|(day,role,claims)|json!({"day":day,"role":role,"claims":claims})).collect::<Vec<_>>();
     Ok(Json(
-        json!({"risks":risks,"usage":usage,"day":now/86400,"models":models,"runners":runners,"delegates":workers,"tasks":rows.into_iter().map(task).collect::<Vec<_>>()}),
+        json!({"routing":routing,"risks":risks,"usage":usage,"day":now/86400,"models":models,"runners":runners,"delegates":workers,"tasks":rows.into_iter().map(task).collect::<Vec<_>>()}),
     ))
 }
 
@@ -274,7 +285,7 @@ async fn create(
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(DbError::from)?;
-    let created = insert_task(&mut tx, input, now).await?;
+    let created = insert_task(&mut tx, input, now, s.routing.as_deref()).await?;
     prune(&mut tx).await?;
     tx.commit().await.map_err(DbError::from)?;
     Ok(Json(created))
@@ -364,7 +375,7 @@ async fn launch(
                 vec![]
             },
         };
-        let created = insert_task(&mut tx, task, now).await?;
+        let created = insert_task(&mut tx, task, now, s.routing.as_deref()).await?;
         let task_id = created["id"].as_str().unwrap();
         let added =
             sqlx::query("INSERT OR IGNORE INTO mission_steps(mission,step,task_id) VALUES(?,?,?)")
@@ -409,6 +420,7 @@ async fn insert_task(
     tx: &mut sqlx::SqliteConnection,
     input: NewTask,
     now: i64,
+    policy: Option<&crate::routing::Policy>,
 ) -> Result<Value, AuthError> {
     if !valid(&input.title, 120) || !valid(&input.instructions, 4000) {
         return Err(AuthError::BadRequest(
@@ -447,12 +459,15 @@ async fn insert_task(
         target = assignee.take();
         let eligible: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM delegates JOIN model_roles USING(name)
-            WHERE expires>? AND role=? AND (? IS NULL OR name=?))",
+            WHERE expires>?1 AND role=?2 AND (?3 IS NULL OR name=?3)
+              AND (?4 IS NULL OR EXISTS (SELECT 1 FROM json_each(?4) route
+                WHERE json_extract(route.value,'$.name')=model_roles.name
+                  AND json_extract(route.value,'$.role')=model_roles.role)))",
         )
         .bind(now)
         .bind(role)
         .bind(&target)
-        .bind(&target)
+        .bind(policy.map(|p| json!(p.workers).to_string()))
         .fetch_one(&mut *tx)
         .await
         .map_err(DbError::from)?;
@@ -726,25 +741,64 @@ async fn next_model_job(
     .execute(&mut *tx)
     .await
     .map_err(DbError::from)?;
+    // The immediate transaction serializes selection, claim and debit across pollers.
+    let day = now / 86400;
+    let mut charge = None;
+    let mut routes = None;
+    if let Some(policy) = &s.routing {
+        let spent = sqlx::query_scalar::<_, i64>("SELECT cents FROM model_spend WHERE day=?")
+            .bind(day)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(DbError::from)?
+            .unwrap_or_default();
+        let allowed: Vec<_> = policy
+            .workers
+            .iter()
+            .filter(|w| w.role == request.role && w.cents <= policy.daily_cents - spent)
+            .collect();
+        let Some(worker) = allowed.iter().find(|w| w.name == name) else {
+            tx.commit().await.map_err(DbError::from)?;
+            return Ok(Json(json!({"task":null})));
+        };
+        charge = Some(worker.cents);
+        routes = Some(json!(allowed).to_string());
+    }
     let row = sqlx::query(
-        "UPDATE work_items SET status='running',assignee=?,updated=?,revision=revision+1
+        "WITH candidates AS MATERIALIZED (
+           SELECT r.name AS worker,json_extract(a.value,'$.cents') AS price,
+             (SELECT count(useful) FROM model_feedback f WHERE f.name=r.name) AS rated,
+             (SELECT count(*) FROM model_feedback f WHERE f.name=r.name AND useful=1) AS helpful,
+             (SELECT count(*) FROM model_jobs m JOIN work_items t ON t.id=m.task_id
+                WHERE m.target=r.name AND t.status='waiting') AS backlog
+           FROM json_each(?1) a JOIN model_roles r ON r.name=json_extract(a.value,'$.name')
+             JOIN delegates d USING(name) JOIN model_polls p USING(name)
+           WHERE d.expires>?2 AND p.seen>?2-45 AND r.role=?3
+             AND NOT EXISTS (SELECT 1 FROM work_items busy WHERE busy.assignee=r.name AND busy.status='running')
+         )
+         UPDATE work_items SET status='running',assignee=?4,updated=?2,revision=revision+1
          WHERE id=(
            SELECT w.id FROM work_items w JOIN model_jobs j ON j.task_id=w.id
-           WHERE w.status='waiting' AND NOT EXISTS(SELECT 1 FROM model_schedule WHERE task_id=w.id AND due>?) AND j.role=? AND (j.target IS NULL OR j.target=?)
-             AND NOT EXISTS (SELECT 1 FROM work_items WHERE assignee=? AND status='running')
+           WHERE w.status='waiting' AND NOT EXISTS(SELECT 1 FROM model_schedule WHERE task_id=w.id AND due>?2)
+             AND j.role=?3 AND (j.target IS NULL OR j.target=?4)
+             AND NOT EXISTS (SELECT 1 FROM work_items WHERE assignee=?4 AND status='running')
              AND NOT EXISTS (
                SELECT 1 FROM job_inputs i LEFT JOIN work_items p ON i.source=p.id
                WHERE i.task_id=w.id AND (p.status IS NOT 'completed'
-                 OR (j.role='review' AND p.assignee=?)))
+                 OR (j.role='review' AND p.assignee=?4)))
+             AND (?1 IS NULL OR j.target IS NOT NULL OR ?4=(
+               SELECT worker FROM candidates c
+               WHERE ?3!='review' OR NOT EXISTS (
+                 SELECT 1 FROM job_inputs i JOIN work_items src ON src.id=i.source
+                 WHERE i.task_id=w.id AND src.assignee=c.worker)
+               ORDER BY CASE WHEN rated>=3 THEN (helpful+1.0)/(rated+2) ELSE 0.5 END DESC,
+                 backlog,price,worker LIMIT 1))
            ORDER BY w.created,w.rowid LIMIT 1
          ) RETURNING *",
     )
-    .bind(&name)
-    .bind(now)
+    .bind(routes)
     .bind(now)
     .bind(&request.role)
-    .bind(&name)
-    .bind(&name)
     .bind(&name)
     .fetch_optional(&mut *tx)
     .await
@@ -755,7 +809,15 @@ async fn next_model_job(
     };
     let mut item = task(row);
     // Count successful claims in the same transaction, even for later retries.
-    let day = now / 86400;
+    if let Some(cents) = charge {
+        sqlx::query("INSERT INTO model_spend VALUES(?,?) ON CONFLICT(day) DO UPDATE SET cents=cents+excluded.cents")
+            .bind(day).bind(cents).execute(&mut *tx).await.map_err(DbError::from)?;
+        sqlx::query("DELETE FROM model_spend WHERE day<?")
+            .bind(day - 29)
+            .execute(&mut *tx)
+            .await
+            .map_err(DbError::from)?;
+    }
     sqlx::query("INSERT INTO worker_claims VALUES(?,?,1) ON CONFLICT(day,role) DO UPDATE SET claims=claims+1")
         .bind(day).bind(&request.role).execute(&mut *tx).await.map_err(DbError::from)?;
     sqlx::query("DELETE FROM worker_claims WHERE day<?")
@@ -786,4 +848,112 @@ async fn next_model_job(
     item["inputs"] = json!(evidence);
     tx.commit().await.map_err(DbError::from)?;
     Ok(Json(json!({"task":item})))
+}
+
+#[cfg(test)]
+mod routing_tests {
+    use super::*;
+    use crate::{ServerConfig, routing::Policy};
+
+    #[tokio::test]
+    async fn adaptive_claims_respect_ratings_role_pins_and_atomic_daily_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("routing.db");
+        let db = Database::open(&path).await.unwrap();
+        let mut state = AppState::new(
+            db.clone(),
+            ServerConfig {
+                db_path: path,
+                listen_addr: "127.0.0.1:0".parse().unwrap(),
+                rp_origin: "http://localhost:8090".into(),
+                rp_id: "localhost".into(),
+                require_stepup: true,
+            },
+        )
+        .unwrap();
+        let policy: Policy = serde_json::from_value(json!({"daily_cents":45,"workers":[
+            {"name":"alpha","role":"analysis","cents":10},
+            {"name":"beta","role":"analysis","cents":15},
+            {"name":"outside","role":"review","cents":1}
+        ]}))
+        .unwrap();
+        state.routing = Some(policy.into());
+        let a = issue_role(&db, "alpha", Some("analysis")).await.unwrap();
+        let b = issue_role(&db, "beta", Some("analysis")).await.unwrap();
+        let outside = issue_role(&db, "outside", Some("analysis")).await.unwrap();
+        let poll = |token: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+            let state = state.clone();
+            async move {
+                next_model_job(
+                    State(state),
+                    headers,
+                    Json(Pull {
+                        role: "analysis".into(),
+                    }),
+                )
+                .await
+                .unwrap()
+                .0["task"]
+                    .clone()
+            }
+        };
+        let enqueue = |target: Option<&str>| {
+            let task = NewTask {
+                title: "Audit".into(),
+                instructions: "Inspect".into(),
+                role: Some("analysis".into()),
+                assignee: target.map(str::to_string),
+                image: None,
+                depends_on: vec![],
+                not_before: None,
+            };
+            let state = state.clone();
+            async move {
+                let mut conn = state.db.pool().acquire().await.unwrap();
+                insert_task(&mut conn, task, unix_now_secs(), state.routing.as_deref()).await
+            }
+        };
+        assert!(enqueue(Some("outside")).await.is_err());
+        assert!(poll(&a).await.is_null());
+        let first = enqueue(None).await.unwrap();
+        assert!(poll(&outside).await.is_null());
+        assert!(poll(&b).await.is_null());
+        assert_eq!(poll(&a).await["id"], first["id"]);
+        sqlx::query("UPDATE work_items SET status='completed'")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        for i in 0..3 {
+            let id = format!("rated{i}");
+            sqlx::query("INSERT INTO work_items(id,title,instructions,status,created,updated) VALUES(?,'a','b','completed',0,0)").bind(&id).execute(db.pool()).await.unwrap();
+            sqlx::query("INSERT INTO model_jobs VALUES(?,'analysis','beta')")
+                .bind(&id)
+                .execute(db.pool())
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO model_feedback VALUES(?,'beta',1)")
+                .bind(id)
+                .execute(db.pool())
+                .await
+                .unwrap();
+        }
+        let preferred = enqueue(None).await.unwrap();
+        assert!(poll(&a).await.is_null());
+        assert_eq!(poll(&b).await["id"], preferred["id"]);
+        sqlx::query("UPDATE work_items SET status='completed'")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        enqueue(Some("alpha")).await.unwrap();
+        enqueue(Some("beta")).await.unwrap();
+        let (x, y) = tokio::join!(poll(&a), poll(&b));
+        assert_ne!(x.is_null(), y.is_null());
+        let cents: i64 = sqlx::query_scalar("SELECT sum(cents) FROM model_spend")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(cents, if x.is_null() { 40 } else { 35 });
+    }
 }

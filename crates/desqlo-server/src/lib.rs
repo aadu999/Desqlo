@@ -6,6 +6,7 @@ pub mod cli;
 pub mod db;
 mod recovery;
 pub mod relay;
+mod routing;
 pub mod tasks;
 
 pub use auth::{

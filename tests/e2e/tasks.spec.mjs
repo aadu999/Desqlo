@@ -40,7 +40,11 @@ test("create and delegate a task without any devices", async ({page}) => {
     const keyFile=path.join(dir,"advisor-key");
     fs.writeFileSync(keyFile,"synthetic-advisor",{mode:0o600});
     const origin="http://127.0.0.1:"+advisor.address().port;
-    const env={...process.env,DESQLO_AI_ORIGIN:origin,DESQLO_AI_MODEL:"fixture",DESQLO_AI_KEY_FILE:keyFile,DESQLO_AI_DAILY_CALLS:"2"};
+    const policy={daily_cents:155,workers:[
+      {name:"first",role:"analysis",cents:10},{name:"second",role:"analysis",cents:15},
+      {name:"auditor",role:"review",cents:20}
+    ]};
+    const env={...process.env,DESQLO_MODEL_POLICY:JSON.stringify(policy),DESQLO_AI_ORIGIN:origin,DESQLO_AI_MODEL:"fixture",DESQLO_AI_KEY_FILE:keyFile,DESQLO_AI_DAILY_CALLS:"2"};
     gateway = spawn(server,[...db,"serve","--listen","127.0.0.1:"+port,"--rp-origin",base,"--rp-id","localhost"], {env,stdio:["ignore","ignore","inherit"]});
     await expect.poll(async () => {
       if (gateway.exitCode !== null) throw Error("Test gateway exited");
@@ -270,6 +274,19 @@ test("create and delegate a task without any devices", async ({page}) => {
     await expect(verdict).toContainText("failed");
     await verdict.click();
     await expect(dialog.locator(".task-output")).toHaveText("Restore evidence missing.");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".supervision")).toContainText("$0.10 remaining");
+    for (const title of ["Final allocation","Over budget"]) {
+      const response=await page.request.post(base+"/api/tasks",{data:{title,instructions:"Check",role:"analysis"}});
+      expect(response.status()).toBe(200);
+    }
+    await Promise.all([run("second"),run("first")]);
+    await run("first");
+    expect(received).toHaveLength(11);
+    expect(received[10].data.title).toBe("Final allocation");
+    await expect(page.locator(".supervision")).toContainText("$0.00 remaining");
+    await expect(page.locator(".supervision")).toContainText("Daily allowance too low");
+    if(process.env.DESQLO_DOCS_CAPTURE==="1") await page.locator(".supervision").screenshot({path:path.join(root,"docs/images/routing.png")});
     expect(sockets).toEqual([]);
   } finally {
     advisor.closeAllConnections();

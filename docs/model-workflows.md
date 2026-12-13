@@ -36,6 +36,34 @@ Ratings stay in the gateway database and are excluded from the default advisor r
 
 [Dean W. Perkins's post](https://x.com/deanwperkins/status/2131722923748589713) highlights patterns described in [Anthropic's guide](https://www.anthropic.com/engineering/building-effective-agents). Use the cheapest workflow that answers the question. One analysis task handles a simple request. Named routing, chained inputs, parallel work and one bounded critique cycle handle more involved decisions. The owner selects a fixed workflow. The model cannot create additional steps. The [browser evaluation](../tests/e2e/tasks.spec.mjs) checks ordering, evidence flow, claim counts and rejection using synthetic responses. It does not measure real model accuracy.
 
+## Adaptive routing
+
+Choose **New task → Execution → AI analysis · Automatic** or **AI review · Automatic**. With a policy enabled, you approve delivery to any eligible model worker in that role. Check the listed providers before submitting sensitive material. Pick a named worker when you require one specific destination. Missions keep their named workers. No routing decision grants access to a host.
+
+Set `DESQLO_MODEL_POLICY` on the gateway service and restart it. For example, this policy budgets $1.55 per UTC day. Match each name and role to a registered model worker.
+
+```sh
+export DESQLO_MODEL_POLICY='{"daily_cents":155,"workers":[{"name":"first","role":"analysis","cents":10},{"name":"second","role":"analysis","cents":15},{"name":"auditor","role":"review","cents":20}]}'
+```
+
+- Use integer US cents. Each claim costs 1 through 100,000,000 cents. The daily allowance accepts 0 through 100,000,000 cents. A zero allowance pauses new claims. Invalid settings prevent startup.
+- Include at most 256 unique worker names. The gateway matches the current registration by name and role. Reusing a name and role retains its policy entry. Remove that entry before assigning the name to a different provider.
+- Without this variable, the gateway uses the original first-eligible-poller behavior with no spending limit. Keep the setting on every gateway restart. Changes apply to queued work too. Cancel outstanding tasks before removing restrictions.
+
+### How workers are chosen
+
+At claim time the gateway verifies the credential, role, schedule, dependencies, review independence and available allowance. Automatic selection considers idle workers that polled in the last 45 seconds, including the caller. After three owner ratings, a worker's score is (useful + 1) / (rated + 2). Other workers start at 0.5. Ties favor fewer pinned waiting jobs, then lower cost, then name. When the highest-ranked worker next polls, it can collect the task. A worker that stops polling ages out. A pinned task waits for its assigned worker.
+
+### Spending and approval
+
+![A synthetic gateway pauses the next task after reaching its daily allowance](images/routing.png)
+
+Open **Tasks** to see today's remaining allowance, configured prices and waiting steps. The gateway debits the claim and assigns the work in one database transaction. Concurrent polls share the same balance. Empty polls cost nothing. Cancellation, failure and worker crashes do not refund a claim. A retry consumes another claim.
+
+A mission can pause partway through because each step draws from the shared balance when claimed. Waiting work becomes eligible again at midnight UTC if the new allowance covers it. Cancel any work you no longer approve. Raising the allowance requires changing the gateway configuration.
+
+Prices are fixed estimates supplied by the operator. The balance excludes Ask Desqlo, manual work and independent provider usage. Keep billing limits at the provider. The separate historical cost calculator uses your browser inputs and cannot change the gateway allowance.
+
 ## Mission supervision
 
 Open **Tasks** to see model work that needs attention. A delay affecting three waiting steps appears ahead of one affecting a single step. Select a warning to inspect the task and its inputs. A shared descendant counts once per warning. Counts use the current task board and can overlap across warnings.

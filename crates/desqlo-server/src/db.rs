@@ -223,6 +223,9 @@ impl Database {
                 task_id TEXT PRIMARY KEY REFERENCES work_items(id) ON DELETE CASCADE,
                 role TEXT NOT NULL, target TEXT
             );
+            CREATE TABLE IF NOT EXISTS model_spend (
+                day INTEGER PRIMARY KEY, cents INTEGER NOT NULL CHECK(cents>=0)
+            );
             CREATE TABLE IF NOT EXISTS worker_claims (
                 day INTEGER NOT NULL, role TEXT NOT NULL, claims INTEGER NOT NULL,
                 PRIMARY KEY(day,role)
