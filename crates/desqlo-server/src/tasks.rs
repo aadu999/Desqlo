@@ -346,13 +346,15 @@ async fn launch(
             .await
             .map_err(DbError::from)?;
     let now = unix_now_secs();
-    if let Some(backup) = &plan.backup {
-        if plan.analysts.contains(backup) || backup==&plan.reviewer ||
-            !backup_allowed(&s,backup) ||
-            !sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM model_roles JOIN delegates USING(name) WHERE name=? AND role='analysis' AND expires>?)")
-                .bind(backup).bind(now).fetch_one(&mut *tx).await.map_err(DbError::from)? {
-            return Err(AuthError::BadRequest("Choose a distinct active backup analyst allowed by the gateway policy.".into()));
-        }
+    if let Some(backup) = &plan.backup
+        && (plan.analysts.contains(backup) || backup == &plan.reviewer ||
+            !backup_allowed(&s, backup) ||
+            !sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM model_roles JOIN delegates USING(name) WHERE name=? AND role='analysis' AND expires>?)")
+                .bind(backup).bind(now).fetch_one(&mut *tx).await.map_err(DbError::from)?)
+    {
+        return Err(AuthError::BadRequest(
+            "Choose a distinct active backup analyst allowed by the gateway policy.".into(),
+        ));
     }
     let mut parents = Vec::<String>::new();
     let planner = &plan.analysts[0];
