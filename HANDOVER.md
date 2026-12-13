@@ -1,5 +1,7 @@
 # Desqlo Principal Handover
 
+**Next agent** — [Aether Guard assignment and upgrade notes](docs/aether-guard.md#next-agent-assignment). The new observer default supersedes earlier unrestricted startup examples. Sprint 3 notes below describe the previous baseline.
+
 **Last Updated:** 2026-12-12 (session 6 — Desqlo Aether Sprint 3: `ExecutionPolicy`, Semantic Element Actions, 1080p `AetherFovea` Benchmark, Mobile Docs & `v0.2.0` Release Prep)
 **Active Repo:** `/home/adarsh/Work/Desqlo` (`feat/aether-sprint3` -> PR #9 to `main`, remote `git@github.com:aadu999/Desqlo.git`)
 **GitHub CLI:** `~/.local/bin/gh` (`v2.107.0`, logged in as `aadu999`)
