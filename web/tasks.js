@@ -279,5 +279,5 @@ export function taskBoard(stepUp) {
       }
     }
   }
-  return { root, create, refresh, investigate, inventory:()=>inventory, fromAdvice:(text,plan)=>open(null,null,null,text,plan) };
+  return { root, create, refresh, investigate, view:open, inventory:()=>inventory, fromAdvice:(text,plan)=>open(null,null,null,text,plan) };
 }

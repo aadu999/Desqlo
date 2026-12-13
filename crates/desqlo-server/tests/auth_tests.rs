@@ -1075,3 +1075,118 @@ async fn delegation_without_devices_is_scoped_and_replay_safe() {
         .unwrap();
     assert_eq!(call("/api/tasks", "owner", new).await.0, 403);
 }
+
+#[tokio::test]
+async fn recovery_requires_owner_and_a_fresh_matching_rerun() {
+    use desqlo_server::tasks::issue;
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("queue.db");
+    let db = Database::open(&path).await.unwrap();
+    cli::init_admin(&db, "admin", "synthetic").await.unwrap();
+    let owner = db.get_admin_by_username("admin").await.unwrap().unwrap();
+    let session = db.create_session(&owner.id, 600, None).await.unwrap();
+    let state =
+        AppState::new(db.clone(), test_config(path, "http://localhost:8090", true)).unwrap();
+    let app = build_auth_router(state);
+    let first = issue(&db, "freehand").await.unwrap();
+
+    let call = |route: &str, who: &str, body: Value| {
+        let mut req = Request::builder()
+            .uri(route)
+            .header("Content-Type", "application/json");
+        if who == "owner" {
+            req = req.header("Cookie", format!("desqlo_session={}", session.id))
+        } else if !who.is_empty() {
+            req = req.header("Authorization", format!("Bearer {who}"))
+        }
+        let request = if body.is_null() {
+            req.body(Body::empty())
+        } else {
+            req.method("POST").body(Body::from(body.to_string()))
+        }
+        .unwrap();
+        let app = app.clone();
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status().as_u16();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            let content: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+            (status, content)
+        }
+    };
+    let now = now_secs();
+    let hash = "a".repeat(40);
+    let failed = json!({"suite":"unit","revision":hash,"passed":4,"failed":1,"skipped":0,"finished_at":now-100});
+    sqlx::query("INSERT INTO devices(id,label,ed25519_pk_b64,fingerprint,created_at) VALUES('lab','Lab','synthetic','fp',0)").execute(db.pool()).await.unwrap();
+    sqlx::query("INSERT INTO fleet_incidents VALUES('lab',?,10,NULL)")
+        .bind(json!({"failed":"unit"}).to_string())
+        .execute(db.pool())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO test_reports VALUES('lab',?)")
+        .bind(json!([failed]).to_string())
+        .execute(db.pool())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO work_items(id,title,instructions,status,created,updated) VALUES('job','Diagnose','Test','completed',0,0)").execute(db.pool()).await.unwrap();
+    let route = "/api/recoveries";
+    let record = json!({"action":"record","device":"lab","opened":10,"suite":"unit","note":"Changed fixture","task":"job","baseline":failed,"expected":hash});
+    assert_eq!(call(route, &first, Value::Null).await.0, 401);
+    assert_eq!(call(route, &first, record.clone()).await.0, 401);
+    let mut stale = record.clone();
+    stale["baseline"]["passed"] = json!(5);
+    assert_eq!(call(route, "owner", stale).await.0, 409);
+    let (code, item) = call(route, "owner", record.clone()).await;
+    assert_eq!(code, 200);
+    assert_eq!(call(route, "owner", record).await.0, 409);
+    let check = json!({"action":"check","id":item["id"]});
+    sqlx::query("UPDATE recovery_cases SET created=?")
+        .bind(now - 30)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    let good = json!({"suite":"unit","revision":hash,"passed":5,"failed":0,"skipped":0,"finished_at":now-1});
+    for (key, val) in [
+        ("revision", json!("b".repeat(40))),
+        ("suite", json!("other")),
+        ("passed", json!(4)),
+        ("skipped", json!(1)),
+        ("failed", json!(1)),
+        ("finished_at", json!(now - 31)),
+        ("finished_at", json!(now + 300)),
+    ] {
+        let mut bad = good.clone();
+        bad[key] = val;
+        sqlx::query("UPDATE test_reports SET summary=?")
+            .bind(json!([bad]).to_string())
+            .execute(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(call(route, "owner", check.clone()).await.0, 409);
+    }
+    sqlx::query("UPDATE test_reports SET summary=?")
+        .bind(json!([good, good]).to_string())
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(call(route, "owner", check.clone()).await.0, 409);
+    sqlx::query("UPDATE test_reports SET summary=?")
+        .bind(json!([good]).to_string())
+        .execute(db.pool())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO device_access VALUES('fp',1,1)")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(call(route, "owner", check.clone()).await.0, 409);
+    sqlx::query("UPDATE device_access SET quarantined=0")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(call(route, "owner", check.clone()).await.0, 200);
+    assert_eq!(call(route, "owner", check).await.0, 409);
+    let history = call(route, "owner", Value::Null).await.1;
+    assert_eq!(history[0]["passed_at"], now - 1);
+    assert_eq!(history[0]["title"], "Diagnose");
+}

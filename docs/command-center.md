@@ -53,6 +53,21 @@ The gateway samples every 15 seconds even with no browser connected. SQLite reta
 
 Times describe what the gateway observed. A short failure may go unseen, downtime can hide transitions and a cleared alert can mean a suite left the report. On busy fleets the retention limit can cause a 30-day undercount. Treat a recurrence as a reason to investigate. Confirm a fix against fresh evidence.
 
+## Recovery log
+
+When a suite fails, choose **Track recovery** or **Review recurrence** beside its alert. Allow one sampling interval for the opening to appear. You can also open **Recovery log** from the command center after an alert clears. Search by host, suite, action, task title or ID, or either commit.
+
+![Reviewing an earlier passing rerun on the synthetic build runner](images/recovery.png)
+
+1. Before rerunning, describe the change and optionally link a completed or failed task. Confirm the full lowercase Git hash you intend to test. The field starts with the failing commit if available. Replace it when testing a new patch.
+2. Choose **Record action**. The gateway compares the displayed failure with its current report and checks that the incident is still open. Refresh if the report changed.
+3. Rerun the same tests through your usual test pipeline. After the device reports results, select **Check latest run**. The latest result must come from the same device and suite, finish strictly after recording, match the expected commit and pass the entire original test count with zero skips. Both baseline and rerun must each be unambiguous and within the previous 24 hours when checked. Future timestamps and quarantined devices are rejected.
+4. A mismatch leaves the check pending. **Dismiss** closes it without recording a pass. Neither operation changes alert history. Host summaries cannot prove which individual tests ran or what caused a recovery.
+
+When a failure returns, **Draft verification mission** opens an editable review plan. It includes the previous action and passing revision when available for this device and suite. Treat that text as untrusted. Review the instructions, workers and cost before sharing with a provider. Opening the draft sends no work and grants no host access.
+
+Only the owner can view the log. Changes require step-up authentication. Keep secrets and raw logs out of notes (1,200 bytes maximum). The gateway stores notes, counts, revisions, timestamps and optional task references in SQLite. Task titles can outlive their tasks. There is one pending check per device and suite, with fleet limits of 100 pending and 200 closed records. Deleting a device removes its records.
+
 ## Unattended alerts
 
 Enable `DESQLO_FLEET_EVENTS=1` in the server service environment and restart it. Every 15 seconds the server checks current conditions and writes JSON lines to stderr for a local log collector. Route these events through your existing alerting system. No external recipients are configured.

@@ -36,7 +36,7 @@ export function fleetSnapshot(devices) {
   return { alerts, runs };
 }
 
-export function commandCenter(resetFilters, investigate, ask) {
+export function commandCenter(resetFilters, investigate, ask, recover) {
   const stats = h("div", { class: "fleet-stats" });
   const issues = h("div", { class: "fleet-alerts" });
   const summary = h("summary");
@@ -48,7 +48,8 @@ export function commandCenter(resetFilters, investigate, ask) {
   const status = h("span", { class: "small muted" }, "Checking fleet…");
   const root = h("section", { class: "fleet" },
     h("div", { class: "section-head" }, h("h1", {}, "Command center"), status),
-    stats, issues, incidents, history);
+    stats, issues, incidents, history,
+    h("button",{class:"btn btn-sm",onclick:()=>recover()},"Recovery log"));
   let previous;
   let lastRuns;
   function jump(d) {
@@ -85,9 +86,12 @@ export function commandCenter(resetFilters, investigate, ask) {
       h("span",{class:r.cleared===null?"attention":"muted"},r.cleared===null?"Open":
         "Cleared after "+Math.max(1,Math.round((r.cleared-r.opened)/60))+" min"))),
       h("small",{class:"muted"},"Latest 50 observations. Cleared means the alert stopped appearing. Verify any repair separately."));
+    const openFailures=new Map(memory.rows.filter(r=>r.cleared===null && r.alert.failed).map(r=>[r.key,r]));
     issues.replaceChildren(...alerts.map(a => h("div", { class: "fleet-row" },
       icon("bell"), h("strong", { class: "attention" }, a.text), host(a.device),
       (memory.counts.get(a.key)>1) && h("span",{class:"badge"},memory.counts.get(a.key)+" openings in 30 days"),
+      openFailures.has(a.key) && h("button",{class:"btn btn-sm",onclick:()=>recover({...openFailures.get(a.key),recurring:memory.counts.get(a.key)>1})},
+        memory.counts.get(a.key)>1?"Review recurrence":"Track recovery"),
       h("span", { class: "muted" }, "Last seen " + formatRelative(a.device.last_seen_at)))));
     const runKey = JSON.stringify(runs.map(({device, ...run}) => [device.id, device.label, device.hostname, device.online, device.quarantined, run]));
     if (lastRuns === runKey) return;

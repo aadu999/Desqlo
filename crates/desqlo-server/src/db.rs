@@ -253,6 +253,13 @@ impl Database {
                 task_id TEXT PRIMARY KEY REFERENCES work_items(id) ON DELETE CASCADE,
                 image TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS recovery_cases (
+                id TEXT PRIMARY KEY, device TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+                suite TEXT NOT NULL, opened INTEGER NOT NULL, created INTEGER NOT NULL,
+                baseline INTEGER NOT NULL, original TEXT, total INTEGER NOT NULL, failed INTEGER NOT NULL,
+                expected TEXT NOT NULL, note TEXT NOT NULL, task TEXT, title TEXT, closed INTEGER, passed_at INTEGER
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS pending_check ON recovery_cases(device,suite) WHERE closed IS NULL;
             CREATE TABLE IF NOT EXISTS fleet_incidents (
                 device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
                 alert TEXT NOT NULL, opened INTEGER NOT NULL, cleared INTEGER

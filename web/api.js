@@ -10,7 +10,7 @@ export class ApiError extends Error {
 
 async function request(method, path, body) {
   const init = { method, credentials: "same-origin", headers: {} };
-  if (path === "/api/devices" || path.startsWith("/api/tasks") || path.startsWith("/api/missions")) {
+  if (path === "/api/recoveries" || path === "/api/devices" || path.startsWith("/api/tasks") || path.startsWith("/api/missions")) {
     init.cache = "no-store";
     init.signal = AbortSignal.timeout(12000);
   }
@@ -61,6 +61,8 @@ export const api = {
     request("POST", `/api/devices/${encodeURIComponent(id)}/quarantine`, { fingerprint, access_revision: revision, quarantined }),
   advisor: () => request("GET", "/api/advisor"),
   ask: data => request("POST", "/api/advisor",data),
+  recoveries: () => request("GET","/api/recoveries"),
+  changeRecovery: data => request("POST","/api/recoveries",data),
   tasks: () => request("GET", "/api/tasks"),
   launchMission: data => request("POST","/api/missions",data),
   stopMission: id => request("POST","/api/missions/"+encodeURIComponent(id)+"/stop",{}),

@@ -20,6 +20,10 @@ pub fn routes() -> Router<AppState> {
             "/api/advisor",
             get(crate::advisor::info).post(crate::advisor::ask),
         )
+        .route(
+            "/api/recoveries",
+            get(crate::recovery::list).post(crate::recovery::change),
+        )
         .route("/api/missions", post(launch))
         .route("/api/missions/{id}/stop", post(stop_mission))
         .route("/api/tasks", get(board).post(create))

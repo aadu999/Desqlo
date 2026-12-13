@@ -34,6 +34,11 @@ test("command center search, keyboard controls and responsive layout", async ({ 
       ? {enabled:true,origin:"https://ai.example.org",model:"lab-model",remaining:10,policy:"Read-only analysis",planner_policy:"Recommend a workflow"}
       : route.request().postDataJSON().plan ? {proposal:{workflow:"revise",title:"Recovery plan",context:"Missing evidence",missing:"Restore results",criteria:"Verify a restore",reason:"A critique can identify gaps."},remaining:8}
       : {answer:"Check Integration on host 1 first. Two tests failed. Host 4 passed on another revision, so the host and commit both changed. Compare the failing revision on host 4 before blaming the patch.",remaining:9,tokens:358}});
+    if (url.pathname === "/api/recoveries") return route.fulfill({json:[{
+      id:"past",device:"sample-0",label:"Build runner",suite:"Integration",opened:now-86400,
+      created:now-86000,closed:now-85800,passed_at:now-85801,total:50,failed:2,
+      note:"Rebuilt the fixture cache",expected:"a".repeat(40),title:"Investigate flaky integration suite",task:"archived"
+    }]});
     if (url.pathname === "/api/tasks") return route.fulfill({json:{delegates:["freehand-lab","checks"],runners:[{name:"checks",busy:false,image:"sha256:"+"a".repeat(64)}],tasks:[]}});
     if (url.pathname === "/api/devices") return route.fulfill({json:devices});
     if (!/^\/(?:[a-z]+\.(?:js|css|svg))?$/.test(url.pathname)) return route.abort();
@@ -50,13 +55,28 @@ test("command center search, keyboard controls and responsive layout", async ({ 
   await page.locator(".incident-history summary").click();
   await expect(page.locator(".incident-history")).toContainText("Cleared after 10 min");
   await page.locator(".incident-history summary").click();
+  await page.getByRole("button",{name:"Review recurrence"}).click();
+  const log=page.getByRole("dialog",{name:"Recovery log"});
+  await expect(log).toContainText("50 passed");
+  await log.getByLabel("Search recovery log").fill("no-match");
+  await expect(log).toContainText("No matching");
+  await log.getByLabel("Search recovery log").clear();
+  if(process.env.DESQLO_DOCS_CAPTURE==="1"){
+    await page.setViewportSize({width:1180,height:1250});
+    await log.screenshot({path:path.join(root,"docs/images/recovery.png")});
+    await page.setViewportSize({width:1280,height:800});
+  }
+  await log.getByRole("button",{name:"Draft verification mission"}).click();
+  await expect(page.getByRole("dialog").getByLabel("Instructions")).toHaveValue(/fixture cache/);
+  await expect(page.getByRole("dialog").getByLabel("Delegate")).toHaveValue("");
+  await page.keyboard.press("Escape");
   const search = page.getByRole("searchbox");
   await search.fill("freehand");
   await expect(cards).toHaveCount(1);
   await expect(cards.first()).toContainText("FreeHand");
   await search.fill("STUDIO.local");
   await expect(cards).toHaveCount(1);
-  await page.locator(".fleet-alerts button").focus();
+  await page.locator(".fleet-alerts button").first().focus();
   await page.keyboard.press("Enter");
   await expect(cards.first()).toBeFocused();
   await expect(cards).toHaveCount(6);

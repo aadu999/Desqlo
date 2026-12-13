@@ -1,3 +1,4 @@
+import { recoveryLog } from "./recovery.js";
 import { askDesqlo, overview } from "./advisor.js";
 // Desqlo SPA entry point: login, devices dashboard, settings, and session workspace.
 
@@ -172,7 +173,7 @@ function showDashboard() {
   const filters = deviceFilters(grid);
   const tasks = taskBoard(ensureStepUp);
   let fleet = [];
-  const center = commandCenter(filters.reset, tasks.investigate, data=>askDesqlo(ensureStepUp,data,tasks.fromAdvice));
+  const center = commandCenter(filters.reset, tasks.investigate, data=>askDesqlo(ensureStepUp,data,tasks.fromAdvice),incident=>recoveryLog(ensureStepUp,tasks,incident));
   center.root.querySelector(".section-head").append(
     h("button",{class:"btn",onclick:()=>askDesqlo(ensureStepUp,overview(fleet,tasks.inventory()),tasks.fromAdvice,fleet.map(d=>d.label))},"Ask Desqlo"),tasks.create);
   clear(appRoot).append(

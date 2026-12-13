@@ -691,3 +691,9 @@ body.mobile-fullscreen .desktop-stage.fullscreen {
 .incident-history { max-height: 340px; overflow: auto; }
 .incident-history summary { cursor: pointer; padding: 12px 0; font-size: 13px; font-weight: 600; color: var(--accent); }
 .mission-picker button[aria-pressed="true"] { color: #08211e; background: #69e3c2; }
+.recovery { width: min(620px,94vw); }
+.recovery-header { display: flex; align-items: center; justify-content: space-between; }
+.recovery-header h2 { margin: 0; }
+.recovery form { margin-top: 16px; }
+.recovery-list article { display: grid; gap: 8px; padding: 16px 0; border-top: 1px solid var(--border); grid-template-columns: minmax(0,1fr); }
+.recovery-list code { font-size: 12px; overflow-wrap: anywhere; }
