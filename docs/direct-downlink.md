@@ -2,11 +2,11 @@
 
 By default every application packet travels through the gateway. On a LAN or routed private network you can give the browser a shorter path for encrypted agent replies, including screen tiles. The browser continues to send **all** requests, acknowledgements and keepalives via the authenticated gateway. A gateway is always required.
 
-This first version supports one configured destination per gateway and browser observer sessions only. It requires a reachable endpoint. There is no automatic discovery, NAT traversal, TURN or direct control. Trusted operators and older clients stay on the relay.
+The viewer automatically selects a configured endpoint by device fingerprint for browser observer sessions. It requires a reachable endpoint. There is no LAN scan, NAT traversal, TURN or direct control. Trusted operators and older clients stay on the relay.
 
 ![Network diagnostics on an isolated test link with injected delay and packet drops](images/network.png)
 
-## Opt in
+## Single-device setup
 
 Use an agent host with a trusted TLS reverse proxy and a dedicated DNS name reachable from the viewer. Keep it private. The proxy and gateway are separate endpoints. A proxy running at the gateway would forfeit much of the routing benefit.
 
@@ -17,6 +17,23 @@ Use an agent host with a trusted TLS reverse proxy and a dedicated DNS name reac
 5. To disable the feature remove the variables, restart both services and reload. Devices without matching configuration keep using the relay.
 
 The browser may require local network permission. Declining it leaves the relay available. The loopback test permits `ws://127.0.0.1:PORT/desqlo/downlink` from a localhost or 127.0.0.1 page only. Use WSS for deployments.
+
+## Fleet setup
+
+Use this mode when a gateway serves multiple observer machines. Keep each agent’s individual URL, loopback port and viewer origin from the single-device setup. On the **gateway**, remove `DESQLO_DIRECT_URL` and set `DESQLO_DIRECT_ROUTES` to a JSON array. Replace both example fingerprints with the complete lowercase output of `desqlo-agent fingerprint` verified locally on each destination.
+
+```sh
+export DESQLO_DIRECT_ROUTES='[
+  {"fingerprint":"11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11","url":"wss://studio.example.com/desqlo/downlink"},
+  {"fingerprint":"22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22","url":"wss://build.example.com/desqlo/downlink"}
+]'
+```
+
+Restart the gateway and reload the web client. You can switch devices without editing the gateway configuration. Each observer automatically uses its matching endpoint when available. On key rotation, verify the replacement identity independently, update its mapping and reload. A changed pin still blocks connection. Two enrollments with the same identity share the same mapping.
+
+- The gateway reads the configuration once per process. Use up to 32 distinct key and URL pairs, at most 16 KiB of JSON and 4,096 bytes for space-separated destinations. A malformed entry, duplicate fingerprint, duplicate destination or conflicting gateway settings disables the entire route list. Check the gateway log for a warning.
+- The public page's connection policy lists approved URLs. The key-to-URL mapping is supplied through authenticated inventory only for online observers outside quarantine. Never include credentials in endpoints.
+- The viewer checks the mapping against the locally pinned fingerprint and the exact URL in the encrypted observer offer. A missing or mismatched destination stays on the relay. The browser never tries unrelated fleet endpoints. A compromised gateway can still deliver a modified client.
 
 ## Failure and trust boundaries
 
@@ -54,3 +71,17 @@ Two runs of the loss check with the private desktop enabled on a shared Linux de
 | Gateway logout request to observed socket closure | 319 ms | 621 ms |
 
 Only the direct path received injected delay and loss. Concurrent compilation, debug encoding and polling affected both runs. These measurements demonstrate delivery and recovery. A throughput comparison requires a controlled, matched workload on both routes.
+
+## Implementation priorities
+
+The default relay, adaptive byte budget, background pause, direct observer downlink, fingerprint-based fleet routing and per-session network diagnostics are implemented. Direct mode remains experimental. The fleet test in `tests/e2e/downlink.spec.mjs` enrolls three observers, verifies two distinct direct connections and checks that the third stays on the relay after offering another device’s endpoint.
+
+The following assignments are open. The [Guard release gates](aether-guard.md#next-agent-assignment) still apply.
+
+| Priority | Work | Acceptance check |
+| --- | --- | --- |
+| P0 | Host authorization and session identity | Verify client identity and expiry on the destination. Prove that a changed principal, a revoked login or a replaced device key cannot continue a direct stream. |
+| P0 | Automatic connectivity across NAT | Evaluate established ICE implementations with authenticated signaling and explicit address disclosure policy. Test separate NATs, blocked UDP, network changes and forced relay fallback. Require the same revocation and ordering guarantees on every path. |
+| P1 | Hardware encoding and automatic codec selection | Measure H.264 and AV1 against the tile stream on matched desktop and motion traces. Compare end-to-end delay, bytes, CPU and text fidelity. Verify lossless recovery and fallback without hardware. |
+| P1 | Mobile efficiency | Measure data, thermal impact and power use on real iOS and Android devices. Check background pause, reconnect and key verification after Wi-Fi and cellular transitions. |
+| P2 | Fleet network quality | Define opt-in aggregate metrics and retention. Test stale hosts and verify reports exclude screen content, credentials, destinations and device network addresses. |

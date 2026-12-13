@@ -14,6 +14,8 @@ Welcome to the Desqlo & Desqlo Aether technical documentation hub. Desqlo is a s
 | **[Agent discovery and isolated checks](workers.md)** | Search PCs by CLI, configure workers and route offline checks |
 | **[AI task workflows](model-workflows.md)** | Parallel analysis, authenticated model workers, live progress and review decisions |
 | **[Task delegation](delegation.md)** | Create work without a device session, scoped inboxes and optional Microsoft FreeHand handoff |
+| **[Direct observer streaming](direct-downlink.md)** | Per-device routing, relay recovery, diagnostics and packet-loss checks |
+| **[Streaming priorities](direct-downlink.md#implementation-priorities)** | Delivered features, next engineering assignments and acceptance checks |
 | **[Fleet command center](command-center.md)** | Device search, alerts, JUnit history, phone layout and rollout review |
 | **[Main README](../README.md)** | Quickstart, Dockerless binaries, Cloudflare Tunnel, YubiKey FIDO2 step-up, Security Model |
 | **[Desqlo Aether Guide](aether.md)** | `aether-mcp` tool reference, Semantic Graph, `observe_region`, Control Leases & Human Takeover, `aether-visual` & `aether-bench` |

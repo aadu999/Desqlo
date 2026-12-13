@@ -9,7 +9,7 @@ import { commandCenter, deviceFilters, icon } from "./fleet.js";
 import { FilesPanel } from "./files.js";
 import { AetherPanel } from "./aether.js";
 import { clearPin, getPin, pinStatus, setPin } from "./pins.js";
-import { FatalSessionError, NeedsUserAction, RemoteSession } from "./session.js";
+import { approvedDownlink, FatalSessionError, NeedsUserAction, RemoteSession } from "./session.js";
 import { taskBoard } from "./tasks.js";
 import { ShellPanel } from "./terminal.js";
 import { clear, confirmModal, formatRelative, h, modal, toast } from "./ui.js";
@@ -412,14 +412,15 @@ async function connectDevice(device) {
     if (isAuthError(err)) return showLogin("Your session expired. Please sign in again.");
     return toast(`Security key verification failed: ${err.message}`);
   }
+  const directUrl = approvedDownlink(device, await deviceFingerprint(pinned));
   leaveViews();
-  state.workspace = new Workspace(device, pinned);
+  state.workspace = new Workspace(device, pinned, directUrl);
 }
 
 // ---------------------------------------------------------------- workspace
 
 class Workspace {
-  constructor(device, pinnedB64) {
+  constructor(device, pinnedB64, directUrl) {
     this.device = device;
     this.pinnedB64 = pinnedB64;
     this.capabilities = device.capabilities?.length ? device.capabilities : ["shell", "files"];
@@ -429,6 +430,7 @@ class Workspace {
     this.session = new RemoteSession({
       deviceId: device.id,
       pinnedPublicKey: base64ToBytes(pinnedB64),
+      directUrl,
       beforeConnect: () => this.beforeConnect(),
     });
     this.build();

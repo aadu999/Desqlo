@@ -1078,6 +1078,8 @@ async fn enroll_agent(
 
 #[derive(Serialize)]
 struct DeviceListItem {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    direct_url: Option<String>,
     incidents: Vec<serde_json::Value>,
     alerts: Vec<desqlo_proto::monitor::Alert>,
     test_runs: Vec<desqlo_proto::monitor::TestRun>,
@@ -1169,6 +1171,17 @@ async fn list_devices(
                 unix_now_secs(),
             );
             DeviceListItem {
+                direct_url: if online
+                    && !dev.quarantined
+                    && capabilities.iter().any(|c| c == "observer")
+                {
+                    crate::downlinks::configured()
+                        .by_key
+                        .get(&dev.fingerprint)
+                        .cloned()
+                } else {
+                    None
+                },
                 incidents: incidents.remove(&dev.id).unwrap_or_default(),
                 alerts,
                 test_runs,

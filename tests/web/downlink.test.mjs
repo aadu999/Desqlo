@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { RemoteSession } from "../../web/session.js";
+import { approvedDownlink, RemoteSession } from "../../web/session.js";
 import { Channel, Kind } from "../../web/protocol.js";
 
 test("network samples are bounded, correlated and reset between sessions", () => {
@@ -47,4 +47,19 @@ test("lost candidate before barrier forces a fresh relay handshake on late switc
   assert.equal(session.directDisabled,true);
   session.cleanupSocket();
   assert.equal(session.directDisabled,true);
+});
+
+test("fleet routes require the active observer's pinned identity", () => {
+  const device = {fingerprint:"alice",online:true,capabilities:["observer"],
+    direct_url:"wss://lab.example/desqlo/downlink"};
+  assert.equal(approvedDownlink(device,"alice"),device.direct_url);
+  assert.equal(approvedDownlink(device,"bob"),null);
+  for (const change of [{online:false},{quarantined:true},{capabilities:["shell"]},
+    {direct_url:"ws://lab.example/desqlo/downlink"},{direct_url:"wss://lab.example/other"},
+    {direct_url:"wss://lab.example/desqlo/downlink?token=x"}]) {
+    assert.equal(approvedDownlink({...device,...change},"alice"),null);
+  }
+  const session = new RemoteSession({directUrl:device.direct_url});
+  session.tryDownlink({url:"wss://other.example/desqlo/downlink",ticket:"a".repeat(43)});
+  assert.equal(session.direct,null);
 });

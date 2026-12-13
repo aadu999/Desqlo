@@ -131,3 +131,83 @@ test("observer downlink carries encrypted replies, falls back and closes on logo
     rmSync(home,{recursive:true,force:true});
   }
 });
+
+test("fleet selects the pinned observer endpoint and rejects a cross-device offer", async ({page}) => {
+  const home = mkdtempSync(join(tmpdir(),"desqlo-routes-"));
+  const server = process.env.DESQLO_E2E_SERVER || fileURLToPath(new URL("../../target/debug/desqlo-server",import.meta.url));
+  const agent = join(dirname(server),"desqlo-agent");
+  const db = ["--db",join(home,"gateway.db")];
+  const password = randomBytes(24).toString("hex");
+  const port = await freePort();
+  const local = "http://127.0.0.1:"+port;
+  const base = "http://localhost:"+port;
+  const env = {...process.env, HOME:home, DESQLO_VIEWER_ORIGIN:base, DESQLO_HOST_PROFILE:"observer"};
+  delete env.DESQLO_DIRECT_URL;
+  delete env.DESQLO_DIRECT_ROUTES;
+  const children = [];
+  const run = (program,args,settings) => {
+    const child = spawn(program,args,{env:settings,stdio:"ignore"});
+    children.push(child);
+    return child;
+  };
+  async function stop(child) {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    const done = once(child,"exit");
+    child.kill();
+    await done;
+  }
+  async function start(settings) {
+    const gateway = run(server,[...db,"serve","--listen","127.0.0.1:"+port,"--rp-origin",base,"--rp-id","localhost"],settings);
+    await expect.poll(()=>fetch(local).then(r=>r.ok).catch(()=>false)).toBe(true);
+    return gateway;
+  }
+  try {
+    execFileSync(server,[...db,"init-admin"],{input:password+"\n"});
+    const bootstrap = await start(env);
+    const devices = [];
+    const ports = new Set([port]);
+    for (const name of ["Atlas","Nova","Mismatch"]) {
+      const token = execFileSync(server,[...db,"add-device","--pair",name]);
+      const config = ["--config",join(home,name+".json")];
+      execFileSync(agent,[...config,"enroll","--server",local,"--token-stdin"],{input:token,env});
+      const fingerprint = execFileSync(agent,[...config,"fingerprint"],{env,encoding:"utf8"}).trim();
+      let target;
+      do { target = await freePort(); } while (ports.has(target));
+      ports.add(target);
+      devices.push({name,config,target,fingerprint,url:"ws://127.0.0.1:"+target+"/desqlo/downlink"});
+    }
+    await stop(bootstrap);
+    const routes = devices.map(({fingerprint,url})=>({fingerprint,url}));
+    await start({...env,DESQLO_DIRECT_ROUTES:JSON.stringify(routes)});
+    for (const d of devices) {
+      run(agent,[...d.config,"run","--headless"],{...env,DESQLO_DIRECT_PORT:String(d.target),
+        DESQLO_DIRECT_URL:d.name==="Mismatch" ? devices[0].url : d.url});
+    }
+    const attempts = [];
+    page.on("websocket",ws=>{
+      if (ws.url().endsWith("/desqlo/downlink")) attempts.push(ws.url());
+    });
+    const response = await page.goto(base);
+    const policy = response.headers()["content-security-policy"];
+    for (const d of devices) {
+      expect(policy).toContain(d.url);
+      expect(await page.content()).not.toContain(d.fingerprint);
+    }
+    expect((await page.request.get(base+"/api/devices")).status()).toBe(401);
+    await page.locator('[name=password]').fill(password);
+    await page.getByRole("button",{name:"Sign in",exact:true}).click();
+    await expect(page.locator(".device-card.online")).toHaveCount(3);
+    for (const d of devices) {
+      const card = page.locator(".device-card").filter({hasText:d.name});
+      await expect(card.locator(".fp")).toHaveAttribute("title",d.fingerprint);
+      await card.getByRole("button",{name:"Connect"}).click();
+      await page.getByRole("button",{name:"Fingerprints match — trust"}).click();
+      await expect(page.locator(".latency")).toHaveText(d.name==="Mismatch" ? /Relay · \d+ ms/ : /Direct ↓ · \d+ ms/);
+      await page.getByRole("button",{name:"Disconnect"}).click();
+    }
+    expect(attempts).toEqual([devices[0].url,devices[1].url]);
+  } finally {
+    for (const child of children.reverse()) await stop(child);
+    rmSync(home,{recursive:true,force:true});
+  }
+});

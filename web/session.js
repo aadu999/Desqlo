@@ -7,6 +7,23 @@ const PING_INTERVAL_MS = 5000;
 const HANDSHAKE_TIMEOUT_MS = 15000;
 const BACKOFF_MS = [1000, 2000, 4000, 8000, 15000, 30000];
 
+// Require the authenticated inventory row to match the locally pinned key.
+// The gateway CSP and the encrypted agent offer independently restrict the URL.
+export function approvedDownlink(device, pinnedFingerprint) {
+  if (!pinnedFingerprint || device.fingerprint !== pinnedFingerprint ||
+      !device.online || device.quarantined || !device.capabilities?.includes("observer") ||
+      typeof device.direct_url !== "string") return null;
+  try {
+    const url = new URL(device.direct_url);
+    if (url.href !== device.direct_url || url.username || url.password ||
+        url.pathname !== "/desqlo/downlink" || url.search || url.hash ||
+        !(url.protocol === "wss:" || (url.protocol === "ws:" && url.hostname === "127.0.0.1"))) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
 function truncateCloseReason(reason) {
   const bytes = new TextEncoder().encode(String(reason ?? ""));
   if (bytes.length <= 123) return String(reason ?? "");
@@ -41,7 +58,7 @@ export class FatalSessionError extends Error {
  *  - "latency" {ms}
  */
 export class RemoteSession extends EventTarget {
-  constructor({ deviceId, pinnedPublicKey, beforeConnect }) {
+  constructor({ deviceId, pinnedPublicKey, beforeConnect, directUrl = null }) {
     super();
     this.deviceId = deviceId;
     this.pinnedPublicKey = pinnedPublicKey;
@@ -56,6 +73,7 @@ export class RemoteSession extends EventTarget {
     this.pingTimer = null;
     this.handshakeTimer = null;
     this.generation = 0;
+    this.directUrl = directUrl;
     this.directDisabled = false;
     this.direct = null;
     this.switched = false;
@@ -301,7 +319,7 @@ export class RemoteSession extends EventTarget {
   }
 
   tryDownlink({url, ticket}) {
-    const allowed = document.querySelector('meta[name="desqlo-downlink"]')?.content;
+    const allowed = this.directUrl ?? document.querySelector('meta[name="desqlo-downlink"]')?.content;
     if (!allowed || url !== allowed || this.directDisabled || this.direct ||
         typeof ticket !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(ticket)) return;
     if (url.startsWith("ws:") && !["localhost","127.0.0.1"].includes(location.hostname)) return;
