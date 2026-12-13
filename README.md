@@ -526,5 +526,6 @@ The wire protocol is specified in [`docs/protocol.md`](docs/protocol.md). See th
 - There is no Windows agent.
 - Desktop control does not work on login or lock screens (GDM, macOS loginwindow).
 - Clipboard support is one-way only: paste-text types text into the remote machine. The remote clipboard is not synced back.
-- The desktop stream is designed for office/IDE/terminal work (up to about 15 fps with adaptive backpressure), not 60 fps video or gaming.
+- The desktop stream targets office, IDE and terminal work. Capture runs at roughly 15 Hz with bursts up to about 60 Hz during interaction or motion. [Adaptive pacing](docs/aether.md#adaptive-screen-pacing) limits queued screen updates when acknowledgements slow down. Actual frame rates depend on the host, content, viewer and network.
+- Hiding the browser tab requests a screen pause. Returning to the Desktop panel requests a fresh image of the selected monitor. The session stays connected until disconnect, expiry or revocation. Use **Disconnect** to end access.
 - There is only a single owner account, with no per-user access control.

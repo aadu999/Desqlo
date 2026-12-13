@@ -1,7 +1,7 @@
 //! Agent runtime: authenticated `/ws/agent` connection, per-viewer E2EE sessions, and the
 //! `Screen` / `Input` / `Shell` / `Files` / `Control` channel multiplexer.
 
-use std::collections::VecDeque;
+use crate::pacing::ScreenWindow;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -39,8 +39,6 @@ const ACTIVE_FRAME_INTERVAL: Duration = Duration::from_millis(16);
 const ACTIVE_BURST_WINDOW: Duration = Duration::from_millis(400);
 /// Maximum tiles upgraded per idle tick from motion JPEG to bit-exact lossless WebP.
 const REFINE_BATCH_TILES: usize = 12;
-const MAX_FRAMES_IN_FLIGHT: usize = 3;
-const ACK_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_PENDING_PACKETS: usize = 128;
 const MAX_VIEWER_PACKET_BYTES: usize = 512 * 1024;
 const MAX_TYPED_TEXT: usize = 64 * 1024;
@@ -974,7 +972,7 @@ async fn handle_packet(
                 packet_kind::FRAME_ACK => packet
                     .parse_meta::<FrameAckMeta>()
                     .ok()
-                    .map(|m| ScreenCmd::Ack(m.frame_id)),
+                    .map(|m| ScreenCmd::Ack(m.frame_id, Instant::now())),
                 _ => None,
             };
             if let Some(cmd) = cmd {
@@ -1199,7 +1197,7 @@ enum ScreenCmd {
     Select(u32),
     Keyframe,
     Stop,
-    Ack(u64),
+    Ack(u64, Instant),
 }
 
 /// The display to stream for a viewer request: `requested` if it exists, otherwise the
@@ -1216,7 +1214,7 @@ fn resolve_display(requested: u32, displays: &[DisplayInfo]) -> Option<u32> {
 struct StreamState {
     encoder: Option<TileEncoder>,
     active: Option<u32>,
-    in_flight: VecDeque<(u64, Instant)>,
+    in_flight: ScreenWindow,
     /// `(display_idx, width, height)` last announced with `DISPLAY_LIST`.
     last_dims: Option<(u32, u32, u32)>,
 }
@@ -1226,7 +1224,7 @@ impl StreamState {
         Self {
             encoder: Some(TileEncoder::new(TILE_SIZE)),
             active: None,
-            in_flight: VecDeque::new(),
+            in_flight: ScreenWindow::new(),
             last_dims: None,
         }
     }
@@ -1235,7 +1233,7 @@ impl StreamState {
     fn select(&mut self, display_idx: u32) {
         self.active = Some(display_idx);
         self.last_dims = None;
-        self.in_flight.clear();
+        self.in_flight = ScreenWindow::new();
         if let Some(e) = self.encoder.as_mut() {
             e.reset();
         }
@@ -1264,17 +1262,9 @@ impl StreamState {
             }
             ScreenCmd::Stop => {
                 self.active = None;
-                self.in_flight.clear();
+                self.in_flight = ScreenWindow::new();
             }
-            ScreenCmd::Ack(frame_id) => {
-                while self
-                    .in_flight
-                    .front()
-                    .is_some_and(|(id, _)| *id <= frame_id)
-                {
-                    self.in_flight.pop_front();
-                }
-            }
+            ScreenCmd::Ack(frame_id, received) => self.in_flight.ack(frame_id, received),
         }
     }
 }
@@ -1343,7 +1333,7 @@ fn report_desktop_lost(
     let _ = status_tx.send(RuntimeEvent::DesktopLost);
 }
 
-/// Streams dirty tiles of the selected display with at most [`MAX_FRAMES_IN_FLIGHT`]
+/// Streams dirty tiles of the selected display with an adaptive byte budget and at most three
 /// un-acknowledged frames (viewer-paced backpressure).
 ///
 /// Capture failures are retried; after [`MAX_CAPTURE_ERRORS`] in a row (or immediately for
@@ -1367,7 +1357,7 @@ async fn run_screen_streamer(
         }
 
         // Block for a command while idle or saturated; otherwise just drain pending ones.
-        let saturated = state.in_flight.len() >= MAX_FRAMES_IN_FLIGHT;
+        let saturated = state.in_flight.full();
         if state.active.is_none() || saturated {
             let wait = if state.active.is_none() {
                 Duration::from_secs(3600)
@@ -1397,17 +1387,11 @@ async fn run_screen_streamer(
             }
             state.apply(cmd, &desktop);
         }
-        if state
-            .in_flight
-            .front()
-            .is_some_and(|(_, t)| t.elapsed() > ACK_TIMEOUT)
-        {
-            state.in_flight.clear();
-        }
+        state.in_flight.expire(Instant::now());
         let Some(display_idx) = state.active else {
             continue;
         };
-        if state.in_flight.len() >= MAX_FRAMES_IN_FLIGHT {
+        if state.in_flight.full() {
             continue;
         }
 
@@ -1526,12 +1510,15 @@ async fn run_screen_streamer(
                     input_focus.note_damage();
                 }
                 next_frame_id += 1;
+                let queued = Instant::now();
+                let mut bytes = 0;
                 for p in pkts {
+                    bytes += 6 + p.meta_json.len() + p.payload.len();
                     if !sender.send(&p).await {
                         return;
                     }
                 }
-                state.in_flight.push_back((fid, Instant::now()));
+                state.in_flight.sent(fid, bytes, queued);
             }
         } else {
             // Baseline Screen channel path.
@@ -1550,6 +1537,8 @@ async fn run_screen_streamer(
 
             if !tiles.is_empty() {
                 input_focus.note_damage();
+                let queued = Instant::now();
+                let mut bytes = 0;
                 for tile in tiles {
                     let Ok(packet) = FramePacket::with_json(
                         Channel::Screen,
@@ -1559,6 +1548,7 @@ async fn run_screen_streamer(
                     ) else {
                         continue;
                     };
+                    bytes += 6 + packet.meta_json.len() + packet.payload.len();
                     if !sender.send(&packet).await {
                         return;
                     }
@@ -1575,7 +1565,7 @@ async fn run_screen_streamer(
                 if !ok {
                     return;
                 }
-                state.in_flight.push_back((frame_id, Instant::now()));
+                state.in_flight.sent(frame_id, bytes, queued);
             }
         }
 
@@ -1996,7 +1986,7 @@ mod tests {
 
         let before = f.calls.load(Ordering::SeqCst);
         *f.mode.lock().unwrap() = Mode::Lost;
-        cmd_tx.try_send(ScreenCmd::Ack(u64::MAX)).unwrap();
+        cmd_tx.try_send(ScreenCmd::Ack(1, Instant::now())).unwrap();
         let event = tokio::time::timeout(Duration::from_secs(2), status_rx.recv())
             .await
             .expect("closed session not reported promptly");

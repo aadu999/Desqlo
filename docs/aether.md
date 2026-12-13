@@ -93,6 +93,30 @@ These restrictions apply to this MCP process. Anyone with owner credentials or c
 | `list_files` / `read_file` / `write_file` | Browse directories and read/write file chunks with the agent OS user's permissions. |
 | `close_session` | Cleanly tear down the active E2EE device session. |
 
+## Adaptive screen pacing
+
+The agent checks each viewer’s outstanding screen data before capturing the next desktop frame. The same policy applies to baseline tiles and negotiated visual cache batches. Waiting before capture preserves the ordering of dependent deltas. The viewer continues to acknowledge completed frames over the existing encrypted channel.
+
+- Start at 512 KiB and allow at most three outstanding frames. Count encoded tile packets including metadata, excluding transport, encryption, frame-end markers and out-of-band repair traffic. This is a soft threshold. A single admitted frame can cross it.
+- Measure from the first packet entering the send path to acknowledgement at the agent. This includes queueing, delivery and rendering. At 180 ms or more, halve the budget down to 128 KiB. Four consecutive acknowledgements at 90 ms or less add 64 KiB up to 2 MiB.
+- Only an outstanding frame ID can release that frame and its predecessors. Expire individual entries three seconds after enqueue completes and return to the minimum budget. Stopping or selecting a display starts a fresh window.
+- When a browser hides the page, the active Desktop panel releases held input and requests a stream stop. On return it reselects the monitor for a fresh baseline. In-flight data can still arrive. This is a bandwidth optimization and does not revoke the session.
+
+### Reproduce the queue simulation
+
+```sh
+cargo test --locked -p desqlo-agent --lib --no-default-features compare_fixed_and_adaptive_queue_delay -- --nocapture
+```
+
+A ten-second deterministic simulation offers one 192 KiB frame every 16 ms to an 8 Mbit/s serial link with 40 ms of return delay.
+
+| Policy | Median enqueue to acknowledgement | Frames acknowledged |
+| --- | ---: | ---: |
+| Three-frame limit alone | 584 ms | 50 |
+| Adaptive byte budget plus three-frame limit | 237 ms | 42 |
+
+The adaptive policy traded throughput for fresher frames. The 4 KiB control case produced identical counts and median times. These simulated values exclude codec costs, encryption overhead, packet loss and network jitter. A high-latency link with spare capacity may also trigger a smaller window. Measure the actual deployment before making latency or throughput guarantees.
+
 ## Visual Cache, Motion & Aether-Fovea Benchmark (`aether-bench`)
 
 Reproduce the `1920×1080` 60-frame ablation benchmark (comparing baseline dirty tiles vs tile cache vs single `CopyRect` motion vs **`AetherFovea`** multi-`CopyRect` + hybrid JPEG/WebP + settled lossless refinement):

@@ -387,6 +387,7 @@ export class DesktopPanel {
     this.displays = [];
     this.activeIdx = 0;
     this.visible = false;
+    this.background = document.hidden;
     this.epoch = 0;
     this.drawChain = Promise.resolve();
     this.heldKeys = new Map();
@@ -487,6 +488,8 @@ export class DesktopPanel {
       this.syncFullscreen(nativeActive || this.cssFullscreen);
     };
     document.addEventListener("fullscreenchange", this.onFullscreenChange);
+    this.onVisibilityChange = () => this.setBackground(document.hidden);
+    document.addEventListener("visibilitychange", this.onVisibilityChange);
   }
 
   /**
@@ -771,7 +774,19 @@ export class DesktopPanel {
   }
 
   get active() {
-    return this.visible && this.session.ready;
+    return this.visible && !this.background && this.session.ready;
+  }
+
+  setBackground(hidden) {
+    if (hidden === this.background) return;
+    // Release held input while the panel is still active. Keep the encrypted
+    // session and selected monitor, then request a fresh baseline on return.
+    if (hidden && this.visible) {
+      this.releaseAll();
+      if (this.session.ready) this.session.send(Channel.Screen, Kind.STREAM_STOP, {});
+    }
+    this.background = hidden;
+    if (!hidden && this.visible) this.startStream();
   }
 
   setDisplays(displays) {
@@ -1343,6 +1358,7 @@ export class DesktopPanel {
     cancelAnimationFrame(this.moveRaf);
     document.body.classList.remove("mobile-fullscreen");
     document.removeEventListener("fullscreenchange", this.onFullscreenChange);
+    document.removeEventListener("visibilitychange", this.onVisibilityChange);
     if (document.fullscreenElement === this.stage) document.exitFullscreen().catch(() => {});
     if (this.visualCache) this.visualCache.reset();
     this.root.remove();

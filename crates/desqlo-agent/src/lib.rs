@@ -12,6 +12,7 @@ pub mod input;
 pub mod keymap;
 pub mod main_thread;
 mod monitor;
+mod pacing;
 pub mod semantic;
 pub mod service;
 pub mod session;
