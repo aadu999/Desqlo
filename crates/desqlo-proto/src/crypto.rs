@@ -301,6 +301,44 @@ pub fn verify_challenge(
         .map_err(|_| ProtoError::InvalidSignature)
 }
 
+/// Countersignature of this device's freshly signed handshake, scoped to one role.
+pub fn verify_operator_proof(
+    key: &VerifyingKey,
+    device: &[u8; 32],
+    ack: &[u8],
+    proof: &[u8],
+) -> bool {
+    let Ok(signature) = Signature::from_slice(proof) else {
+        return false;
+    };
+    let message = [b"desqlo-operator-v1".as_slice(), device, ack].concat();
+    ack.len() == 64 && key.verify_strict(&message, &signature).is_ok()
+}
+
+#[test]
+fn operator_proof_binds_role_device_and_handshake() {
+    let key = SigningKey::from_bytes(&[3; 32]);
+    let pk = key.verifying_key();
+    let message = [b"desqlo-operator-v1".as_slice(), &[4; 32], &[5; 64]].concat();
+    let proof = key.sign(&message).to_bytes();
+    assert!(verify_operator_proof(&pk, &[4; 32], &[5; 64], &proof));
+    assert!(!verify_operator_proof(&pk, &[6; 32], &[5; 64], &proof));
+    assert!(!verify_operator_proof(&pk, &[4; 32], &[6; 64], &proof));
+    assert!(!verify_operator_proof(&pk, &[4; 32], &[5; 64], &[]));
+    assert!(!verify_operator_proof(
+        &pk,
+        &[4; 32],
+        &[5; 64],
+        &key.sign(&[5; 64]).to_bytes()
+    ));
+    assert!(!verify_operator_proof(
+        &SigningKey::from_bytes(&[7; 32]).verifying_key(),
+        &[4; 32],
+        &[5; 64],
+        &proof
+    ));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

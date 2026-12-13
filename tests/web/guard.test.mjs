@@ -37,3 +37,24 @@ test("approval stays pending until the host confirms its decision", () => {
   assert.deepEqual(panel.pendingApprovals, []);
   assert.deepEqual(messages, ["Rejected", "Task resumed."]);
 });
+
+test("workspace readiness waits for encrypted host permissions on each connection", () => {
+  const session = new RemoteSession({});
+  const events = [];
+  session.emit = name => events.push([name, session.observer]);
+  session.sendKeepalives = () => {};
+  for (const observer of [false, true]) {
+    session.state = "handshaking";
+    session.cipher = {};
+    assert.equal(session.ready, false);
+    assert.equal(session.send(Channel.Shell, 1), false);
+    session.dispatchPacket({
+      channel: Channel.Control, kind: Kind.SESSION_INFO,
+      meta: {capabilities: observer ? ["observer"] : ["shell"]},
+    });
+    assert.deepEqual(events.splice(0), [["status", observer], ["info", observer], ["ready", observer]]);
+    assert.equal(session.ready, true);
+    session.cleanupSocket();
+    assert.equal(session.ready, false);
+  }
+});

@@ -51,7 +51,7 @@ Select **+ New task** to create work even with zero devices enrolled. [Delegate 
 
 It is built for a single owner managing their own machines. It is not a multi-tenant service.
 
-> **Upgrade notice** — [Aether Guard](docs/aether-guard.md) defaults to view-only access, including on existing hosts. Shell, files and input require the local setting `DESQLO_HOST_PROFILE=trusted-operator`. This gives every connected client owner-level channels. Keep autonomous agents away from trusted-operator hosts.
+> **Upgrade notice** — [Aether Guard](docs/aether-guard.md) defaults to view-only access, including on existing hosts. Shell, files and input require the local setting `DESQLO_HOST_PROFILE=trusted-operator`. Without a [host-pinned browser key](docs/aether-guard.md#restrict-a-window-to-one-browser), this gives every connected client owner-level channels. Keep autonomous agents away from trusted-operator hosts.
 
 **Engineering team** — [Parallel development in Codex, Copilot, Antigravity and OpenCode](docs/parallel-engineering.md). See the [local fleet policy](docs/aether.md#local-fleet-policy) for the MCP device pinning requirement.
 

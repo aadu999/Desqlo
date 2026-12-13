@@ -168,3 +168,47 @@ export class ViewerHandshake {
     return cipherFromSharedSecret(shared, this.nonce, "viewer");
   }
 }
+
+// Origin-local, per-device signing keys. Never export the private CryptoKey.
+async function operatorKey(device, create) {
+  if (!globalThis.indexedDB) throw new Error("IndexedDB unavailable");
+  const db = await new Promise((resolve, reject) => {
+    const request = indexedDB.open("desqlo-operator", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("keys");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  try {
+    const name = bytesToBase64(device);
+    const pair = await new Promise((resolve, reject) => {
+      const request = db.transaction("keys").objectStore("keys").get(name);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    if (pair || !create) return pair;
+    const fresh = await subtle.generateKey({name:"Ed25519"}, false, ["sign", "verify"]);
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("keys", "readwrite");
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+      tx.objectStore("keys").add(fresh, name);
+    });
+    return fresh;
+  } finally {
+    db.close();
+  }
+}
+
+export async function operatorPin(device) {
+  const pair = await operatorKey(device, true);
+  const raw = await subtle.exportKey("raw", pair.publicKey);
+  return {device: bytesToBase64(device), operator: bytesToBase64(new Uint8Array(raw))};
+}
+
+// Called only after verifying this exact acknowledgement against the local pin.
+export async function operatorProof(device, ack) {
+  const pair = await operatorKey(device, false);
+  if (!pair) return null;
+  const message = concatBytes(textEncoder.encode("desqlo-operator-v1"), device, Uint8Array.from(ack));
+  return new Uint8Array(await subtle.sign("Ed25519", pair.privateKey, message));
+}

@@ -3,7 +3,7 @@ import { askDesqlo, overview } from "./advisor.js";
 // Desqlo SPA entry point: login, devices dashboard, settings, and session workspace.
 
 import { ApiError, api } from "./api.js";
-import { base64ToBytes, fingerprintFromBase64 } from "./crypto.js";
+import { base64ToBytes, fingerprintFromBase64, operatorPin } from "./crypto.js";
 import { DesktopPanel } from "./desktop.js";
 import { commandCenter, deviceFilters, icon } from "./fleet.js";
 import { FilesPanel } from "./files.js";
@@ -357,12 +357,31 @@ async function deviceCard(device) {
             onclick: () => changeQuarantine(device, fp),
           }, device.quarantined ? "Restore access" : "Quarantine")
         : null,
+      pin === "match" && !device.quarantined && h("button", {
+        type:"button", class:"btn btn-sm btn-ghost", onclick: () => showOperatorPin(device),
+      }, "Operator key"),
       connect,
     ),
   );
 }
 
 // ---------------------------------------------------------------- connect flow
+
+async function showOperatorPin(device) {
+  try {
+    const pin = await operatorPin(base64ToBytes(getPin(device.id)));
+    await modal({
+      title: "Browser operator key",
+      body: h("div", {},
+        h("p", {}, "Save this public key record on the destination host. Verify both keys independently before granting timed operator access."),
+        h("textarea", {readonly:true, rows:5, "aria-label":"Operator key record"}, JSON.stringify(pin)),
+        h("p", {class:"muted"}, "This browser profile signs automatically on reconnect. Scripts from this site can use the key. Remove the host record to revoke access.")),
+      actions: [{label:"Done", value:true, kind:"primary"}],
+    });
+  } catch {
+    toast("Could not store this browser key. Check secure storage permissions.");
+  }
+}
 
 async function confirmFingerprint(device, fp) {
   const body = h(
@@ -511,7 +530,7 @@ class Workspace {
       if (enabled && !this.panels[name]) {
         this.panels[name] = create();
         this.panels[name].root.classList.add("hidden");
-        if (this.session.ready) this.panels[name].onSessionReady();
+        if (this.panelsReady) this.panels[name].onSessionReady();
       }
       if (!enabled && this.panels[name]) {
         if (this.activeTab === name) this.activeTab = null;
@@ -551,6 +570,7 @@ class Workspace {
     s.addEventListener("status", (e) => this.onStatus(e.detail));
     s.addEventListener("retry", (e) => this.startCountdown(e.detail));
     s.addEventListener("ready", () => {
+      this.panelsReady = true;
       for (const panel of Object.values(this.panels)) panel.onSessionReady();
     });
     s.addEventListener("quarantined", () => {
@@ -563,6 +583,8 @@ class Workspace {
       if (state.workspace === this) showLogin("Your session ended. Please sign in again.");
     });
     s.addEventListener("lost", () => {
+      this.panelsReady = false;
+      this.accessConfirmed = false;
       for (const panel of Object.values(this.panels)) panel.onSessionLost();
       this.network.close();
       this.latency.hidden = true;
@@ -609,6 +631,7 @@ class Workspace {
   }
 
   onInfo(info) {
+    this.accessConfirmed = true;
     this.operatorUntil = Number.isSafeInteger(info.operator_until) ? new Date(info.operator_until * 1000) : null;
     if (Array.isArray(info.capabilities)) this.capabilities = info.capabilities;
     if (Array.isArray(info.displays)) this.device = { ...this.device, displays: info.displays };
@@ -623,7 +646,7 @@ class Workspace {
     const ready = this.session.state === "ready";
     this.e2eeBadge.className = `e2ee-badge ${ready ? "ok" : "pending"}`;
     this.e2eeBadge.title = this.fp ? `Pinned device fingerprint\n${this.fp}` : "";
-    const access = this.has("observer") ? "View only"
+    const access = !this.accessConfirmed ? "Checking access…" : this.has("observer") ? "View only"
       : this.operatorUntil ? `Operator until ${this.operatorUntil.toLocaleString()}` : "Operator";
     this.e2eeBadge.textContent = ready ? `🔒 End-to-end encrypted · ${access} · fp ${shortFp(this.fp)}` : "Not connected";
   }

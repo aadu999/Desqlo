@@ -1,6 +1,6 @@
 // One viewer WebSocket + one E2EE session, with keepalives and auto-reconnect.
 
-import { ViewerHandshake } from "./crypto.js";
+import { ViewerHandshake, operatorProof } from "./crypto.js";
 import { Channel, Kind, decodeBinaryEnvelope, decodePacket, encodeBinaryEnvelope, encodePacket } from "./protocol.js";
 
 const PING_INTERVAL_MS = 5000;
@@ -165,7 +165,7 @@ export class RemoteSession extends EventTarget {
         }),
       );
       this.handshakeTimer = setTimeout(() => {
-        if (!this.cipher && ws === this.ws) ws.close(4002, "handshake timeout");
+        if (!this.ready && ws === this.ws) ws.close(4002, "handshake timeout");
       }, HANDSHAKE_TIMEOUT_MS);
       this.pingTimer = setInterval(() => this.sendKeepalives(), PING_INTERVAL_MS);
     });
@@ -176,6 +176,10 @@ export class RemoteSession extends EventTarget {
         this.onRelayMessage(event.data, ws, () => {
           sessionLive = true;
         });
+      } else if (this.verifying) {
+        // Older agents may send SESSION_INFO while WebCrypto is still running.
+        if (this.earlyFrame || event.data.byteLength > 512 * 1024) return ws.close(4003, "unexpected early traffic");
+        this.earlyFrame = new Uint8Array(event.data);
       } else {
         this.onEnvelope(new Uint8Array(event.data));
       }
@@ -211,7 +215,8 @@ export class RemoteSession extends EventTarget {
     }
     switch (msg.type) {
       case "HandshakeAck":
-        if (msg.session_id !== this.sessionId || this.cipher) return;
+        if (msg.session_id !== this.sessionId || this.cipher || this.verifying) return;
+        this.verifying = true;
         try {
           const cipher = await this.handshake.complete(this.pinnedPublicKey, msg.agent_eph_pk, msg.signature);
           if (ws !== this.ws) return;
@@ -223,12 +228,23 @@ export class RemoteSession extends EventTarget {
           this.teardown("handshake verification failed");
           return;
         }
-        clearTimeout(this.handshakeTimer);
+        const proof = await operatorProof(this.pinnedPublicKey, msg.signature).catch(() => null);
+        if (ws !== this.ws || ws.readyState !== WebSocket.OPEN) return;
         markLive();
-        this.attempt = 0;
-        this.setStatus("ready", "End-to-end encrypted");
-        this.emit("ready");
-        this.sendKeepalives();
+        // Queue before any status listeners can send application traffic.
+        const negotiated = this.cipher;
+        const frame = encodePacket(Channel.Control, Kind.OPERATOR_PROOF, {}, proof);
+        try {
+          const {seq, ciphertext} = await negotiated.encrypt(frame);
+          if (ws !== this.ws || negotiated !== this.cipher) return;
+          ws.send(encodeBinaryEnvelope(this.sessionId, seq, ciphertext));
+        } catch {
+          ws.close(4003, "operator negotiation failed");
+          return;
+        }
+        this.verifying = false;
+        if (this.earlyFrame) this.onEnvelope(this.earlyFrame);
+        this.earlyFrame = null;
         break;
       case "SessionClosed":
         if (msg.session_id === this.sessionId) {
@@ -300,7 +316,18 @@ export class RemoteSession extends EventTarget {
       } else if (packet.kind === Kind.SESSION_INFO) {
         this.observer = packet.meta?.capabilities?.includes("observer") === true;
         const {direct, ...info} = packet.meta;
+        // Fleet metadata cannot establish permissions. Wait for encrypted host policy.
+        const initial = this.state === "handshaking" && this.cipher;
+        if (initial) {
+          clearTimeout(this.handshakeTimer);
+          this.attempt = 0;
+          this.setStatus("ready", "End-to-end encrypted");
+        }
         this.emit("info", info);
+        if (initial) {
+          this.emit("ready");
+          this.sendKeepalives();
+        }
         if (direct && this.observer) this.tryDownlink(direct);
       }
       return;
@@ -430,6 +457,8 @@ export class RemoteSession extends EventTarget {
     this.pingTimer = null;
     this.handshakeTimer = null;
     this.cipher = null;
+    this.verifying = false;
+    this.earlyFrame = null;
     this.handshake = null;
     this.ws = null;
   }

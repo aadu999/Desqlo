@@ -30,6 +30,7 @@ use crate::tile_encoder::TileEncoder;
 
 pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(25);
 mod direct;
+mod operator;
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(15);
 const OUTBOUND_CAPACITY: usize = 256;
@@ -557,7 +558,13 @@ impl AgentRuntime {
             hostname: self.hostname.clone(),
             status_tx: self.status_tx.clone(),
         };
-        let dispatcher = tokio::spawn(run_dispatcher(ctx, inbound_rx));
+        let dispatcher = tokio::spawn(operator::dispatch(
+            ctx,
+            inbound_rx,
+            self.signing_key.verifying_key().to_bytes(),
+            signature.clone(),
+            std::env::var_os("DESQLO_OPERATOR_KEY_FILE").map(PathBuf::from),
+        ));
 
         let ack = RelayWireMsg::HandshakeAck {
             session_id: session_id.to_string(),
