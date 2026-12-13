@@ -74,8 +74,8 @@ def artwork(parent, page):
 
 
 class Shell:
-    def __init__(self, native):
-        self.root = w = tk.Tk()
+    def __init__(self, native, page=None):
+        self.root = w = tk.Tk(className="Desqlo" + (page or "Setup"))
         w.title("Desqlo · Configuration")
         width, height = min(990, w.winfo_screenwidth()), min(716, w.winfo_screenheight())
         w.geometry(f"{width}x{height}")

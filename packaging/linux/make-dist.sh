@@ -109,8 +109,8 @@ for b in $bins; do
         "$strip_bin" --strip-unneeded "$stage/bin/$b" 2>/dev/null || true
     fi
 done
-install -m 0755 "$here/desqlo-agent-launcher" "$stage/bin/"
-install -m 0644 "$here/one.desqlo.Agent.desktop" "$here/one.desqlo.Console.desktop" \
+install -m 0755 "$here/desqlo-agent-launcher" "$here/desqlo-setup" "$stage/bin/"
+install -m 0644 "$here/one.desqlo.Agent.desktop" "$here/one.desqlo.Console.desktop" "$here/one.desqlo.Server.desktop" \
     "$stage/share/applications/"
 install -m 0644 "$here/one.desqlo.Agent.metainfo.xml" "$stage/share/metainfo/"
 cp -R "$here/icons/hicolor" "$stage/share/icons/"

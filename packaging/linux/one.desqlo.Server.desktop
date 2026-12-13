@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Desqlo Server
+GenericName=Gateway Configuration
+Comment=Start a local Desqlo gateway and pair devices
+Exec=desqlo-server-setup
+TryExec=desqlo-server-setup
+Icon=desqlo-server
+StartupWMClass=Desqloserver
+Terminal=false
+StartupNotify=false
+Categories=Network;RemoteAccess;
+Keywords=desqlo;server;gateway;pairing;setup;

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Installed under role-specific names so the Agent and Server packages can coexist.
+set -eu
+case "${0##*/}" in
+    desqlo-agent-setup) page=Agent; role=agent ;;
+    desqlo-server-setup) page=Server; role=server ;;
+    *) exit 2 ;;
+esac
+bin=$(cd "$(dirname "$0")" && pwd)
+script=$bin/../lib/desqlo-$role-ui/setup_wizard.py
+if ! python3 -B -E -s -c 'import tkinter' 2>/dev/null; then
+    message="Install python3-tk to open Desqlo $page."
+    if command -v notify-send >/dev/null; then notify-send "Desqlo $page" "$message" || true; fi
+    echo "$message" >&2
+    exit 1
+fi
+exec python3 -B -E -s "$script" --native-frame --page "$page" --bin-dir "$bin"

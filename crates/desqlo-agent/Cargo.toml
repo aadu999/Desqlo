@@ -58,10 +58,19 @@ WebSocket so it can be reached from a browser (desktop view and control, shell, 
 end-to-end encrypted. Includes a desktop launcher for enrollment and service control."""
 section = "net"
 priority = "optional"
-depends = "$auto"
+depends = "$auto, python3-tk"
 recommends = "xdg-desktop-portal, xdg-utils, libnotify-bin"
-suggests = "zenity, python3-tk"
+suggests = "zenity, python3-qrcode"
 assets = [
+    ["../../packaging/linux/desqlo-setup", "usr/bin/desqlo-agent-setup", "755"],
+    ["../../scripts/quickstart.py", "usr/lib/desqlo-agent-ui/", "644"],
+    ["../../scripts/setup_wizard.py", "usr/lib/desqlo-agent-ui/", "644"],
+    ["../../scripts/setup_ui.py", "usr/lib/desqlo-agent-ui/", "644"],
+    ["../../scripts/workspaces.py", "usr/lib/desqlo-agent-ui/", "644"],
+    ["../../scripts/freehand_task.py", "usr/lib/desqlo-agent-ui/", "644"],
+    ["../../scripts/tool_setup.py", "usr/lib/desqlo-agent-ui/", "644"],
+    ["../../scripts/virtual-desktop.sh", "usr/lib/desqlo-agent-ui/", "755"],
+    ["../../packaging/linux/icons/hicolor/scalable/apps/desqlo-console.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
     ["target/release/desqlo-agent", "usr/bin/", "755"],
     ["../../scripts/tool_setup.py", "usr/bin/desqlo-tools", "755"],
     ["../../scripts/freehand_task.py", "usr/bin/desqlo-freehand", "755"],

@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=Desqlo Web Console
+Name=Desqlo Command Center
 GenericName=Remote Access Console
 Comment=Open your Desqlo server in the web browser
 Exec=desqlo-agent-launcher --console
 TryExec=desqlo-agent-launcher
-Icon=desqlo
+Icon=desqlo-console
 Terminal=false
 StartupNotify=false
 Categories=Network;RemoteAccess;

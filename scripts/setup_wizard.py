@@ -53,7 +53,8 @@ def run(args):
     from tkinter import ttk, messagebox, simpledialog
     from setup_ui import Shell, BG, TEXT, MINT, row, label, field, button
 
-    ui = Shell(args.native_frame)
+    page_name = getattr(args, "page", None)
+    ui = Shell(args.native_frame, page_name)
     window = ui.root
     folder = Path.home() / ".local/share/desqlo/quickstart"
     db = args.db or folder / "gateway.db"
@@ -196,13 +197,15 @@ def run(args):
         port = field(server_line, "Port", "8090", width=7)
         start_btn = action(server_line, "Start server", gateway_toggle, True)
         start_btn.pack_configure(anchor="s")
+        import webbrowser
+        action(server_line, "Command Center", lambda: webbrowser.open(port_url())).pack_configure(anchor="s")
     status = notice(gateway)
     if args.db:
         status("Pairing only · " + str(db))
     else:
         status("Local only · http://localhost:8090")
         port.bind("<KeyRelease>", lambda e:status("Local only · http://localhost:" + port.get().strip()))
-        hint(gateway, "Closing setup stops this server. Use a managed HTTPS gateway for other computers.")
+        hint(gateway, "This starts a separate user gateway. Closing setup stops it. For an existing system service, open Command Center instead.")
     heading(gateway, "Pair a device")
     hint(gateway, "Create one code for each computer or workspace. Only someone you trust should see it.")
     name = field(row(gateway, (2, 14)), "Device name")
@@ -279,7 +282,7 @@ def run(args):
     observe_btn = action(row(host), "Start view-only agent", observe, True)
     agent_status = notice(host)
 
-    if sys.platform.startswith("linux") and (ROOT / "scripts/virtual-desktop.sh").is_file():
+    if sys.platform.startswith("linux") and Path(__file__).with_name("virtual-desktop.sh").is_file():
         import workspaces as ws
         page = ui.page("Workspaces", "Virtual desktops", "Keep independent Linux desktops running after setup closes. Each needs its own pairing code.")
         workspace_name = tk.StringVar()
@@ -381,7 +384,9 @@ def run(args):
 
         workspace_name.trace_add("write", selection_changed)
         tick()
-    ui.show("Server")
+    if page_name:
+        window.title("Desqlo " + page_name)
+    ui.show(page_name or "Server")
     try:
         window.mainloop()
     finally:
@@ -392,6 +397,7 @@ def run(args):
 if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--page", choices=("Agent", "Server"), help="Initial configuration page")
     parser.add_argument("--native-frame", action="store_true", help="Use system window controls")
     parser.add_argument("--db", type=Path, help="Issue tokens for an existing managed gateway database")
     parser.add_argument("--bin-dir", type=Path, help="Directory of trusted agent and gateway executables")

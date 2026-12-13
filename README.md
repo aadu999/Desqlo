@@ -196,17 +196,27 @@ Check that the verified source commit and tag match your intended release. Stop 
 
 Tagged releases on [GitHub Releases](https://github.com/aadu999/Desqlo/releases) include `.deb` packages and tarballs for Ubuntu 24.04 and 22.04 (x86_64), plus `SHA256SUMS`. Pick the files whose names match your Ubuntu version. On 22.04 only the server and the headless agent are available, because its PipeWire (0.3.48) is too old for the desktop agent.
 
-**Agent (desktop):**
+### Ubuntu app launcher
+
+Press **Super** and search for **Desqlo** after installing. The Ubuntu 24.04 desktop agent and server packages together provide three entries. For Ubuntu 24.04 on Intel or AMD, download the matching v0.3.0 packages from [Releases](https://github.com/aadu999/Desqlo/releases/tag/v0.3.0), verify them, then run this from the download directory.
 
 ```bash
-sudo apt install ./desqlo-agent_*~ubuntu24.04_amd64.deb
+sudo apt install python3-tk ./desqlo-agent_0.3.0-1.ubuntu24.04_amd64.deb ./desqlo-server_0.3.0-1.ubuntu24.04_amd64.deb
 ```
 
-Then open **Desqlo Agent** from the app grid. On first launch it opens a terminal that asks for the server URL and enrollment token, runs `desqlo-agent enroll`, and offers to install the `systemd --user` service. Later launches show the service status and the fingerprint, with a button to start or restart the service. Right-click the icon for *Enroll*, *Show Agent Log*, and *Open Web Console*. **Desqlo Web Console** opens the enrolled server's URL in your browser. Everything it does is also available from the command line (`desqlo-agent-launcher --help`).
+| Launcher | Package | Opens |
+| --- | --- | --- |
+| **Desqlo Agent** | Desktop agent | Graphical enrollment, engineering tools, FreeHand and view-only access |
+| **Desqlo Server** | Server | User-session gateway settings and pairing codes |
+| **Desqlo Command Center** | Desktop agent | Enrolled gateway in your browser, defaulting to `http://localhost:8090` |
+
+The server window starts a personal gateway using the quickstart database. Closing it stops the gateway it started. For an existing managed service, use **Command Center** and keep administering the service separately. If the agent service is already running, use the Agent icon's **Agent Service Status** action. Right-click for enrollment, logs and restart options.
+
+When upgrading from an older per-user archive, rerun its replacement's `install-desktop.sh` as your desktop user. A stale per-user desktop entry can take priority over a new system package. If the app grid has not refreshed, sign out and back in. Launch directly with `desqlo-agent-setup`, `desqlo-server-setup` or `desqlo-agent-launcher --console`. Building binaries with Cargo or running quickstart alone does not register entries. After a release build from source run `./packaging/linux/install-desktop.sh`.
 
 **Agent (headless hosts):** `sudo apt install ./desqlo-agent-headless_*.deb`. It provides the same `desqlo-agent` command without PipeWire/desktop dependencies, and conflicts with `desqlo-agent`.
 
-**Tarball (no root needed):**
+**Tarball (per-user install):** Install Python 3 with Tk first. Extract the matching archive and run the installer without sudo. The archive installer includes graphical setup even when the agent only supports headless sessions.
 
 ```bash
 tar xzf desqlo-<version>-linux-x86_64-ubuntu-24.04.tar.gz

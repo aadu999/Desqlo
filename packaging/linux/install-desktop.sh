@@ -54,21 +54,23 @@ if [ -d "$here/share/applications" ]; then
     src_apps=$here/share/applications
     src_icons=$here/share/icons/hicolor
     src_meta=$here/share/metainfo
-    src_freehand=$here/scripts/freehand_task.py
+    scripts=$here/scripts
+    setup=$here/bin/desqlo-setup
     src_launcher=$here/bin/desqlo-agent-launcher
     [ -z "$bin_src" ] && bin_src=$here/bin
 else
     src_apps=$here
     src_icons=$here/icons/hicolor
     src_meta=$here
-    src_freehand=$here/../../scripts/freehand_task.py
+    scripts=$here/../../scripts
+    setup=$here/desqlo-setup
     src_launcher=$here/desqlo-agent-launcher
     [ -z "$bin_src" ] && bin_src=$(cd "$here/../.." && pwd)/target/release
 fi
 
-desktop_files="one.desqlo.Agent.desktop one.desqlo.Console.desktop"
+desktop_files="one.desqlo.Agent.desktop one.desqlo.Console.desktop one.desqlo.Server.desktop"
 metainfo=one.desqlo.Agent.metainfo.xml
-icon_rel=$(cd "$src_icons" && find . -type f -name 'desqlo.*' | sed 's|^\./||' | sort)
+icon_rel=$(cd "$src_icons" && find . -type f -name 'desqlo*.*' | sed 's|^\./||' | sort)
 
 refresh_caches() {
     if command -v update-desktop-database >/dev/null 2>&1; then
@@ -80,8 +82,16 @@ refresh_caches() {
 }
 
 if [ "$mode" = uninstall ]; then
-    for f in desqlo-agent desqlo-server aether-mcp desqlo-agent-launcher desqlo-freehand desqlo-tools; do
+    for f in desqlo-agent desqlo-server aether-mcp desqlo-agent-launcher desqlo-agent-setup desqlo-server-setup desqlo-freehand desqlo-tools; do
         rm -f "$bindir/$f"
+    done
+    for role in server agent; do
+        ui="$bindir/../lib/desqlo-$role-ui"
+        for module in quickstart setup_wizard setup_ui workspaces freehand_task tool_setup; do
+            rm -f "$ui/$module.py"
+        done
+        rm -f "$ui/virtual-desktop.sh"
+        rmdir "$ui" 2>/dev/null || true
     done
     for f in $desktop_files; do rm -f "$datadir/applications/$f"; done
     rm -f "$datadir/metainfo/$metainfo"
@@ -118,16 +128,27 @@ if [ "$binaries" = 1 ]; then
         exit 1
     fi
 fi
-install -m 0755 "$(dirname "$src_freehand")/tool_setup.py" "$bindir/desqlo-tools"
-install -m 0755 "$src_freehand" "$bindir/desqlo-freehand"
+for role in agent server; do
+    ui="$bindir/../lib/desqlo-$role-ui"
+    mkdir -p "$ui"
+    for module in quickstart setup_wizard setup_ui workspaces freehand_task tool_setup; do
+        install -m 0644 "$scripts/$module.py" "$ui/"
+    done
+    if [ -f "$scripts/virtual-desktop.sh" ] && [ "$headless" = 0 ]; then
+        install -m 0755 "$scripts/virtual-desktop.sh" "$ui/"
+    fi
+    install -m 0755 "$setup" "$bindir/desqlo-$role-setup"
+done
+install -m 0755 "$scripts/tool_setup.py" "$bindir/desqlo-tools"
+install -m 0755 "$scripts/freehand_task.py" "$bindir/desqlo-freehand"
 install -m 0755 "$src_launcher" "$bindir/desqlo-agent-launcher"
 
 # Point the entries at the installed launcher so they work even if $bindir is not on PATH.
-launcher=desqlo-agent-launcher
-case $bindir in *[!A-Za-z0-9_./+-]*) ;; *) launcher=$bindir/desqlo-agent-launcher ;; esac
+launcher=desqlo-
+case $bindir in *[!A-Za-z0-9_./+-]*) ;; *) launcher=$bindir/desqlo- ;; esac
 for f in $desktop_files; do
-    sed -e "s|^Exec=desqlo-agent-launcher|Exec=$launcher|" \
-        -e "s|^TryExec=desqlo-agent-launcher|TryExec=$launcher|" \
+    sed -e "s|^Exec=desqlo-|Exec=$launcher|" \
+        -e "s|^TryExec=desqlo-|TryExec=$launcher|" \
         "$src_apps/$f" >"$datadir/applications/$f.tmp"
     chmod 0644 "$datadir/applications/$f.tmp"
     mv -f "$datadir/applications/$f.tmp" "$datadir/applications/$f"
@@ -146,4 +167,4 @@ if [ "$system" = 0 ] && [ -z "$prefix" ] && command -v systemctl >/dev/null 2>&1
     echo "The agent service is running; restart it to use the new binary:"
     echo "  systemctl --user restart desqlo-agent.service"
 fi
-echo "Open 'Desqlo Agent' from the app grid to enroll this computer, or run desqlo-agent-launcher."
+echo "Open Desqlo Agent, Desqlo Server or Desqlo Command Center from the app grid."
