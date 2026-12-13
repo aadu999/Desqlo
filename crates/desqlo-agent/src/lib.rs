@@ -25,6 +25,7 @@ pub use capture::{
     probe_desktop_backends, probe_desktop_backends_with,
 };
 pub use config::AgentConfig;
+pub use discovery::local_inventory;
 pub use enroll::enroll_agent;
 pub use files::FilesHandler;
 pub use input::{InputBackend, InputEvent, MouseButton};

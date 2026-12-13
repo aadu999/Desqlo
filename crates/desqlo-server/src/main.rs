@@ -30,8 +30,16 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             init_admin(&db, &username, &pw).await?;
             println!("Initialized admin user '{username}'.");
         }
-        Commands::AddDevice { label } => {
-            let token = add_device(&db, &label).await?;
+        Commands::AddDevice { label, pair } => {
+            let token = if pair {
+                let label = label.trim();
+                if label.is_empty() || label.len() > 80 || label.chars().any(char::is_control) {
+                    return Err("Use a device label within 80 bytes".into());
+                }
+                db.create_pairing_token(label).await?
+            } else {
+                add_device(&db, &label).await?
+            };
             println!("{token}");
         }
         Commands::AddDelegate { name, role } => {

@@ -79,8 +79,8 @@ DB="$T/desqlo.db"
 
 echo "==> initializing server database in $T"
 "$SERVER" --db "$DB" init-admin --username admin --password "$PASSWORD" >/dev/null
-TOKEN="$("$SERVER" --db "$DB" add-device "$LABEL" | tail -n 1 | tr -d '[:space:]')"
-[[ "$TOKEN" == DESQLO_ENROLL_* ]] || { echo "error: unexpected enrollment token: $TOKEN" >&2; exit 1; }
+TOKEN="$("$SERVER" --db "$DB" add-device --pair "$LABEL" | tail -n 1 | tr -d '[:space:]')"
+[[ "$TOKEN" == DESQLO_ENROLL_* ]] || { echo "error: unexpected enrollment token format" >&2; exit 1; }
 
 echo "==> starting desqlo-server on 127.0.0.1:$PORT"
 DESQLO_FLEET_EVENTS=1 DESQLO_RP_ID=localhost DESQLO_RP_ORIGIN="http://localhost:$PORT" \
@@ -94,7 +94,12 @@ done
 curl -fsS -o /dev/null "http://127.0.0.1:$PORT/" || { echo "error: server did not come up" >&2; exit 1; }
 
 echo "==> enrolling agent"
-ENROLL_OUT="$(HOME="$T/home" "$AGENT" --config "$T/agent.json" enroll --server "http://127.0.0.1:$PORT" --token "$TOKEN" --name e2e-host)"
+ENROLL_OUT="$(printf %s "$TOKEN" | HOME="$T/home" "$AGENT" --config "$T/agent.json" enroll --server "http://127.0.0.1:$PORT" --token-stdin --name e2e-host)"
+if printf %s "$TOKEN" | HOME="$T/home" "$AGENT" --config "$T/replay.json" enroll --server "http://127.0.0.1:$PORT" --token-stdin 2>/dev/null; then
+  echo "Pairing token reused" >&2
+  exit 1
+fi
+unset TOKEN
 echo "$ENROLL_OUT"
 FINGERPRINT="$(printf '%s\n' "$ENROLL_OUT" | grep -Eo '([0-9a-f]{2}:){31}[0-9a-f]{2}' | head -n 1)"
 [[ -n "$FINGERPRINT" ]] || { echo "error: no fingerprint in enroll output" >&2; exit 1; }
@@ -145,6 +150,7 @@ if [[ "$STATUS" == 0 ]]; then
 import sqlite3
 import sys
 with sqlite3.connect(sys.argv[1]) as db:
+    assert db.execute("SELECT expires_at-created_at,used_at IS NOT NULL FROM enroll_tokens").fetchall() == [(300,1)]
     episodes = db.execute("SELECT opened,cleared FROM fleet_incidents WHERE alert=?",
                           ('{"failed":"smoke"}',)).fetchall()
 if len(episodes) != 1 or episodes[0][1] is None or episodes[0][1] < episodes[0][0]:

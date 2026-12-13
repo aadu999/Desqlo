@@ -15,6 +15,10 @@ pub fn inventory() -> Vec<String> {
     if std::env::var("DESQLO_DISCOVER_AGENTS").as_deref() != Ok("1") {
         return Vec::new();
     }
+    local_inventory()
+}
+
+pub fn local_inventory() -> Vec<String> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     scan(
         std::env::split_paths(&path)

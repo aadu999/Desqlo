@@ -30,6 +30,9 @@ pub enum Commands {
     AddDevice {
         /// Human-readable label for the device (e.g. "workstation", "macbook").
         label: String,
+        /// Issue a five-minute token for interactive pairing.
+        #[arg(long)]
+        pair: bool,
     },
     /// Issue or rotate a named delegate's inbox credential, valid for 24 hours.
     AddDelegate {

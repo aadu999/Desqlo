@@ -25,8 +25,11 @@ enum Command {
         #[arg(long)]
         server: String,
         /// Single-use token from `desqlo-server add-device <label>`.
-        #[arg(long)]
-        token: String,
+        #[arg(long, required_unless_present = "token_stdin")]
+        token: Option<String>,
+        /// Read a pairing token from a pipe without placing it on the command line.
+        #[arg(long, conflicts_with = "token")]
+        token_stdin: bool,
         /// Hostname to report (defaults to the system hostname).
         #[arg(long)]
         name: Option<String>,
@@ -34,6 +37,8 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Preview supported local launchers and desktop build support without contacting a server.
+    Inspect,
     /// Run the agent in the foreground.
     Run {
         /// Disable the display while retaining local profile restrictions.
@@ -77,6 +82,7 @@ fn real_main() -> Result<()> {
         Command::Enroll {
             server,
             token,
+            token_stdin,
             name,
             force,
         } => {
@@ -86,6 +92,17 @@ fn real_main() -> Result<()> {
                     config_path.display()
                 );
             }
+            let token = if token_stdin {
+                use std::io::{IsTerminal, Read};
+                let stdin = std::io::stdin();
+                anyhow::ensure!(!stdin.is_terminal(), "Supply a token using a private pipe");
+                let mut line = String::new();
+                stdin.lock().take(129).read_to_string(&mut line)?;
+                anyhow::ensure!(line.len() <= 128, "Pairing input too long");
+                line
+            } else {
+                token.context("Missing enrollment token")?
+            };
             let enrollment = enroll_agent(&server, &token, name.as_deref())?;
             enrollment.config.save(&config_path)?;
             println!(
@@ -96,6 +113,16 @@ fn real_main() -> Result<()> {
             println!();
             println!("Device fingerprint (verify in the browser on first connect):");
             println!("  {}", enrollment.fingerprint);
+        }
+        Command::Inspect => {
+            let tools: Vec<_> = desqlo_agent::local_inventory()
+                .into_iter()
+                .filter_map(|s| s.strip_prefix("agent-cli:").map(str::to_owned))
+                .collect();
+            println!(
+                "{}",
+                serde_json::json!({"desktop":cfg!(feature="desktop"),"launchers":tools})
+            );
         }
         Command::Run {
             headless,

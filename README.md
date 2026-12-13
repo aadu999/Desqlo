@@ -2,6 +2,8 @@
 
 Desqlo is a self-hosted remote access & agentic computing platform written in Rust. One small server (`desqlo-server`) runs behind a Cloudflare Tunnel or any TLS reverse proxy, serving an embedded browser UI and relaying opaque end-to-end encrypted (`X25519 + Ed25519 + HKDF-SHA256 + AES-256-GCM`) frames. Agents (`desqlo-agent`) on Ubuntu/Linux, macOS, and Raspberry Pi (`arm64` & `armhf`) connect over outbound WebSockets—so both humans in a browser and AI agents via `aether-mcp` can connect to enrolled machines.
 
+[Graphical setup](#graphical-setup-and-pairing) · [Monitor-off access](#can-i-turn-off-the-monitor) · [Verify a release](#verify-a-release)
+
 ## Local setup
 
 On Linux or macOS, run this from a trusted checkout with Python 3, Rust and a C toolchain. See [build prerequisites](#prerequisites) for platform packages.
@@ -128,6 +130,34 @@ Workspace layout:
 - **No external calls**: the server, agent, and web UI only talk to each other.
 
 What the server *can* see: device metadata (label, hostname, OS, monitors, capabilities), online status, when sessions start and end, and the sizes of encrypted frames. Because the server also delivers the web UI's JavaScript, a compromised server could serve modified code to the browser. Protect the server host accordingly.
+
+## Graphical setup and pairing
+
+Use a [verified release archive](#verify-a-release) containing the wizard, or build both binaries from the same checkout. Install Python 3 with Tk and the optional `qrcode` package. On Ubuntu or Debian use `sudo apt install python3-tk python3-qrcode`. Open a terminal in the extracted folder and run
+
+```sh
+python3 scripts/setup_wizard.py
+```
+
+1. **Gateway** starts the local console at `http://localhost:8090`. Set an admin password, sign in and register a security key. For an existing gateway run the wizard on the gateway machine with `--db /path/to/gateway.db` as the database owner. This mode only issues codes for the existing database.
+2. Enter a device name and create a pairing code. Keep the screen private. Each code grants one enrollment for five minutes. Generating a replacement or closing the window leaves the previous code valid until used or expired.
+3. On the destination, open **Add this computer**. Verify the gateway address independently. Use a trusted HTTPS origin for another machine. The local gateway only accepts loopback connections. Focus the token field, scan with a keyboard-style QR reader or paste the token privately, then confirm enrollment. The QR contains only the token. Anyone with it can race to enroll. Never send it to an online decoder or a chat.
+4. Compare the displayed fingerprint on first connection. **Detect local agent tools** previews supported launchers locally. Select the reporting checkbox before starting the agent to share those names. The agent refreshes discovery about once per minute. [Discovery limitations](docs/workers.md#find-agent-tools) apply.
+5. **Start view-only agent** shares the screen when capture is available. Close the window to stop the processes it launched. Existing services are independent. Stop any previous agent instance before using this mode.
+
+![The host wizard with local launcher discovery and sharing turned off](docs/images/setup.png)
+
+Use `--bin-dir /trusted/bin` to choose the binary directory. By default the wizard checks the bundle, the checkout's release build, the quickstart install and PATH. Without the QR package, the private text token still works. For CLI automation use `desqlo-server add-device --pair LABEL` and supply the token on a private pipe to `desqlo-agent enroll --server https://gateway.example.org --token-stdin`. Run `desqlo-agent inspect` for a local JSON preview of build support and detected tools. It does not test capture permission.
+
+## Verify a release
+
+The tagged release workflow signs GitHub build provenance for each Debian package, tarball and checksum list. Use a current GitHub CLI with attestation support on the downloaded file **before** extracting or installing it. Substitute the actual asset path.
+
+```sh
+gh attestation verify ./downloaded-asset.tar.gz --repo aadu999/Desqlo --signer-workflow aadu999/Desqlo/.github/workflows/release.yml
+```
+
+Check that the verified source commit and tag match your intended release. Stop if verification fails. Older assets may lack attestations. This verifies the GitHub workflow and artifact digest. It does not provide Apple notarization, an APT repository signature or an independent code audit.
 
 ## Install on Ubuntu
 
@@ -306,6 +336,21 @@ The agent config is a JSON file with `0600` permissions. It holds the private ke
 - Linux: `~/.config/desqlo-agent/config.json`
 - macOS: `~/Library/Application Support/desqlo-agent/config.json`
 - Override with `--config <path>` or `DESQLO_AGENT_CONFIG`.
+
+### Can I turn off the monitor?
+
+The agent can keep streaming while the computer is awake and its operating system still exposes an active capture source. A powered-off monitor may remain connected, or it may disappear from the display list. Sleep suspends the connection. Some lock screens pause sharing, including GNOME. Desqlo does not bypass login, screen locks or capture consent.
+
+For the **existing desktop**, test switching the monitor off while viewing it remotely. If the OS drops the display, a compatible HDMI or DisplayPort display emulator can keep a display attached. Check which display is selected. Closing a laptop lid may still suspend the computer.
+
+For a **separate Linux desktop** without a monitor, use a dedicated unprivileged account, the desktop agent build and a separate enrollment. Avoid running another agent or Xfce session as that user. From a desktop-enabled archive on Ubuntu or Debian:
+
+```sh
+sudo apt install xvfb xauth dbus-daemon xfce4
+DESQLO_AGENT_BIN="$PWD/bin/desqlo-agent" scripts/virtual-desktop.sh 1600x900
+```
+
+For an installed agent on PATH omit the environment variable. Choose 1280x720, 1600x900 (default) or 1920x1080. Keep the foreground process running. The launcher uses an authenticated Xvfb screen with TCP disabled, a fresh session bus and Xfce. It forces the observer profile. Stop with Ctrl+C. This session shows its own applications. It cannot mirror a disconnected desktop, wake a sleeping computer or display firmware screens. X11 applications under the same account can access one another's windows. Use a VM for stronger isolation. A headless agent binary or `run --headless` disables capture even when a virtual screen exists.
 
 ### Platform notes
 

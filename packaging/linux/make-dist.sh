@@ -119,6 +119,11 @@ install -m 0644 "$here/deb/server/sysusers.conf" "$stage/share/desqlo/systemd/de
 install -m 0644 "$here/deb/server/tmpfiles.conf" "$stage/share/desqlo/systemd/desqlo-server.tmpfiles.conf"
 install -m 0755 "$here/install-desktop.sh" "$stage/"
 install -m 0644 README.md "$stage/"
+mkdir -p "$stage/scripts"
+install -m 0644 scripts/quickstart.py scripts/setup_wizard.py "$stage/scripts/"
+if [ "$headless_only" != 1 ]; then
+    install -m 0755 scripts/virtual-desktop.sh "$stage/scripts/"
+fi
 for f in LICENSE*; do [ -f "$f" ] && install -m 0644 "$f" "$stage/"; done
 find "$stage" -type d -exec chmod 0755 {} +
 find "$stage/share" -type f -exec chmod 0644 {} +

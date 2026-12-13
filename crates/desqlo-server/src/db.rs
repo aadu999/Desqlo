@@ -542,8 +542,16 @@ impl Database {
     }
 
     pub async fn create_enroll_token(&self, label: &str) -> Result<String, DbError> {
+        self.issue_enrollment(label, ENROLL_TOKEN_TTL_SECS).await
+    }
+
+    pub async fn create_pairing_token(&self, label: &str) -> Result<String, DbError> {
+        self.issue_enrollment(label, 300).await
+    }
+
+    async fn issue_enrollment(&self, label: &str, ttl: i64) -> Result<String, DbError> {
         let now = unix_now_secs();
-        let expires_at = now.saturating_add(ENROLL_TOKEN_TTL_SECS);
+        let expires_at = now.saturating_add(ttl);
         let secret = generate_token_hex(24)?;
         let token = format!("DESQLO_ENROLL_{secret}");
 

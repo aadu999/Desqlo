@@ -17,7 +17,7 @@ def private(path):
         raise SystemExit(f"Expected a private, non-symlink path owned by you: {path}")
 
 
-def initialize(server, folder):
+def initialize(server, folder, prompt=None):
     db = folder / "gateway.db"
     if db.exists() or db.is_symlink():
         private(db)
@@ -27,10 +27,11 @@ def initialize(server, folder):
     print("Create the local admin password (12+ characters).")
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
-        password = getpass.getpass()
+        prompt = prompt or getpass.getpass
+        password = prompt("Password: ")
         if len(password) < 12 or any(c in password for c in "\r\n\0"):
             raise SystemExit("Use at least 12 characters on one line.")
-        if password != getpass.getpass("Confirm password: "):
+        if password != prompt("Confirm password: "):
             raise SystemExit("Passwords did not match.")
     # Publish only a successfully initialized DB. A concurrent first run cannot reset it.
     with tempfile.TemporaryDirectory(dir=folder) as temp:
@@ -59,6 +60,9 @@ def main():
         parser.error("Use Linux or macOS and a port between 1024 and 65535.")
     os.umask(0o077)
     folder = Path.home() / ".local/share/desqlo/quickstart"
+    bundled = ROOT / "bin/desqlo-server"
+    if args.server is None and bundled.is_file():
+        args.server = bundled
     server = args.server.resolve() if args.server else folder / "bin/desqlo-server"
     if folder.exists() or folder.is_symlink():
         private(folder)
