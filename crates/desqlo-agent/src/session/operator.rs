@@ -87,6 +87,7 @@ pub(super) async fn dispatch(
         return run_dispatcher(ctx, inbound).await;
     };
 
+    ctx.workspace = workspace::Workspace::local();
     let sender = ctx.sender.clone();
     let revoked = async {
         loop {

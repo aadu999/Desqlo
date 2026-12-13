@@ -11,7 +11,7 @@ import { AetherPanel } from "./aether.js";
 import { clearPin, getPin, pinStatus, setPin } from "./pins.js";
 import { approvedDownlink, FatalSessionError, NeedsUserAction, RemoteSession } from "./session.js";
 import { taskBoard } from "./tasks.js";
-import { ShellPanel } from "./terminal.js";
+import { AgentWorkspace, ShellPanel } from "./terminal.js";
 import { clear, confirmModal, formatRelative, h, modal, toast } from "./ui.js";
 import { enrollSecurityKey, isWebAuthnAvailable, loginWithSecurityKey, performStepUp } from "./webauthn.js";
 
@@ -521,12 +521,15 @@ class Workspace {
     const wanted = [
       ["desktop", "🖥 Desktop", () => new DesktopPanel(ctx)],
       ["shell", "⌨ Shell", () => new ShellPanel(ctx)],
+      ["agents", "Agents", () => new AgentWorkspace(ctx, this.agentTools)],
       ["files", "📁 Files", () => new FilesPanel(ctx)],
       ["aether", "🤖 Aether", () => new AetherPanel(ctx)],
     ];
     const tabs = [];
     for (const [name, label, create] of wanted) {
-      const enabled = name === "aether" || this.has(name);
+      const enabled = name === "agents"
+        ? this.has("shell") && !this.has("observer") && this.agentTools?.length
+        : name === "aether" || this.has(name);
       if (enabled && !this.panels[name]) {
         this.panels[name] = create();
         this.panels[name].root.classList.add("hidden");
@@ -584,6 +587,8 @@ class Workspace {
     });
     s.addEventListener("lost", () => {
       this.panelsReady = false;
+      this.agentTools = [];
+      if (this.panels.agents) this.syncPanels();
       this.accessConfirmed = false;
       for (const panel of Object.values(this.panels)) panel.onSessionLost();
       this.network.close();
@@ -620,6 +625,7 @@ class Workspace {
       this.panels.desktop.handleVisualCachePacket(packet);
       return;
     }
+    if (packet.channel === 3) this.panels.agents?.handlePacket(packet);
     const target = {
       1: this.panels.desktop,
       3: this.panels.shell,
@@ -631,6 +637,7 @@ class Workspace {
   }
 
   onInfo(info) {
+    this.agentTools = Array.isArray(info.agent_tools) ? info.agent_tools : [];
     this.accessConfirmed = true;
     this.operatorUntil = Number.isSafeInteger(info.operator_until) ? new Date(info.operator_until * 1000) : null;
     if (Array.isArray(info.capabilities)) this.capabilities = info.capabilities;

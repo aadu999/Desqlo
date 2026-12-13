@@ -61,6 +61,7 @@ It is built for a single owner managing their own machines. It is not a multi-te
 
 - **[Parallel AI analysis and independent review](docs/model-workflows.md)** lets you assign text tasks by role, monitor progress and wait for up to eight results before a separate reviewer starts.
 
+- **[Agent Workspace](docs/agent-workspace.md)** lets a verified operator start coding CLIs in a configured project, send messages, switch between live terminals and resume saved conversations from the browser. Works on headless hosts.
 - **[Agent discovery and isolated checks](docs/workers.md)** lets you search enrolled PCs by detected CLI and route unattended offline checks to ready workers with a locally pinned image. Both are opt-in.
 
 - **Device quarantine** disconnects live viewers and blocks the device key across enrollments on the same relay. Restore access from the dashboard after verification.
@@ -457,9 +458,14 @@ WebAuthn requires HTTPS (or `localhost`). `DESQLO_RP_ID` must be the hostname in
   - **Paste text** types the text (up to 64 KiB) into the focused remote window.
   - **Fullscreen** also requests a keyboard lock where the browser supports it, so more system shortcuts reach the remote machine.
   - Click the canvas to give it keyboard focus.
+- **Agents** opens [host-configured coding tools](docs/agent-workspace.md) in separate interactive sessions. Use **Resume latest** to ask a tool to restore its own history.
 - **Shell** tab: interactive terminal, with Copy/Paste buttons, Ctrl+Shift+V to paste, and a button to open a new shell.
 - **Files** tab: browse (starts in the home directory), upload with the button or by drag and drop, download, create folders, rename, and delete.
 - **Aether** tab: inspect live host `StateRevision`, `Provenance`, windows, and bounded AT-SPI accessibility elements, view recent agent actions, or click **✋ Take Over Control** (`HUMAN_TAKEOVER`) to revoke any active agent input lease immediately.
+
+![Agents tab with two synthetic CLI sessions](docs/images/agent-workspace.png)
+
+*Browser test with stand-in Codex and OpenCode launchers.*
 
 | Devices & Pinning | Desktop & Monitor HUD |
 |---|---|

@@ -31,6 +31,7 @@ use crate::tile_encoder::TileEncoder;
 pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(25);
 mod direct;
 mod operator;
+mod workspace;
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(15);
 const OUTBOUND_CAPACITY: usize = 256;
@@ -551,6 +552,7 @@ impl AgentRuntime {
         let sender = SessionSender::new(session_id, send, out);
         let (inbound_tx, inbound_rx) = mpsc::channel(MAX_PENDING_PACKETS);
         let ctx = SessionContext {
+            workspace: None,
             deadline: self.deadline,
             profile: self.profile,
             sender: sender.clone(),
@@ -746,6 +748,7 @@ impl Drop for ActiveSession {
 }
 
 struct SessionContext {
+    workspace: Option<workspace::Workspace>,
     deadline: Option<OperatorDeadline>,
     profile: HostProfile,
     sender: SessionSender,
@@ -881,6 +884,7 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::Receiver<FramePa
             json!({
                 "hostname": ctx.hostname,
                 "direct": offer,
+                "agent_tools": ctx.workspace.as_ref().map(workspace::Workspace::tools),
                 "operator_until": ctx.deadline.map(|deadline| deadline.unix_secs),
                 "os": local_os(),
                 "capabilities": caps,
@@ -1137,6 +1141,10 @@ async fn emit_visual_keyframe(
 
 async fn handle_shell(ctx: &SessionContext, shells: &mut ShellManager, packet: FramePacket) {
     let result = match packet.kind {
+        packet_kind::AGENT_OPEN => match packet.parse_meta::<workspace::Open>() {
+            Ok(m) => workspace::launch(ctx, shells, &m).map_err(|e| (m.shell_id, e)),
+            Err(_) => return,
+        },
         packet_kind::SHELL_OPEN => match packet.parse_meta::<ShellOpenMeta>() {
             Ok(m) => shells
                 .open(&m.shell_id, m.cols, m.rows)
@@ -1173,6 +1181,15 @@ async fn handle_shell(ctx: &SessionContext, shells: &mut ShellManager, packet: F
             msg,
         ) {
             ctx.sender.send(&p).await;
+        }
+        if packet.kind == packet_kind::AGENT_OPEN {
+            ctx.sender
+                .send_json(
+                    Channel::Shell,
+                    packet_kind::SHELL_EXIT,
+                    json!({"shell_id":shell_id,"code":null}),
+                )
+                .await;
         }
     }
 }
@@ -2058,6 +2075,7 @@ mod tests {
         let (sender, mut rx, mut recv) = test_sender(256);
         let (status_tx, _status_rx) = mpsc::unbounded_channel();
         let ctx = SessionContext {
+            workspace: None,
             deadline: None,
             profile: HostProfile::TrustedOperator,
             sender: sender.clone(),

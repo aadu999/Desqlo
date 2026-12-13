@@ -44,6 +44,20 @@ impl ShellManager {
 
     /// Spawns the user's login shell in a new PTY of `cols`×`rows`.
     pub fn open(&mut self, shell_id: &str, cols: u16, rows: u16) -> Result<()> {
+        let mut cmd = CommandBuilder::new_default_prog();
+        if let Some(home) = dirs::home_dir() {
+            cmd.cwd(home);
+        }
+        self.open_command(shell_id, cols, rows, cmd)
+    }
+
+    pub(crate) fn open_command(
+        &mut self,
+        shell_id: &str,
+        cols: u16,
+        rows: u16,
+        mut cmd: CommandBuilder,
+    ) -> Result<()> {
         if shell_id.is_empty() || shell_id.len() > 64 {
             return Err(anyhow!("invalid shell_id"));
         }
@@ -58,12 +72,8 @@ impl ShellManager {
             .openpty(pty_size(cols, rows))
             .context("opening PTY")?;
 
-        let mut cmd = CommandBuilder::new_default_prog();
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
-        if let Some(home) = dirs::home_dir() {
-            cmd.cwd(home);
-        }
         let child = pair.slave.spawn_command(cmd).context("spawning shell")?;
         drop(pair.slave);
 

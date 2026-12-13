@@ -108,6 +108,7 @@ pub mod packet_kind {
     pub const SHELL_RESIZE: u8 = 3;
     pub const SHELL_CLOSE: u8 = 4;
     pub const SHELL_EXIT: u8 = 5;
+    pub const AGENT_OPEN: u8 = 6;
 
     // Files channel (4)
     pub const FILE_LIST_DIR: u8 = 1;

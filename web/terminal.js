@@ -340,7 +340,8 @@ export class TerminalView {
 
 /** Shell tab controller: owns one remote PTY per E2EE session. */
 export class ShellPanel {
-  constructor({ container, session, toast }) {
+  constructor({ container, session, toast, agent = null }) {
+    this.agent = agent;
     this.session = session;
     this.toast = toast;
     this.shellId = null;
@@ -351,7 +352,7 @@ export class ShellPanel {
     this.newShellBtn = h("button", { class: "btn btn-sm btn-primary hidden", type: "button", onclick: () => this.openShell(true) }, "New shell");
     const pasteBtn = h("button", { class: "btn btn-sm", type: "button", title: "Paste from clipboard (Ctrl+Shift+V)", onclick: () => this.pasteFromClipboard() }, "Paste");
     const copyBtn = h("button", { class: "btn btn-sm", type: "button", title: "Copy selection (Ctrl+Shift+C)", onclick: () => this.view.copySelection() }, "Copy");
-    const toolbar = h("div", { class: "toolbar" }, h("span", { class: "toolbar-title" }, "Shell"), this.status, h("span", { class: "spacer" }), copyBtn, pasteBtn, this.newShellBtn);
+    const toolbar = h("div", { class: "toolbar" }, h("span", { class: "toolbar-title" }, agent?.tool || "Shell"), this.status, h("span", { class: "spacer" }), copyBtn, pasteBtn, this.newShellBtn);
     const host = h("div", { class: "term-host" });
     const mobileKeys = h(
       "div",
@@ -389,7 +390,7 @@ export class ShellPanel {
     this.visible = true;
     requestAnimationFrame(() => {
       this.view.fit();
-      if (!this.shellId && this.session.ready && (this.wantShell || !this.started)) this.openShell(false);
+      if (!this.agent && !this.shellId && this.session.ready && (this.wantShell || !this.started)) this.openShell(false);
       this.view.focus();
     });
   }
@@ -399,6 +400,7 @@ export class ShellPanel {
   }
 
   onSessionReady() {
+    if (this.agent) return;
     if (this.wantShell || (this.visible && !this.started)) {
       if (this.started) this.view.writeText("\r\n\x1b[2m[reconnected — starting a new shell]\x1b[0m\r\n");
       this.openShell(false);
@@ -422,7 +424,8 @@ export class ShellPanel {
     this.shellId = `sh-${crypto.randomUUID()}`;
     this.started = true;
     this.wantShell = true;
-    this.session.send(Channel.Shell, Kind.SHELL_OPEN, { shell_id: this.shellId, cols, rows });
+    const kind = this.agent ? Kind.AGENT_OPEN : Kind.SHELL_OPEN;
+    this.session.send(Channel.Shell, kind, { shell_id: this.shellId, cols, rows, ...this.agent });
     this.newShellBtn.classList.add("hidden");
     this.setStatus(`${cols}×${rows}`);
     this.view.focus();
@@ -462,7 +465,7 @@ export class ShellPanel {
       this.view.writeText(`\r\n\x1b[0m\x1b[2m[process exited${code}]\x1b[0m\r\n`);
       this.shellId = null;
       this.wantShell = false;
-      this.newShellBtn.classList.remove("hidden");
+      if (!this.agent) this.newShellBtn.classList.remove("hidden");
       this.setStatus("Exited");
     }
   }
@@ -471,6 +474,100 @@ export class ShellPanel {
     if (this.shellId && this.session.ready) this.session.send(Channel.Shell, Kind.SHELL_CLOSE, { shell_id: this.shellId });
     this.shellId = null;
     this.view.destroy();
+    this.root.remove();
+  }
+}
+
+// One interactive PTY per selected CLI. No automatic launches or retries.
+export class AgentWorkspace {
+  constructor(ctx, tools) {
+    this.ctx = ctx;
+    this.sessions = new Map();
+    this.picker = h("select", {class:"input", "aria-label":"Coding agent"},
+      tools.map(tool => h("option", {value:tool}, tool)));
+    this.start = h("button", {class:"btn btn-sm btn-primary", onclick:()=>this.launch(false)}, "Start new");
+    this.resume = h("button", {class:"btn btn-sm", onclick:()=>this.launch(true)}, "Resume latest");
+    this.picker.onchange = () => this.update();
+    this.switcher = h("div", {class:"agent-switcher", role:"group", "aria-label":"Open agents"});
+    this.stage = h("div", {class:"panel-host"});
+    this.empty = h("div", {class:"agent-empty"},
+      h("strong", {}, "Choose a coding agent"),
+      h("p", {}, "Start a conversation or resume the CLI’s latest saved session on this host."),
+      h("p", {class:"muted"}, "Tools run as the host account. Disconnecting closes their terminals."));
+    this.root = h("div", {class:"panel agent-workspace"},
+      h("div", {class:"toolbar"}, this.picker, this.start, this.resume), this.switcher, this.empty, this.stage);
+    ctx.container.append(this.root);
+    this.update();
+  }
+
+  update() {
+    const occupied = this.sessions.has(this.picker.value);
+    this.start.disabled = this.resume.disabled = occupied || !this.ctx.session.ready;
+    this.empty.hidden = this.sessions.size > 0;
+    this.stage.classList.toggle("hidden", !this.sessions.size);
+    this.switcher.replaceChildren(...Array.from(this.sessions, ([tool, panel]) =>
+      h("button", {class:"btn btn-sm", "aria-pressed":String(tool === this.active),
+        onclick:()=>this.select(tool)}, tool, panel.shellId ? "" : " · Exited")));
+  }
+
+  launch(resume) {
+    const tool = this.picker.value;
+    if (!tool || !this.ctx.session.ready || this.sessions.has(tool)) return;
+    const panel = new ShellPanel({...this.ctx, container:this.stage, agent:{tool, resume}});
+    const input = h("input", {class:"input", "aria-label":"Message " + tool,
+      placeholder:"Message " + tool, autocomplete:"off", maxlength:4096});
+    const send = h("button", {class:"btn btn-primary btn-sm", type:"submit"}, "Send");
+    const close = h("button", {class:"btn btn-sm", type:"button", onclick:()=>this.close(tool)}, "Close session");
+    panel.root.append(h("form", {class:"toolbar agent-compose", onsubmit:event=>{
+      event.preventDefault();
+      if (!panel.shellId || !input.value.trim()) return;
+      if (/[\x00-\x1f\x7f]/.test(input.value)) return this.ctx.toast("Use a single line of plain text.");
+      panel.sendData(input.value + "\r");
+      input.value = "";
+      input.focus();
+    }}, input, send, close));
+    this.sessions.set(tool, panel);
+    this.select(tool);
+    panel.openShell(false);
+    this.update();
+  }
+
+  select(tool) {
+    this.active = tool;
+    this.picker.value = tool;
+    for (const [name, panel] of this.sessions) {
+      panel.root.classList.toggle("hidden", tool !== name);
+      if (name === tool) panel.show();
+      else panel.hide();
+    }
+    this.update();
+  }
+
+  close(tool) {
+    this.sessions.get(tool)?.destroy();
+    this.sessions.delete(tool);
+    if (this.sessions.size) this.select(this.sessions.keys().next().value);
+    else this.update();
+  }
+
+  handlePacket(packet) {
+    for (const panel of this.sessions.values()) {
+      if (!panel.shellId || panel.shellId !== packet.meta?.shell_id) continue;
+      panel.handlePacket(packet);
+      if (!panel.shellId) {
+        for (const el of panel.root.querySelectorAll(".agent-compose input, [type=submit]")) el.disabled = true;
+        this.update();
+      }
+    }
+  }
+
+  show() { this.sessions.get(this.active)?.show(); }
+  hide() { this.sessions.get(this.active)?.hide(); }
+  onSessionReady() { this.update(); }
+  onSessionLost() { this.destroy(); }
+  destroy() {
+    for (const panel of this.sessions.values()) panel.destroy();
+    this.sessions.clear();
     this.root.remove();
   }
 }

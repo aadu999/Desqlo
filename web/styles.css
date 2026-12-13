@@ -782,3 +782,13 @@ body.mobile-fullscreen .desktop-stage.fullscreen {
   .ws-title { flex-wrap: wrap; }
   .ws-title .e2ee-badge { max-width: 100%; }
 }
+
+/* Host-authorized coding sessions */
+.tabs { overflow-x: auto; }
+.agent-workspace select { width: auto; min-width: 9rem; }
+.agent-empty { margin: auto; max-width: 32rem; padding: 24px; text-align: center; }
+.agent-empty strong { font-size: 1.25rem; }
+.agent-switcher { display: flex; gap: 6px; overflow-x: auto; flex-shrink: 0; }
+.agent-switcher:not(:empty) { padding: 8px 12px; }
+.agent-switcher [aria-pressed=true] { color: var(--text); border-color: var(--accent); }
+.agent-compose input { flex: 1; min-width: 9rem; }

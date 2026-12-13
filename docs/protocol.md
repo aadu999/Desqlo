@@ -140,6 +140,9 @@ Coordinates are in captured-frame pixels of the given display.
 | 3    | SHELL_RESIZE | v→a | `{"shell_id": str, "cols": u16, "rows": u16}`                 |
 | 4    | SHELL_CLOSE  | v→a | `{"shell_id": str}`                                           |
 | 5    | SHELL_EXIT   | a→v | `{"shell_id": str, "code": i32 \| null}`                       |
+| 6 | AGENT_OPEN | v→a | `{"shell_id": str, "cols": u16, "rows": u16, "tool": str, "resume": bool}` |
+
+The [Agent Workspace](agent-workspace.md) uses the encrypted SESSION_INFO field `agent_tools` (array of launcher names or null). Only a timed, verified operator receives configured names. The host resolves each name from its fixed catalog and local launcher directory. It chooses the project and resume arguments. Extra metadata fields are rejected. The PTY uses the existing shell data, resize, exit and close packets.
 
 ### Files (4)
 

@@ -22,7 +22,7 @@ async function freePort() {
   return port;
 }
 
-test("host requires the pinned browser and revokes active operator access", async ({page}) => {
+test("pinned browser runs concurrent coding sessions and loses access on revocation", async ({page}) => {
   const home = mkdtempSync(join(tmpdir(),"desqlo-pin-"));
   const server = process.env.DESQLO_E2E_SERVER || fileURLToPath(new URL("../../target/debug/desqlo-server",import.meta.url));
   const agent = join(dirname(server),"desqlo-agent");
@@ -34,7 +34,14 @@ test("host requires the pinned browser and revokes active operator access", asyn
   const pin = join(home, "pin.json");
   let gateway, host;
   try {
-    const env = {...process.env, HOME:home, DESQLO_HOST_PROFILE:"trusted-operator",
+    // Stand-in interactive CLIs with no credentials, network or model calls.
+    for (const name of ["codex","opencode"]) {
+      writeFileSync(join(home,name), [
+        "#!/bin/sh", "echo "+name+"-started [$*]",
+        'while IFS= read -r line; do echo "' + name + '-reply $line"; done',
+      ].join("\n"),{mode:0o700});
+    }
+    const env = {...process.env, HOME:home, DESQLO_AGENT_BIN_DIR:home, DESQLO_AGENT_WORKSPACE:home, DESQLO_HOST_PROFILE:"trusted-operator",
       DESQLO_OPERATOR_KEY_FILE:pin, DESQLO_OPERATOR_UNTIL:String(Math.floor(Date.now()/1000)+300)};
     execFileSync(server,[...db,"init-admin"],{input:password+"\n"});
     const token = execFileSync(server,[...db,"add-device","--pair","Lab"]);
@@ -70,9 +77,35 @@ test("host requires the pinned browser and revokes active operator access", asyn
     await reconnect();
     await expect(badge).toContainText("Operator until");
     await expect(page.locator('[data-tab="shell"]')).toBeVisible();
+    const agents = page.locator('[data-tab="agents"]');
+    await agents.click();
+    const work = page.locator(".agent-workspace");
+    const output = work.locator(".term-screen:visible");
+    await expect(work.locator(".term-screen")).toHaveCount(0);
+    await work.getByRole("button",{name:"Start new"}).click();
+    await expect(output).toContainText("codex-started []");
+    await work.getByLabel("Message codex").fill("hello");
+    await work.getByRole("button",{name:"Send",exact:true}).click();
+    await expect(output).toContainText("codex-reply hello");
+    await work.getByLabel("Coding agent").selectOption("opencode");
+    await work.getByRole("button",{name:"Resume latest"}).click();
+    await expect(output).toContainText("opencode-started [--continue]");
+    await work.getByRole("button",{name:"codex",exact:true}).click();
+    await expect(output).toContainText("codex-reply hello");
+    await expect(output).not.toContainText("opencode");
+    if (process.env.DESQLO_DOCS_CAPTURE === "1") {
+      await page.setViewportSize({width:960,height:540});
+      await work.screenshot({path:fileURLToPath(new URL("../../docs/images/agent-workspace.png",import.meta.url))});
+    }
+    await page.setViewportSize({width:390,height:760});
+    await expect(work.getByLabel("Message codex")).toBeVisible();
+    await work.getByRole("button",{name:"Close session"}).click();
+    await expect(output).toContainText("opencode-started");
     rmSync(pin);
     await expect(badge).toContainText("View only");
     await expect(page.locator('[data-tab="shell"]')).toHaveCount(0);
+
+    await expect(agents).toHaveCount(0);
 
     // The same gateway login and device pin cannot substitute for the private key.
     await disconnect.click();
