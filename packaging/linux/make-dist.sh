@@ -152,6 +152,13 @@ if [ "$deb" = 1 ]; then
             cargo deb $deb_args -p aether-mcp --output "$out"
         fi
     }
+    # GitHub replaces tildes in asset names. Match those names before hashing
+    # and attesting the packages, preserving the Debian version inside.
+    for package in "$out"/*_"$deb_version-$revision"_*.deb; do
+        [ -f "$package" ] || continue
+        filename=$(printf '%s' "${package##*/}" | tr '~' '.')
+        mv -f "$package" "$out/$filename"
+    done
 fi
 
 (
