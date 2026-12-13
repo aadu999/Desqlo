@@ -6,6 +6,8 @@
 #                                     enrolled: show status, offer to start/restart the service
 #   desqlo-agent-launcher --enroll    run the interactive enroll prompt (opens a terminal if needed)
 #   desqlo-agent-launcher --restart   (re)start the per-user service
+#   desqlo-agent-launcher --tools    scan and install engineering tools
+#   desqlo-agent-launcher --freehand configure supervised FreeHand handoff
 #   desqlo-agent-launcher --logs      follow the service log in a terminal
 #   desqlo-agent-launcher --console   open the web console in the default browser
 #
@@ -158,6 +160,28 @@ open_console() {
     xdg-open "$url" >/dev/null 2>&1 &
 }
 
+setup_local() {
+    dir=$(dirname "$self")
+    mode=$1
+    shift
+    helper="$dir/desqlo-$mode"
+    case $mode in
+        tools) source_name=tool_setup.py ;;
+        freehand) source_name=freehand_task.py ;;
+    esac
+    if [ ! -f "$helper" ]; then
+        case $dir in
+            */packaging/linux) helper="$dir/../../scripts/$source_name" ;;
+            *) helper="$dir/../scripts/$source_name" ;;
+        esac
+    fi
+    if [ ! -f "$helper" ] || ! python3 -c 'import tkinter' 2>/dev/null; then
+        notify "Tool setup unavailable" "Install the Desqlo desktop package, Python 3 and python3-tk."
+        return 1
+    fi
+    python3 "$helper" "$@"
+}
+
 show_status() {
     state=$(service_state)
     fp=$("$AGENT" --config "$CONFIG" fingerprint 2>/dev/null || echo "unavailable")
@@ -177,12 +201,16 @@ Fingerprint: $fp"
         tmo=""
         command -v timeout >/dev/null 2>&1 && tmo="timeout 300"
         choice=$($tmo notify-send --app-name="$APP" --icon=desqlo \
-            --action=service="$action" --action=console="Open web console" \
+            --action=tools="Engineering tools" --action=freehand="Set up FreeHand" --action=service="$action" --action=console="Open web console" \
             "Desqlo agent" "$body" 2>/dev/null) || true
     elif command -v zenity >/dev/null 2>&1; then
         if out=$(zenity --question --title="$APP" --text="$body" \
-            --ok-label="$action" --cancel-label="Close" --extra-button="Open web console" 2>/dev/null); then
+            --ok-label="$action" --cancel-label="Close" --extra-button="Open web console" --extra-button="Set up FreeHand" --extra-button="Engineering tools" 2>/dev/null); then
             choice=service
+        elif [ "$out" = "Engineering tools" ]; then
+            choice=tools
+        elif [ "$out" = "Set up FreeHand" ]; then
+            choice=freehand
         elif [ "$out" = "Open web console" ]; then
             choice=console
         fi
@@ -192,6 +220,8 @@ Fingerprint: $fp"
     case $choice in
         service) restart_service ;;
         console) open_console ;;
+        freehand) setup_local freehand --setup ;;
+        tools) setup_local tools ;;
     esac
 }
 
@@ -203,6 +233,8 @@ case ${1:-} in
     --restart) restart_service ;;
     --logs) in_terminal journalctl --user -u "$UNIT" -f -n 200 ;;
     --console) open_console ;;
+    --freehand) setup_local freehand --setup ;;
+    --tools) setup_local tools ;;
     "")
         if ! is_enrolled; then
             if [ -t 0 ] && [ -t 1 ]; then enroll_tty; else in_terminal "$self" --enroll-tty; fi
@@ -212,7 +244,7 @@ case ${1:-} in
         ;;
     -h | --help) sed -n '2,13p' "$self" | sed 's/^# \{0,1\}//' ;;
     *)
-        echo "usage: $(basename "$self") [--enroll|--restart|--logs|--console|--help]" >&2
+        echo "usage: $(basename "$self") [--enroll|--restart|--logs|--console|--freehand|--tools|--help]" >&2
         exit 2
         ;;
 esac

@@ -70,7 +70,7 @@ Use `failed` instead of `completed` with a reason if work could not finish. Refr
 [Microsoft FreeHand](https://github.com/microsoft/FreeHand) runs model-selected commands with the permissions of its process. **It has no built-in sandbox.** Desqlo does not run it automatically on the gateway or on a remote desktop.
 
 1. Prepare a disposable, separate VM with only a clean project copy, a low-privilege user, resource limits, restricted network access and the necessary model-provider configuration. Keep the controller, delegate token, host mounts and production credentials out of the VM. The adapter does not provision or verify isolation.
-2. Install and configure FreeHand following its upstream guide. Copy only the claimed task JSON and the trusted adapter into the VM. A task bundle contains untrusted text. Review the queue state and compare the content against the owner request before starting. The file has no independent signature or live revocation check.
+2. Use [Agent → Engineering tools and Set up FreeHand](engineering-tools.md) inside the VM or install and configure FreeHand following its upstream guide. Copy only the claimed task JSON and the trusted adapter into the VM. A task bundle contains untrusted text. Review the queue state and compare the content against the owner request before starting. The file has no independent signature or live revocation check.
 3. From the intended workspace inside the VM, run
 
 ```sh

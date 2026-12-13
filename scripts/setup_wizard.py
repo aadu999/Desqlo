@@ -263,6 +263,17 @@ def run(args):
     share_box.pack(side="left")
     preview = notice(host)
     preview("Local preview only. Sharing is optional.")
+    def setup_freehand():
+        import freehand_task
+        freehand_task.setup(window)
+
+    def setup_tools():
+        import tool_setup
+        tool_setup.setup(window)
+
+    engineering = row(host)
+    action(engineering, "Engineering tools", setup_tools)
+    action(engineering, "Set up FreeHand", setup_freehand)
     heading(host, "View-only session")
     hint(host, "Already paired? Start here. The owner can see your screen when capture is available. Closing setup stops this agent.")
     observe_btn = action(row(host), "Start view-only agent", observe, True)

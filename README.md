@@ -155,6 +155,16 @@ Drag the top bar to move the borderless window. Use Ctrl+1 for Server, Ctrl+2 fo
 
 Use `--bin-dir /trusted/bin` to choose the binary directory. By default the wizard checks the bundle, the checkout's release build, the quickstart install and PATH. Without the QR package, the private text token still works. For CLI automation use `desqlo-server add-device --pair LABEL` and supply the token on a private pipe to `desqlo-agent enroll --server https://gateway.example.org --token-stdin`. Run `desqlo-agent inspect` for a local JSON preview of build support and detected tools. It does not test capture permission.
 
+### Set up engineering tools and FreeHand
+
+Open **Agent → Engineering tools**. Select a project for local recommendations, select a missing tool and choose **Review install**. The list includes Microsoft TokenEconomizer plugins for detected compatible clients. Use **Agent → Set up FreeHand** in a separate disposable VM to save its launcher and project folder for reviewed tasks.
+
+| Local scan and installer | FreeHand task settings |
+| --- | --- |
+| ![Engineering tools with a sample inventory](docs/images/engineering-tools.png) | ![FreeHand setup with sample paths](docs/images/freehand-setup.png) |
+
+[Supported tools, installation scope and verification](docs/engineering-tools.md)
+
 ### Persistent Linux workspaces
 
 Use **Workspaces** to start a separate desktop without a physical monitor. The host must stay awake. This does not unlock or mirror the physical desktop. Use a desktop-enabled Linux bundle with Xvfb, xauth, D-Bus and Xfce. On Debian or Ubuntu install them with `sudo apt install xvfb xauth dbus-daemon xfce4 xfce4-terminal`.

@@ -120,7 +120,7 @@ install -m 0644 "$here/deb/server/tmpfiles.conf" "$stage/share/desqlo/systemd/de
 install -m 0755 "$here/install-desktop.sh" "$stage/"
 install -m 0644 README.md "$stage/"
 mkdir -p "$stage/scripts"
-install -m 0644 scripts/quickstart.py scripts/setup_wizard.py scripts/workspaces.py scripts/setup_ui.py "$stage/scripts/"
+install -m 0644 scripts/tool_setup.py scripts/freehand_task.py scripts/quickstart.py scripts/setup_wizard.py scripts/workspaces.py scripts/setup_ui.py "$stage/scripts/"
 if [ "$headless_only" != 1 ]; then
     install -m 0755 scripts/virtual-desktop.sh "$stage/scripts/"
 fi

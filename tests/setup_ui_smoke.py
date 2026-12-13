@@ -7,11 +7,12 @@ import sys
 import tempfile
 import time
 import tkinter as tk
-from tkinter import messagebox, simpledialog, ttk
+from tkinter import messagebox, simpledialog, ttk, filedialog
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import setup_wizard
+import freehand_task
 
 
 def walk(widget):
@@ -29,7 +30,7 @@ def exercise(window):
     widgets = list(walk(window))
 
     def press(title):
-        next(w for w in widgets if isinstance(w, (tk.Button, ttk.Button))
+        next(w for w in walk(window) if isinstance(w, (tk.Button, ttk.Button))
              and w.cget("text").endswith(title)).invoke()
         window.update()
         assert not errors, errors
@@ -63,8 +64,41 @@ def exercise(window):
     assert any(w.cget("text").startswith("Compare on first connection") for w in widgets
                if isinstance(w, tk.Label))
     press("Detect local tools")
-    press("Server")
     press("Stop server")
+    press("Engineering tools")
+    tree = next(w for w in walk(window) if isinstance(w, ttk.Treeview))
+    assert "freehand" in tree.get_children()
+    tree.selection_set("freehand")
+    window.update()
+    messagebox.askokcancel = lambda *a, **kw: False
+    press("Review install")
+    press("Done")
+    tool = Path.home() / "freehand"
+    tool.write_text("#!/bin/sh\ntouch launched\n")
+    tool.chmod(0o700)
+    project = Path.home() / "sample project"
+    project.mkdir()
+    os.environ["PATH"] = str(Path.home()) + os.pathsep + os.environ["PATH"]
+    press("Set up FreeHand")
+    press("Detect FreeHand")
+    popup = next(w for w in walk(window) if isinstance(w, tk.Toplevel))
+    exe, folder, cmd = [w for w in walk(popup) if isinstance(w, ttk.Entry)]
+    assert exe.get() == str(tool)
+    folder.insert(0, str(project))
+    press("Save settings")
+    assert freehand_task.read_profile() == (str(tool), str(project))
+    filedialog.askopenfilename = lambda **kw: "/inbox/Example task.json"
+    press("Choose task")
+    assert cmd.get().endswith("--configured '/inbox/Example task.json'")
+    press("Done")
+    press("Set up FreeHand")
+    popup = next(w for w in walk(window) if isinstance(w, tk.Toplevel))
+    assert [w.get() for w in walk(popup) if isinstance(w, ttk.Entry)][:2] == [str(tool), str(project)]
+    press("Forget settings")
+    assert not freehand_task.profile_path().exists()
+    assert not (project / "launched").exists()
+    press("Done")
+    press("Server")
     window.destroy()
 
 

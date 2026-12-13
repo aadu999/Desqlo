@@ -54,12 +54,14 @@ if [ -d "$here/share/applications" ]; then
     src_apps=$here/share/applications
     src_icons=$here/share/icons/hicolor
     src_meta=$here/share/metainfo
+    src_freehand=$here/scripts/freehand_task.py
     src_launcher=$here/bin/desqlo-agent-launcher
     [ -z "$bin_src" ] && bin_src=$here/bin
 else
     src_apps=$here
     src_icons=$here/icons/hicolor
     src_meta=$here
+    src_freehand=$here/../../scripts/freehand_task.py
     src_launcher=$here/desqlo-agent-launcher
     [ -z "$bin_src" ] && bin_src=$(cd "$here/../.." && pwd)/target/release
 fi
@@ -78,7 +80,7 @@ refresh_caches() {
 }
 
 if [ "$mode" = uninstall ]; then
-    for f in desqlo-agent desqlo-server aether-mcp desqlo-agent-launcher; do
+    for f in desqlo-agent desqlo-server aether-mcp desqlo-agent-launcher desqlo-freehand desqlo-tools; do
         rm -f "$bindir/$f"
     done
     for f in $desktop_files; do rm -f "$datadir/applications/$f"; done
@@ -116,6 +118,8 @@ if [ "$binaries" = 1 ]; then
         exit 1
     fi
 fi
+install -m 0755 "$(dirname "$src_freehand")/tool_setup.py" "$bindir/desqlo-tools"
+install -m 0755 "$src_freehand" "$bindir/desqlo-freehand"
 install -m 0755 "$src_launcher" "$bindir/desqlo-agent-launcher"
 
 # Point the entries at the installed launcher so they work even if $bindir is not on PATH.
