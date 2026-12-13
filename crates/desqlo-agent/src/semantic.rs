@@ -3,7 +3,7 @@
 //! On Linux desktop builds (`feature = "desktop"`), queries AT-SPI (`org.a11y.Bus`)
 //! under a 350 ms wall-clock budget and bounds app/child enumeration so slow accessibility
 //! trees never stall the encrypted session dispatcher. Falls back cleanly to
-//! `Provenance::Degraded` on headless hosts, macOS, or timed-out sessions.
+//! `Provenance::Degraded` on headless hosts or timed-out sessions. Mac operator desktops use native APIs.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -33,6 +33,11 @@ impl ObservedEnvironment {
 }
 
 pub trait SemanticObserver: Send + Sync {
+    /// Only the operator desktop implementation supplies a process inventory.
+    fn processes(&self) -> Pin<Box<dyn Future<Output = Option<serde_json::Value>> + Send + '_>> {
+        Box::pin(async { None })
+    }
+
     fn observe(&self) -> Pin<Box<dyn Future<Output = ObservedEnvironment> + Send + '_>>;
 }
 
@@ -228,4 +233,23 @@ mod linux_atspi {
             provenance: Provenance::Accessibility,
         })
     }
+}
+
+#[cfg(all(feature = "desktop", target_os = "macos"))]
+mod macos;
+
+#[cfg(all(feature = "desktop", any(target_os = "macos", target_os = "linux")))]
+mod processes;
+
+/// Keep native window labels on Mac and process inventory on both platforms scoped to operators.
+pub(crate) fn session_observer(_operator_desktop: bool) -> std::sync::Arc<dyn SemanticObserver> {
+    #[cfg(all(feature = "desktop", any(target_os = "macos", target_os = "linux")))]
+    if _operator_desktop {
+        #[cfg(target_os = "macos")]
+        let observer = macos::MacObserver;
+        #[cfg(target_os = "linux")]
+        let observer = SystemSemanticObserver;
+        return std::sync::Arc::new(processes::OperatorObserver(observer));
+    }
+    std::sync::Arc::new(SystemSemanticObserver)
 }

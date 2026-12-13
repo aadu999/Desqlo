@@ -14,7 +14,7 @@ import { clearPin, getPin, pinStatus, setPin } from "./pins.js";
 import { approvedDownlink, FatalSessionError, NeedsUserAction, RemoteSession } from "./session.js";
 import { taskBoard } from "./tasks.js";
 import { AgentWorkspace, ShellPanel } from "./terminal.js";
-import { clear, confirmModal, formatRelative, h, modal, toast } from "./ui.js";
+import { clear, promptModal, confirmModal, formatRelative, h, modal, toast } from "./ui.js";
 import { enrollSecurityKey, isWebAuthnAvailable, loginWithSecurityKey, performStepUp } from "./webauthn.js";
 
 const DEVICE_POLL_MS = 5000;
@@ -179,7 +179,9 @@ function showDashboard() {
   const banner = h("div", { class: "banner-stack" });
   const grid = h("div", { class: "device-grid" }, h("div", { class: "empty" }, "Loading devices…"));
   const filters = deviceFilters(grid);
-  const tasks = taskBoard(ensureStepUp);
+  const tasks = taskBoard(ensureStepUp,
+    () => fleet.filter(d => d.online && !d.quarantined && pinStatus(d) !== "mismatch"),
+    (device, prompt) => connectDevice(device, false, prompt));
   let fleet = [];
   const center = commandCenter(filters.reset, tasks.investigate, data=>askDesqlo(ensureStepUp,data,tasks.fromAdvice),incident=>recoveryLog(ensureStepUp,tasks,incident));
   center.root.querySelector(".fleet-actions").prepend(tasks.root);
@@ -419,7 +421,7 @@ async function ensureStepUp() {
   await performStepUp();
 }
 
-async function connectDevice(device, configure = false) {
+async function connectDevice(device, configure = false, prompt = null) {
   const status = pinStatus(device);
   if (status === "mismatch") return resetPin(device);
   let pinned = getPin(device.id);
@@ -438,13 +440,14 @@ async function connectDevice(device, configure = false) {
   }
   const directUrl = approvedDownlink(device, await deviceFingerprint(pinned));
   leaveViews();
-  state.workspace = new Workspace(device, pinned, directUrl, configure === true);
+  state.workspace = new Workspace(device, pinned, directUrl, configure === true, prompt);
 }
 
 // ---------------------------------------------------------------- workspace
 
 class Workspace {
-  constructor(device, pinnedB64, directUrl, configure) {
+  constructor(device, pinnedB64, directUrl, configure, prompt) {
+    this.pendingPrompt = prompt;
     this.configure = configure;
     this.device = device;
     this.pinnedB64 = pinnedB64;
@@ -523,11 +526,13 @@ class Workspace {
   }
 
   syncPanels() {
-    const ctx = { container: this.panelHost, session: this.session, toast };
+    const ctx = { container: this.panelHost, session: this.session, toast,
+      onTaskOutput: (status, text) => this.panels.aether?.taskOutput(status, text),
+      onActivity: (message, busy) => this.panels.aether?.activity(message, busy) };
     const wanted = [
       ["desktop", "🖥 Desktop", () => new DesktopPanel(ctx)],
       ["shell", "⌨ Shell", () => new ShellPanel(ctx)],
-      ["environment", "Environment", () => new EnvironmentPanel(ctx)],
+      ["environment", "Environment", () => new EnvironmentPanel({...ctx, onActivity:(message,busy=false)=>ctx.onActivity(message,busy)})],
       ["agents", "Agents", () => new AgentWorkspace(ctx, this.agentTools)],
       ["files", "📁 Files", () => new FilesPanel(ctx)],
       ["aether", "🤖 Aether", () => new AetherPanel(ctx)],
@@ -643,6 +648,7 @@ class Workspace {
     if (packet.channel === 3) this.panels.agents?.handlePacket(packet);
     const target = {
       1: this.panels.desktop,
+      2: this.panels.desktop,
       3: this.panels.shell,
       4: this.panels.files,
       6: this.panels.aether,
@@ -659,6 +665,50 @@ class Workspace {
     if (Array.isArray(info.capabilities)) this.capabilities = info.capabilities;
     if (Array.isArray(info.displays)) this.device = { ...this.device, displays: info.displays };
     this.syncPanels();
+    const {aether, agents, environment} = this.panels;
+    const canRun = info.codex_tasks === true && agents && this.agentTools.includes("codex");
+    const run = async (value = "") => {
+      if (agents.sessions.has("codex")) {
+        this.selectTab("agents");
+        agents.select("codex");
+        toast("Close the existing Codex session before starting another task.", "info");
+        return;
+      }
+      const prompt = await promptModal("Review task on " + this.device.label, {
+        label:"Codex runs in the host project with its normal approvals. The prompt can appear in process arguments and go to the model provider. Keep secrets out.",
+        multiline:true, value, placeholder:"Describe the task and what to verify", confirmLabel:"Start Codex task",
+      });
+      if (!prompt?.trim() || this.panels.agents !== agents || !this.session.ready || agents.sessions.has("codex")) return;
+      if (new TextEncoder().encode(prompt).length > 8192 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(prompt)) {
+        toast("Use plain text up to 8 KiB.");
+        return;
+      }
+      this.selectTab("agents");
+      agents.picker.value = "codex";
+      agents.launch(false, prompt);
+    };
+    const controls = aether.taskControls;
+    controls.replaceChildren();
+    if (canRun) {
+      controls.append(h("button",{class:"btn btn-primary btn-sm",onclick:()=>run()},"Start task"),
+        h("button",{class:"btn btn-sm",onclick:()=>{
+          this.selectTab("agents");
+          if (agents.sessions.has("codex")) agents.select("codex");
+        }},"Open agents"));
+    } else {
+      controls.append(h("button",{class:"btn btn-sm",disabled:true},"Start task"),
+        h("small",{class:"muted"},this.has("observer")
+        ? "Starting tasks requires operator access." : "To start tasks, configure a host Codex workspace and a pinned operator."));
+    }
+    if (environment) controls.append(h("button",{class:"btn btn-sm",onclick:()=>this.selectTab("environment")},"Configure"));
+    if (this.pendingPrompt) {
+      const prompt = this.pendingPrompt;
+      this.pendingPrompt = null;
+      this.selectTab("aether");
+      if (canRun) run(prompt);
+      else toast("Task was not started. This session has no authorized Codex workspace.");
+    }
+    this.panels.desktop?.setClipboard((info.text_clipboard === true || info.mac_clipboard === true) && !this.has("observer"), info.os === "linux" ? "Linux" : "Mac");
     this.renderBadge();
     if (Array.isArray(info.extensions) && this.panels.desktop) {
       this.panels.desktop.onExtensions(info.extensions);

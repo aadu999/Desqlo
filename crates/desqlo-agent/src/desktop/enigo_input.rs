@@ -49,6 +49,8 @@ struct Worker {
     enigo: Enigo,
     geometry: Vec<DisplayGeometry>,
     held: HeldInputs,
+    #[cfg(target_os = "macos")]
+    pending_move: Option<((i32, i32), std::time::Instant)>,
 }
 
 impl Worker {
@@ -58,10 +60,35 @@ impl Worker {
             enigo,
             geometry,
             held: HeldInputs::default(),
+            #[cfg(target_os = "macos")]
+            pending_move: None,
         })
     }
 
     fn handle(&mut self, event: InputEvent) {
+        // macOS posts motion asynchronously. Enigo constructs button events from
+        // the current system cursor, which may still be at the previous point.
+        #[cfg(target_os = "macos")]
+        match &event {
+            InputEvent::MouseMove { display_idx, x, y } => {
+                self.pending_move = self
+                    .geometry
+                    .get(*display_idx as usize)
+                    .map(|g| (g.to_global(*x, *y), std::time::Instant::now()));
+            }
+            InputEvent::MouseButton { .. } => {
+                if let Some((target, sent)) = self.pending_move.take() {
+                    while sent.elapsed() < std::time::Duration::from_millis(16) {
+                        if self.enigo.location().ok() == Some(target) {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                }
+            }
+            InputEvent::ReleaseAll => self.pending_move = None,
+            _ => {}
+        }
         if let Err(err) = apply(&mut self.enigo, &self.geometry, &mut self.held, event) {
             tracing::debug!("input event failed: {err}");
         }

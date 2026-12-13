@@ -67,6 +67,7 @@ async fn run(
     cmd.arg("-I")
         .arg(path)
         .arg("--web-session")
+        .env("DESQLO_SETUP_PROGRESS", "1")
         .current_dir("/")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -85,20 +86,29 @@ async fn run(
         let mut data = serde_json::to_vec(&request)?;
         data.push(b'\n');
         input.write_all(&data).await?;
-        let mut line = Vec::new();
-        (&mut output)
-            .take(65536)
-            .read_until(b'\n', &mut line)
-            .await?;
-        if line.last() != Some(&b'\n') {
-            bail!("missing or oversized setup response");
-        }
-        let response = serde_json::from_slice(&line)?;
-        if !sender
-            .send_json(Channel::Shell, packet_kind::ENVIRONMENT, response)
-            .await
-        {
-            return Ok(());
+        loop {
+            let mut line = Vec::new();
+            (&mut output)
+                .take(65536)
+                .read_until(b'\n', &mut line)
+                .await?;
+            if line.last() != Some(&b'\n') {
+                bail!("missing or oversized setup response");
+            }
+            let response: Value = serde_json::from_slice(&line)?;
+            let progress = response.get("progress").is_some();
+            if deadline.remaining().is_zero() {
+                return Ok(());
+            }
+            if !sender
+                .send_json(Channel::Shell, packet_kind::ENVIRONMENT, response)
+                .await
+            {
+                return Ok(());
+            }
+            if !progress {
+                break;
+            }
         }
         let Some(next) = rx.recv().await else {
             return Ok(());

@@ -75,7 +75,7 @@ It is built for a single owner managing their own machines. It is not a multi-te
 - **Auth**: an Argon2id owner password, plus optional YubiKey / FIDO2 security keys (WebAuthn) that can be required as a step-up before opening sessions.
 - **Outbound-only by default**. Agents need no open ports. The gateway needs HTTPS/WSS reachability.
 - **[Direct observer downlink](docs/direct-downlink.md)**. Optionally deliver encrypted screen updates over a reachable private WSS endpoint. [Fleet routing](docs/direct-downlink.md#fleet-setup) selects an approved endpoint for each pinned observer. Requests stay on the authenticated relay. Select the route in the workspace header for recent round trips and upload queue readings.
-- **Aether Semantic, Task & Action Plane (`aether-mcp` + Browser Aether Tab)**: expose active windows, Linux AT-SPI accessibility trees, real-time `SEMANTIC_SUBSCRIBE` / `SEMANTIC_DELTA` streams, targeted lossless WebP crops (`observe_region`), session-local `TaskStore` budgets (`TaskBudget`), human approval gates (`APPROVAL_REQUEST` / `APPROVAL_DECISION`), and leased execution tools to AI agents over E2EE—with instant **Take Over Control** (`HUMAN_TAKEOVER`) and **Approve / Deny** buttons in the browser UI.
+- **Aether Semantic, Task & Action Plane (`aether-mcp` + Browser Aether Tab)**: expose active windows, Linux AT-SPI accessibility trees, Linux and Mac operator process lists and focused-window controls, real-time `SEMANTIC_SUBSCRIBE` / `SEMANTIC_DELTA` streams, targeted lossless WebP crops (`observe_region`), session-local `TaskStore` budgets (`TaskBudget`), human approval gates (`APPROVAL_REQUEST` / `APPROVAL_DECISION`), and leased execution tools to AI agents over E2EE—with instant **Take Over Control** (`HUMAN_TAKEOVER`) and **Approve / Deny** buttons in the browser UI.
 - **No external dependencies at runtime**: the web UI is plain HTML/CSS/ES modules embedded in the server binary. It uses no CDNs, analytics, or third-party calls.
 
 ## Architecture
@@ -140,6 +140,10 @@ Use a [verified release archive](#verify-a-release) containing the wizard, or bu
 ```sh
 python3 scripts/setup_wizard.py
 ```
+
+On macOS, run `python3 scripts/install_macos.py` with Python and Tk 8.6 or newer. The installer copies the binaries, icons and setup scripts into **Desqlo Server**, **Desqlo Agent** and **Desqlo Command Center** in `~/Applications`. It uses the release's `bin/` or a checkout's `target/release/`. Use `--bin-dir PATH` to select another build. Keep the Python installation in place. Move existing Desqlo apps aside before reinstalling.
+
+Open Server or Agent in Finder for the corresponding setup page. Command Center opens `http://localhost:8090` in your browser. For a different port, use the Command Center button inside Server. For desktop sharing, grant Desqlo Agent Screen & System Audio Recording and Accessibility in System Settings → Privacy & Security, then reopen the app. The installer does not start sharing or install a login service.
 
 Drag the top bar to move the borderless window. Use Ctrl+1 for Server, Ctrl+2 for Agent and Ctrl+3 for Linux Workspaces. Add `--native-frame` for system window controls.
 
@@ -213,6 +217,8 @@ sudo apt install python3-tk ./desqlo-agent_0.3.0-1.ubuntu24.04_amd64.deb ./desql
 The server window starts a personal gateway using the quickstart database. Closing it stops the gateway it started. For an existing managed service, use **Command Center** and keep administering the service separately. If the agent service is already running, use the Agent icon's **Agent Service Status** action. Right-click for enrollment, logs and restart options.
 
 When upgrading from an older per-user archive, rerun its replacement's `install-desktop.sh` as your desktop user. A stale per-user desktop entry can take priority over a new system package. If the app grid has not refreshed, sign out and back in. Launch directly with `desqlo-agent-setup`, `desqlo-server-setup` or `desqlo-agent-launcher --console`. Building binaries with Cargo or running quickstart alone does not register entries. After a release build from source run `./packaging/linux/install-desktop.sh`.
+
+**Linux desktop clipboard and processes.** Install `xclip` on X11 or `wl-clipboard` on Wayland. The agent needs access to the graphical session and its display environment. On Debian and Ubuntu use `sudo apt install xclip wl-clipboard procps`. On other distributions install the corresponding packages providing `/usr/bin/xclip`, `/usr/bin/wl-copy`, `/usr/bin/wl-paste` and procps `ps`. Wayland clipboard access depends on compositor support. Use **Paste text** when native clipboard access is unavailable. Desktop shortcuts map to Ctrl+C and Ctrl+V on Linux. In command-line applications these shortcuts may interrupt a process or invoke another action. Use the Shell tab's own controls for terminals.
 
 **Agent (headless hosts):** `sudo apt install ./desqlo-agent-headless_*.deb`. It provides the same `desqlo-agent` command without PipeWire/desktop dependencies, and conflicts with `desqlo-agent`.
 
@@ -479,7 +485,7 @@ WebAuthn requires HTTPS (or `localhost`). `DESQLO_RP_ID` must be the hostname in
 - **Desktop** tab:
   - The monitor selector appears when there are 2+ monitors.
   - **Keyframe** forces a full redraw.
-  - **Paste text** types the text (up to 64 KiB) into the focused remote window.
+  - **Paste text** types reviewed text (up to 64 KiB) into the focused remote window. For a timed Mac or Linux desktop operator, focus Desktop and press Ctrl+C or ⌘C to copy a remote selection to this device. Ctrl+V or ⌘V replaces the host clipboard and pastes into the focused app. Use **Get Mac text** or **Get Linux text** to retrieve text already copied on the host. Use **Paste text** for a preview before sending multiline commands.
   - **Fullscreen** also requests a keyboard lock where the browser supports it, so more system shortcuts reach the remote machine.
   - Click the canvas to give it keyboard focus.
 - **Agents** opens [host-configured coding tools](docs/agent-workspace.md) in separate interactive sessions. Use **Resume latest** to ask a tool to restore its own history.
@@ -556,7 +562,7 @@ The wire protocol is specified in [`docs/protocol.md`](docs/protocol.md). See th
 
 - There is no Windows agent.
 - Desktop control does not work on login or lock screens (GDM, macOS loginwindow).
-- Clipboard support is one-way only: paste-text types text into the remote machine. The remote clipboard is not synced back.
+- Two-way clipboard transfers support plain text up to 64 KiB per gesture on timed Mac and Linux desktops. No background clipboard polling. Browsers may require a manual copy or paste when clipboard access is blocked.
 - The desktop stream targets office, IDE and terminal work. Capture runs at roughly 15 Hz with bursts up to about 60 Hz during interaction or motion. [Adaptive pacing](docs/aether.md#adaptive-screen-pacing) limits queued screen updates when acknowledgements slow down. Actual frame rates depend on the host, content, viewer and network.
 - Hiding the browser tab requests a screen pause. Returning to the Desktop panel requests a fresh image of the selected monitor. The session stays connected until disconnect, expiry or revocation. Use **Disconnect** to end access.
 - There is only a single owner account, with no per-user access control.

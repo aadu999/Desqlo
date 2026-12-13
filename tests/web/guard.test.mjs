@@ -58,3 +58,19 @@ test("workspace readiness waits for encrypted host permissions on each connectio
     assert.equal(session.ready, false);
   }
 });
+
+test("agentic view follows coding tools and descendants without matching system agents", async () => {
+  const {agenticProcesses} = await import("../../web/aether.js");
+  const rows = [
+    {pid:1,parent:0,name:"launchd"},
+    {pid:2,parent:1,name:"desqlo-agent"},
+    {pid:3,parent:2,name:"ps"},
+    {pid:4,parent:5,name:"python"},
+    {pid:5,parent:6,name:"zsh"},
+    {pid:6,parent:2,name:"Codex"},
+    {pid:7,parent:1,name:"SecurityAgent"},
+    {pid:8,parent:9,name:"claude"},
+    {pid:9,parent:8,name:"node"},
+  ];
+  assert.deepEqual(agenticProcesses(rows).map(p=>p.pid), [2,4,5,6,8,9]);
+});

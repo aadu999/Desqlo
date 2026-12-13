@@ -439,6 +439,9 @@ export class DesktopPanel {
       "aria-pressed": String(this.dockVisible),
     });
     this.dockBtn.classList.toggle("is-active", this.dockVisible);
+    this.fetchClipboard = button("Get Mac text", "Copy the Mac clipboard to this device", () => this.transfer("fetch"));
+    this.fetchClipboard.classList.add("hidden");
+    this.transferId = 0;
     const toolbar = h(
       "div",
       { class: "toolbar desktop-toolbar" },
@@ -448,7 +451,8 @@ export class DesktopPanel {
       this.statsLabel,
       this.dockBtn,
       button("⟳ Keyframe", "Request a full refresh", () => this.requestKeyframe()),
-      button("📋 Paste text", "Type text into the remote focused window", () => this.pasteText()),
+      this.fetchClipboard,
+      button("📋 Paste text", "Send local text to the focused remote window (Ctrl/⌘ + Shift + V)", () => this.pasteText()),
       button("⛶ Fullscreen", "Fullscreen (works on iOS & desktop)", () => this.toggleFullscreen()),
     );
     this.canvas = h("canvas", { class: "desktop-canvas", tabindex: "0", width: 1280, height: 720, "aria-label": "Remote desktop" });
@@ -659,6 +663,15 @@ export class DesktopPanel {
     c.addEventListener("wheel", (e) => this.onWheel(e), { passive: false });
     c.addEventListener("keydown", (e) => this.onKey(e, true));
     c.addEventListener("keyup", (e) => this.onKey(e, false));
+    c.addEventListener("paste", (e) => {
+      e.preventDefault();
+      const text = e.clipboardData?.getData("text/plain");
+      if (this.textClipboard && !this.reviewPaste && e.isTrusted) {
+        if (text) this.transfer("paste", text);
+        else this.toast?.("Only plain text can be pasted.", "info");
+      } else if (text) this.pasteText(text);
+      this.reviewPaste = false;
+    });
     c.addEventListener("blur", () => this.releaseAll());
     this.bindTouchKeyboard();
   }
@@ -869,6 +882,7 @@ export class DesktopPanel {
   }
 
   hide() {
+    this.clearTransfer();
     if (this.active) this.session.send(Channel.Screen, Kind.STREAM_STOP, {});
     this.releaseAll();
     this.visible = false;
@@ -905,6 +919,7 @@ export class DesktopPanel {
   }
 
   onSessionLost() {
+    this.setClipboard(false);
     this.epoch++;
     this.drawChain = Promise.resolve();
     this.heldKeys.clear();
@@ -938,6 +953,10 @@ export class DesktopPanel {
 
   handlePacket(packet) {
     const { kind, meta, payload } = packet;
+    if (packet.channel === Channel.Input) {
+      if (kind === Kind.CLIPBOARD_TRANSFER) this.receiveTransfer(meta);
+      return;
+    }
     if (kind === Kind.DISPLAY_LIST) {
       this.displays = meta.displays || [];
       if (typeof meta.active === "number") this.activeIdx = meta.active;
@@ -1275,8 +1294,108 @@ export class DesktopPanel {
     this.session.send(Channel.Input, Kind.MOUSE_WHEEL, { dx, dy });
   }
 
+  setClipboard(enabled, host = "Mac") {
+    this.clipboardHost = host;
+    this.fetchClipboard.textContent = "Get " + host + " text";
+    this.fetchClipboard.title = "Copy the " + host + " clipboard to this device";
+    this.clearTransfer();
+    this.textClipboard = enabled;
+    this.fetchClipboard.classList.toggle("hidden", !enabled);
+  }
+
+  clearTransfer() {
+    clearTimeout(this.transferTimer);
+    this.pendingTransfer = null;
+    this.reviewPaste = false;
+  }
+
+  transfer(op, text) {
+    if (!this.active || this.session.observer || !this.textClipboard) return;
+    if (text && new TextEncoder().encode(text).length > 65536) return this.toast?.("Paste up to 64 KiB of text at a time.");
+    this.releaseAll();
+    this.clearTransfer();
+    this.canvas.focus({preventScroll:true});
+    const id = ++this.transferId;
+    if (!this.session.send(Channel.Input, Kind.CLIPBOARD_TRANSFER, {op, id, text})) return;
+    this.pendingTransfer = {op, id};
+    this.transferTimer = setTimeout(() => {
+      this.clearTransfer();
+      this.toast?.(this.clipboardHost + " clipboard did not respond. Try again.");
+    }, 6000);
+  }
+
+  async receiveTransfer({id, text, error}) {
+    if (!this.pendingTransfer || id !== this.pendingTransfer.id) return;
+    const {op} = this.pendingTransfer;
+    this.clearTransfer();
+    const current = () => this.active && this.textClipboard && !this.session.observer &&
+      this.transferId === id && this.canvas.isConnected && document.activeElement === this.canvas;
+    if (!current()) return;
+    if (error) return this.toast?.(error);
+    if (op === "paste" || typeof text !== "string" || !text || new TextEncoder().encode(text).length > 65536) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      if (current()) this.toast?.(this.clipboardHost + " text copied to this device.", "success", 1800);
+    } catch {
+      if (current()) await promptModal("Copy " + this.clipboardHost + " text", {
+        label:"Clipboard access blocked. Press Ctrl+C or ⌘C to copy the selected text.",
+        multiline:true, value:text, confirmLabel:"Done",
+      });
+    }
+  }
+
+  async pasteText(value = "") {
+    if (!this.active || this.session.observer) {
+      this.toast?.("Paste requires an active operator session.", "info");
+      return;
+    }
+    const epoch = this.epoch;
+    this.releaseAll();
+    const text = await promptModal("Paste text", {
+      label: "Review the text before sending. Line breaks can run commands in a terminal.",
+      placeholder: "Paste here with Ctrl+V or ⌘V",
+      multiline: true, value, confirmLabel: "Send text",
+    });
+    if (!this.active || this.session.observer || this.epoch !== epoch || !this.canvas.isConnected) {
+      if (text) this.toast?.("Session changed. Text was not sent.", "info");
+      return;
+    }
+    this.canvas.focus({ preventScroll: true });
+    if (!text) return;
+    if (new TextEncoder().encode(text).length > 64 * 1024) {
+      this.toast?.("Paste up to 64 KiB of text at a time.");
+      return;
+    }
+    this.session.send(Channel.Input, Kind.CLIPBOARD_SET, { text });
+  }
+
   onKey(e, down) {
     if (!this.active) return;
+    const chord = (e.ctrlKey || e.metaKey) && !e.altKey;
+    if (this.textClipboard && chord && !e.shiftKey && ["KeyC","KeyV"].includes(e.code)) {
+      if (e.code === "KeyC" || e.repeat) e.preventDefault();
+      if (down && !e.repeat) {
+        if (e.code === "KeyC") this.transfer("copy");
+        else if (e.ctrlKey && !e.metaKey && /Mac/.test(navigator.platform)) {
+          // On macOS only Command+V produces a native paste event.
+          e.preventDefault();
+          this.releaseAll();
+          const epoch = this.epoch;
+          navigator.clipboard?.readText().then(text => {
+            if (text && this.epoch === epoch && document.activeElement === this.canvas) this.transfer("paste", text);
+          }).catch(() => this.toast?.("Press ⌘V or use Paste text.", "info"));
+        } else { this.releaseAll(); this.reviewPaste = false; }
+      }
+      return;
+    }
+    // Older hosts keep ordinary paste in the remote application.
+    if (e.code === "KeyV" && (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey) {
+      this.reviewPaste = down;
+      if (!down) return;
+      // Let the browser deliver its native paste event to the focused canvas.
+      if (!e.repeat) this.releaseAll();
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     let key;
@@ -1352,6 +1471,7 @@ export class DesktopPanel {
   }
 
   destroy() {
+    this.clearTransfer();
     clearInterval(this.statsTimer);
     clearTimeout(this.hudTimer);
     this._clearLongPress();

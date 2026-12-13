@@ -118,7 +118,7 @@ def private_folder():
     return folder
 
 
-def install(key, steps):
+def install(key, steps, progress=None):
     folder = private_folder()
     env = {k:v for k,v in os.environ.items() if k in {
         "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "SHELL", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"}}
@@ -126,6 +126,8 @@ def install(key, steps):
                                     [str(Path.home()/".local/bin")]),
                GIT_TERMINAL_PROMPT="0", UV_TOOL_BIN_DIR=str(Path.home()/".local/bin"))
     for index, argv in enumerate(steps, 1):
+        if progress:
+            progress(index)
         try:
             subprocess.run(argv, cwd=folder, env=env, stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300, check=True)
@@ -215,10 +217,12 @@ class WebSession:
             rows.append(dict(key="configure/freehand", name="Save FreeHand project", reason=reason))
         return found, rows
 
-    def handle(self, request):
+    def handle(self, request, report=None):
         pending, self.pending = self.pending, None
         if not isinstance(request, dict):
             raise ValueError("Invalid request")
+        if report and request == {"op": "scan"}:
+            report({"phase":"Checking installed tools and plugin requirements"})
         found, rows = self.catalog()
         available = {row["key"] for row in rows if not row["reason"]}
         if request == {"op": "scan"}:
@@ -249,12 +253,19 @@ class WebSession:
                 not pending or request["approval"] != pending[0] or time.monotonic() >= pending[1]
                 or found != pending[2] or any(k not in available for k, _ in pending[3])):
             raise ValueError("Review a fresh plan. The selection expired, changed or was already used.")
-        for key, steps in pending[3]:
+        jobs = pending[3]
+        for number, (key, steps) in enumerate(jobs, 1):
+            def update(step, phase="Running"):
+                if report:
+                    report(dict(key=key, number=number, total=len(jobs), step=step,
+                                steps=max(1, len(steps)), phase=phase))
+
             self.history.insert(0, {"key":key, "time":int(time.time()), "result":"Started"})
             del self.history[25:]
             save_history(self.history)
             try:
                 if key == "configure/freehand":
+                    update(1)
                     import runpy
                     helper = Path(__file__).resolve().with_name(
                         "desqlo-freehand" if Path(__file__).name == "desqlo-tools" else "freehand_task.py")
@@ -262,9 +273,10 @@ class WebSession:
                     self.configured = True
                     result = "Profile saved"
                 else:
-                    install(key, steps)
+                    install(key, steps, update)
                     result = ("Verify in client" if key.startswith("token/") else
                               "Detected" if location(key) else "Check PATH")
+                update(max(1, len(steps)), result)
                 self.history[0]["result"] = result
                 save_history(self.history)
             except (OSError, ValueError) as exc:
@@ -275,10 +287,13 @@ class WebSession:
 
 
 def web_session():
+    def report(progress):
+        print(json.dumps({"progress":progress}), flush=True)
+
     session = WebSession()
     for line in sys.stdin:
         try:
-            response = session.handle(json.loads(line))
+            response = session.handle(json.loads(line), report if os.getenv("DESQLO_SETUP_PROGRESS") == "1" else None)
         except (ValueError, OSError) as exc:
             response = {"error": str(exc)[:512], "history":session.history}
         print(json.dumps(response), flush=True)

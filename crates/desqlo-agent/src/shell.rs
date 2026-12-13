@@ -235,7 +235,6 @@ fn terminate(shell: ShellHandle) {
         child,
         pid,
     } = shell;
-    drop(writer);
 
     #[cfg(unix)]
     if let Some(pid) = pid.and_then(|p| i32::try_from(p).ok()) {
@@ -270,5 +269,8 @@ fn terminate(shell: ShellHandle) {
         }
     }
     drop(guard);
+    // portable-pty writes a newline and EOF on writer drop. Reap first so a
+    // blocked PTY or partially entered command cannot interfere with revocation.
+    drop(writer);
     drop(master);
 }

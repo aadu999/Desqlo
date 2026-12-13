@@ -4,7 +4,26 @@
 import { Channel, Kind } from "./protocol.js";
 import { h } from "./ui.js";
 
-const QUERY_DEBOUNCE_MS = 180;
+
+const PROCESS_STATE = {R:"Running", S:"Sleeping", I:"Idle", T:"Stopped", U:"Waiting", Z:"Zombie", D:"Waiting"};
+const PAGE_SIZE = 50;
+
+// A display filter only. Names and parent PIDs never establish authority.
+const codingTool = /^(?:codex(?:-cli)?|claude(?:-code)?|opencode|copilot|github-copilot|gemini(?:-cli)?|freehand(?:-ai)?|antigravity|cursor(?:-agent)?|aether-mcp|desqlo-worker|ollama|aider)(?:\.exe)?$/i;
+export function agenticProcesses(rows) {
+  const children = new Map();
+  const included = new Set();
+  for (const {name, pid, parent} of rows) {
+    if (codingTool.test(name)) included.add(pid);
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push(pid);
+  }
+  // Set iteration visits newly added descendants and terminates even for cycles.
+  for (const pid of included) {
+    for (const child of children.get(pid) || []) included.add(child);
+  }
+  return rows.filter(p=>included.has(p.pid) || /^desqlo-agent(?:\.exe)?$/i.test(p.name));
+}
 
 export class AetherPanel {
   constructor({ container, session, toast }) {
@@ -19,7 +38,9 @@ export class AetherPanel {
     this.pendingApprovals = [];
     this.activeTasks = [];
     this.semanticSubscribed = false;
-    this.filterTimer = 0;
+
+    this.processPage = 0;
+    this.processes = null;
     this.build(container);
   }
 
@@ -67,11 +88,49 @@ export class AetherPanel {
     this.auditList = h("div", { class: "aether-section-body" });
     this.approvalsBody = h("div", { class: "aether-section-body" });
     this.tasksBody = h("div", { class: "aether-section-body" });
+    this.processFilter = h("input", {class:"input input-sm aether-filter", type:"search",
+      placeholder:"Find process or PID", "aria-label":"Find process or PID",
+      oninput:()=>{this.processPage=0;this.renderProcesses();}});
+    this.processScope = h("select", {class:"input input-sm", "aria-label":"Process scope",
+      title:"Agentic shows Desqlo, recognized AI tools and their child processes",
+      onchange:()=>{this.processPage=0;this.processScroll.scrollTop=0;this.renderProcesses();}},
+      h("option",{value:"agentic"},"Agentic"),h("option",{value:"all"},"All processes"));
+    this.processSort = h("select", {class:"input input-sm", "aria-label":"Sort processes",
+      onchange:()=>{this.processPage=0;this.renderProcesses();}},
+      ["CPU", "Memory", "Name", "PID"].map(s=>h("option",{value:s},s)));
+    this.processCount = h("span", {class:"muted small"});
+    this.processRows = h("tbody");
+    const step = (label, delta) => h("button",{type:"button",class:"btn btn-sm",
+      onclick:()=>{this.processPage+=delta;this.renderProcesses();this.processScroll.scrollTop=0;}},label);
+    this.previous = step("Previous",-1);
+    this.next = step("Next",1);
+    this.processScroll = h("div",{class:"aether-table-wrap"},
+      h("table",{class:"file-table","aria-label":"Host processes"},
+        h("thead",{},h("tr",{},["Process","PID","Parent PID","Status","CPU","Memory","Elapsed"].map(s=>h("th",{},s)))),
+        this.processRows));
+    this.processCard = h("section",{class:"aether-card process-card hidden"},
+      h("div",{class:"env-line"},h("h3",{class:"aether-card-title"},"Processes"),
+        this.processScope,this.processFilter,this.processSort),
+      this.processScroll,
+      h("div",{class:"env-line"},this.processCount,h("div",{class:"env-line"},this.previous,this.next)));
 
+    this.taskControls = h("div", {class:"env-line"});
+    this.taskStatus = h("span",{class:"muted small",role:"status"});
+    this.taskText = h("pre",{class:"codex-output",tabindex:"0","aria-label":"Codex output"});
+    this.taskCard = h("section",{class:"aether-card hidden"},
+      h("div",{class:"env-line"},h("h3",{class:"aether-card-title"},"Codex task"),this.taskStatus),
+      this.taskText);
+    this.activityList = h("div", {class:"host-activity",role:"log","aria-label":"Host activity"});
+    this.activityCard = h("section", {class:"aether-card hidden"},
+      h("h3",{class:"aether-card-title"},"Host activity"),this.activityList);
     const body = h(
       "div",
       { class: "aether-scroll" },
+      this.taskControls,
       this.metaLine,
+      this.taskCard,
+      this.activityCard,
+      this.processCard,
       h(
         "div",
         { class: "aether-grid" },
@@ -108,6 +167,11 @@ export class AetherPanel {
 
   show() {
     this.visible = true;
+    if (this.followOutput) this.taskText.scrollTop = this.taskText.scrollHeight;
+    clearInterval(this.poll);
+    this.poll = setInterval(() => {
+      if (!document.hidden && this.visible && this.session.ready && this.processes) this.refresh();
+    }, 5000);
     if (this.session.ready) {
       this.ensureSubscribed();
       this.refresh();
@@ -116,6 +180,7 @@ export class AetherPanel {
 
   hide() {
     this.visible = false;
+    clearInterval(this.poll);
   }
 
   onSessionReady() {
@@ -125,7 +190,37 @@ export class AetherPanel {
     }
   }
 
+  taskOutput(status, text) {
+    this.taskCard.classList.remove("hidden");
+    this.taskStatus.textContent = status;
+    if (text === undefined) return;
+    const el = this.taskText;
+    const follow = el.scrollHeight - el.scrollTop <= el.clientHeight + 8;
+    el.textContent = text;
+    this.followOutput = follow;
+    if (follow) el.scrollTop = el.scrollHeight;
+  }
+
+  activity(message, busy) {
+    this.activityCard.classList.remove("hidden");
+    if (busy !== undefined) this.activityList.querySelector("progress")?.remove();
+    this.activityList.prepend(h("div",{class:"env-line"},
+      h("time",{class:"muted"},new Date().toLocaleTimeString()),message,
+      busy && h("progress",{"aria-label":"Host working"})));
+    while (this.activityList.childElementCount > 100) this.activityList.lastChild.remove();
+    this.activityList.scrollTop = 0;
+  }
+
   onSessionLost() {
+    this.processScope.value = "agentic";
+    this.processFilter.value = "";
+    this.processPage = 0;
+    this.taskCard.classList.add("hidden");
+    this.taskText.textContent = this.taskStatus.textContent = "";
+    this.activityList.replaceChildren();
+    this.taskControls.replaceChildren();
+    this.activityCard.classList.add("hidden");
+    this.processes = null;
     this.snapshot = this.lease = null;
     this.nodes = [];
     this.auditLog = [];
@@ -147,20 +242,15 @@ export class AetherPanel {
   }
 
   onFilterInput() {
-    clearTimeout(this.filterTimer);
-    this.filterTimer = setTimeout(() => {
-      if (this.session.ready) this.refresh();
-      else this.render();
-    }, QUERY_DEBOUNCE_MS);
+    this.render();
   }
 
   refresh() {
     if (!this.session.ready) return;
-    const text = this.filterInput.value.trim();
     const query = { max_nodes: 256 };
-    if (text) query.name_contains = text;
     this.session.send(Channel.Semantic, Kind.SEMANTIC_QUERY, {
       req_id: this.reqId++,
+      include_processes: !this.session.observer,
       query,
     });
   }
@@ -177,6 +267,8 @@ export class AetherPanel {
   handlePacket(packet) {
     const { channel, kind, meta } = packet;
     if (channel === Channel.Semantic && kind === Kind.SEMANTIC_QUERY_RESULT) {
+      this.processes = Array.isArray(meta.processes?.rows) ? meta.processes : null;
+      this.updated = new Date().toLocaleTimeString();
       this.snapshot = meta.snapshot || null;
       this.nodes = Array.isArray(meta.nodes) ? meta.nodes : [];
       if (meta.lease) this.lease = meta.lease;
@@ -240,7 +332,33 @@ export class AetherPanel {
     }
   }
 
+  renderProcesses() {
+    this.processCard.classList.toggle("hidden", !this.processes);
+    if (!this.processes) { this.processRows.replaceChildren(); return; }
+    const term = this.processFilter.value.trim().toLowerCase();
+    const agentic = this.processScope.value === "agentic";
+    const source = agentic ? agenticProcesses(this.processes.rows) : this.processes.rows;
+    const rows = source.filter(p=>p.name.toLowerCase().includes(term) || String(p.pid).includes(term));
+    const compare = {
+      CPU:(a,b)=>b.cpu-a.cpu, Memory:(a,b)=>b.rss-a.rss,
+      Name:(a,b)=>a.name.localeCompare(b.name), PID:(a,b)=>a.pid-b.pid,
+    }[this.processSort.value];
+    rows.sort((a,b)=>compare(a,b)||a.pid-b.pid);
+    this.processPage = Math.max(0,Math.min(this.processPage,Math.ceil(rows.length/PAGE_SIZE)-1));
+    const start=this.processPage*PAGE_SIZE;
+    const page=rows.slice(start,start+PAGE_SIZE);
+    this.previous.disabled = !start;
+    this.next.disabled = start+page.length>=rows.length;
+    const range = page.length ? `${start+1}–${start+page.length} of ${rows.length}` : agentic && !term ? "No recognized agents · select All processes to see other programs" : "No matches";
+    const limit = this.processes.total > this.processes.rows.length ? ` · ${this.processes.total} on host (list limited)` : "";
+    this.processCount.textContent = `${range}${limit} · Updated ${this.updated} · Every 5s`;
+    this.processRows.replaceChildren(...page.map(p=>h("tr",{},
+      [p.name,p.pid,p.parent,PROCESS_STATE[p.state] || p.state,`${p.cpu.toFixed(1)}%`,
+        `${(p.rss/1024).toFixed(1)} MiB`,p.elapsed].map(v=>h("td",{},String(v))))));
+  }
+
   render() {
+    this.renderProcesses();
     const snap = this.snapshot;
     if (!snap) {
       this.revBadge.textContent = "rev —";
@@ -260,13 +378,15 @@ export class AetherPanel {
     this.provBadge.textContent = prov;
     const app = snap.active_app || "none";
     const win = snap.focused_window_id || "none";
-    this.metaLine.textContent = `Active app: ${app} · Focused window: ${win} · ${snap.windows?.length ?? 0} window(s), ${this.nodes.length} matched element(s)`;
+    const needle = this.filterInput.value.trim().toLowerCase();
+    const matched = this.nodes.filter(n=>[n.name,n.role].some(s=>s?.toLowerCase().includes(needle)));
+    this.metaLine.textContent = `Active app: ${app} · Focused window: ${win} · ${snap.windows?.length ?? 0} window(s), ${matched.length} matched element(s)`;
 
     this.renderLease();
 
     const wins = Array.isArray(snap.windows) ? snap.windows : [];
     if (!wins.length) {
-      this.windowsList.replaceChildren(h("div", { class: "muted small" }, prov === "degraded" ? "Degraded/headless mode (no GUI windows observed; PTY shell and file tools remain active)." : "No windows reported."));
+      this.windowsList.replaceChildren(h("div", { class: "muted small" }, prov === "degraded" ? "Window inspection unavailable. Check desktop permissions and session access." : "No windows reported."));
     } else {
       this.windowsList.replaceChildren(
         ...wins.map((w) =>
@@ -296,7 +416,7 @@ export class AetherPanel {
     }
 
     this.nodesBody.replaceChildren(
-      ...this.nodes.map((n) =>
+      ...matched.map((n) =>
         h(
           "tr",
           {},
@@ -309,6 +429,8 @@ export class AetherPanel {
       ),
     );
 
+    if (!matched.length) this.nodesBody.append(h("tr", {}, h("td", {colSpan:5},
+      needle ? "No matching elements." : "No accessible controls reported by the focused app.")));
     this.renderTasks();
     this.renderApprovals();
   }
@@ -385,6 +507,7 @@ export class AetherPanel {
   }
 
   destroy() {
-    clearTimeout(this.filterTimer);
+    clearInterval(this.poll);
+
   }
 }

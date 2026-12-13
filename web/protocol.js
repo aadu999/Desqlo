@@ -26,6 +26,7 @@ export const Kind = Object.freeze({
   MOUSE_WHEEL: 3,
   KEY_EVENT: 4,
   CLIPBOARD_SET: 5,
+  CLIPBOARD_TRANSFER: 6,
   // Shell
   SHELL_OPEN: 1,
   SHELL_DATA: 2,

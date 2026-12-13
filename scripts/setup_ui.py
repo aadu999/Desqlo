@@ -89,6 +89,11 @@ class Shell:
         style.map("TButton", background=[("pressed", "#25475a"), ("active", "#29384a")])
         style.configure("Primary.TButton", background=MINT, foreground=RAIL, focuscolor=RAIL)
         style.map("Primary.TButton", background=[("pressed","#4cb99a"),("active","#95f7dc")])
+        # Aqua draws classic Tk buttons white even when a dark background is set.
+        style.configure("Nav.TButton", background=RAIL, foreground=SUB, anchor="w",
+                        font=font(14, True), padding=14, focuscolor=MINT)
+        style.map("Nav.TButton", background=[("selected", "#173536"), ("active", "#173536")],
+                  foreground=[("selected", MINT), ("active", MINT)])
         for item in ("TEntry", "TCombobox"):
             style.configure(item, padding=(12, 11), borderwidth=0, fieldbackground=FIELD,
                             foreground=TEXT, bordercolor=FIELD, lightcolor=FIELD,
@@ -159,16 +164,14 @@ class Shell:
     def show(self,name):
         for key, frame in self.pages.items():
             frame.pack_forget()
-            self.nav[key].configure(bg="#173536" if key==name else RAIL,
-                                    fg=MINT if key==name else SUB)
+            self.nav[key].state(["selected" if key == name else "!selected"])
         self.pages[name].pack(fill="x", padx=40, pady=(0, 28))
         self.canvas.yview_moveto(0)
 
     def page(self, name, title, detail):
         index = len(self.nav)+1
-        nav = tk.Button(self.rail, text=f"0{index}     {name}", command=lambda:self.show(name),
-                        font=font(14, True), bd=0, anchor="w", padx=14, pady=14, bg=RAIL, fg=SUB,
-                        activebackground=FIELD, activeforeground=MINT, highlightthickness=0, cursor="hand2")
+        nav = ttk.Button(self.rail, text=f"0{index}     {name}", command=lambda:self.show(name),
+                         style="Nav.TButton", cursor="hand2")
         nav.pack(fill="x", padx=12, pady=3)
         self.nav[name]=nav
         self.root.bind(f"<Control-Key-{index}>",lambda e:self.show(name))

@@ -9,7 +9,7 @@ description = "Desqlo remote access agent (desktop, shell and files over E2EE)"
 default = ["desktop"]
 # GUI capture + input backends. Disable (`--no-default-features`) for headless hosts,
 # in which case the agent only advertises `["shell", "files"]`.
-desktop = ["dep:xcap", "dep:enigo", "dep:ashpd", "dep:pipewire", "dep:x11rb", "dep:zbus"]
+desktop = ["dep:xcap", "dep:enigo", "dep:ashpd", "dep:pipewire", "dep:x11rb", "dep:zbus", "dep:core-foundation", "dep:core-graphics", "dep:objc2-app-kit", "dep:objc2-foundation"]
 
 [dependencies]
 aether-state = { path = "../aether-state" }
@@ -45,7 +45,11 @@ zbus = { workspace = true, optional = true }
 enigo = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["NSPasteboard"] }
+objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["NSString"] }
 xcap = { workspace = true, optional = true }
+core-foundation = { version = "0.10", optional = true }
+core-graphics = { version = "0.25", optional = true }
 enigo = { workspace = true, optional = true }
 
 [package.metadata.deb]
@@ -59,7 +63,7 @@ end-to-end encrypted. Includes a desktop launcher for enrollment and service con
 section = "net"
 priority = "optional"
 depends = "$auto, python3-tk"
-recommends = "xdg-desktop-portal, xdg-utils, libnotify-bin"
+recommends = "xdg-desktop-portal, xdg-utils, libnotify-bin, procps, xclip, wl-clipboard"
 suggests = "zenity, python3-qrcode"
 assets = [
     ["../../packaging/linux/desqlo-setup", "usr/bin/desqlo-agent-setup", "755"],

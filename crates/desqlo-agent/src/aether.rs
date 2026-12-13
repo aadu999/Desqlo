@@ -40,6 +40,8 @@ fn now_ms() -> u64 {
 
 #[derive(Debug, Deserialize)]
 struct SemanticQueryReq {
+    #[serde(default)]
+    include_processes: bool,
     req_id: u64,
     #[serde(default)]
     query: SemanticQuery,
@@ -250,6 +252,11 @@ impl AetherRuntime {
                         let _ = self.refresh().await;
                         let snapshot = self.graph.snapshot();
                         let nodes = self.graph.query(&req.query);
+                        let processes = if req.include_processes {
+                            self.observer.processes().await
+                        } else {
+                            None
+                        };
                         self.task_store.expire_due(now_ms());
                         let audit_tail: Vec<AuditRecord> =
                             self.audit_log.iter().rev().take(25).cloned().collect();
@@ -262,6 +269,7 @@ impl AetherRuntime {
                                     "revision": snapshot.revision.0,
                                     "snapshot": snapshot,
                                     "nodes": nodes,
+                                    "processes": processes,
                                     "lease": &self.lease,
                                     "audit_log": audit_tail,
                                     "tasks": self.task_store.list_tasks(),

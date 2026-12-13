@@ -110,5 +110,6 @@ if __name__ == "__main__":
         for key in list(os.environ):
             if key.startswith(("DESQLO_", "XDG_")):
                 del os.environ[key]
-        os.environ["HOME"] = home
-        setup_wizard.run(SimpleNamespace(bin_dir=binaries, db=None, native_frame=False))
+        os.environ["HOME"] = str(Path(home).resolve())
+        os.environ["DESQLO_AGENT_CONFIG"] = str(Path(home) / "agent.json")
+        setup_wizard.run(SimpleNamespace(bin_dir=binaries, db=None, native_frame=sys.platform == "darwin"))

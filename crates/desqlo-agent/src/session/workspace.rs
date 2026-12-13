@@ -19,6 +19,7 @@ pub(super) struct Open {
     pub rows: u16,
     tool: String,
     resume: bool,
+    prompt: Option<String>,
 }
 
 pub(super) struct Workspace {
@@ -56,7 +57,20 @@ impl Workspace {
         let path = self.executable(name).context("launcher unavailable")?;
         let mut cmd = CommandBuilder::new(path);
         cmd.cwd(&self.root);
-        if request.resume {
+        if let Some(prompt) = &request.prompt {
+            if *name != "codex"
+                || request.resume
+                || prompt.trim().is_empty()
+                || prompt.len() > 8192
+                || prompt
+                    .chars()
+                    .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+            {
+                bail!("invalid Codex task");
+            }
+            // A single positional argument, never shell syntax or CLI flags.
+            cmd.args(["--", prompt.as_str()]);
+        } else if request.resume {
             cmd.args(*args);
         }
         Ok(cmd)

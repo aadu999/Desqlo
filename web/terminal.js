@@ -510,10 +510,15 @@ export class AgentWorkspace {
         onclick:()=>this.select(tool)}, tool, panel.shellId ? "" : " · Exited")));
   }
 
-  launch(resume) {
+  launch(resume, prompt) {
     const tool = this.picker.value;
     if (!tool || !this.ctx.session.ready || this.sessions.has(tool)) return;
-    const panel = new ShellPanel({...this.ctx, container:this.stage, agent:{tool, resume}});
+    const panel = new ShellPanel({...this.ctx, container:this.stage, agent:{tool, resume, prompt}});
+    if (prompt) {
+      this.ctx.onActivity?.("Codex · starting task");
+      this.ctx.onTaskOutput?.("Starting…", "");
+      panel.taskStarting = true;
+    }
     const input = h("input", {class:"input", "aria-label":"Message " + tool,
       placeholder:"Message " + tool, autocomplete:"off", maxlength:4096});
     const send = h("button", {class:"btn btn-primary btn-sm", type:"submit"}, "Send");
@@ -544,6 +549,10 @@ export class AgentWorkspace {
   }
 
   close(tool) {
+    if (this.sessions.get(tool)?.agent?.prompt) {
+      this.ctx.onActivity?.("Codex · session closed");
+      this.ctx.onTaskOutput?.("Session closed");
+    }
     this.sessions.get(tool)?.destroy();
     this.sessions.delete(tool);
     if (this.sessions.size) this.select(this.sessions.keys().next().value);
@@ -553,7 +562,24 @@ export class AgentWorkspace {
   handlePacket(packet) {
     for (const panel of this.sessions.values()) {
       if (!panel.shellId || panel.shellId !== packet.meta?.shell_id) continue;
+      if (panel.agent?.prompt) {
+        if (packet.kind === Kind.SHELL_EXIT) this.ctx.onActivity?.("Codex · process exited" +
+          (packet.meta.code == null ? " · check terminal" : " · code " + packet.meta.code));
+        else if (packet.kind === Kind.SHELL_DATA && panel.taskStarting) {
+          panel.taskStarting = false;
+          this.ctx.onActivity?.("Codex · terminal output received · open Agents for approvals");
+        }
+      }
       panel.handlePacket(packet);
+      if (panel.agent?.prompt && [Kind.SHELL_DATA, Kind.SHELL_EXIT].includes(packet.kind)) {
+        // Mirror the parsed terminal, never raw ANSI or another tool's output.
+        const emu = panel.view.emu;
+        const rows = emu.altScreen ? emu.lines : emu.scrollback.slice(-160).concat(emu.lines);
+        const output = rows.map(row=>row.chars.join("").trimEnd()).join("\n").trimEnd();
+        const status = panel.shellId ? "Live · Open agents for approvals" :
+          "Process exited · " + (packet.meta.code ?? "unknown status");
+        this.ctx.onTaskOutput?.(status, output || undefined);
+      }
       if (!panel.shellId) {
         for (const el of panel.root.querySelectorAll(".agent-compose input, [type=submit]")) el.disabled = true;
         this.update();

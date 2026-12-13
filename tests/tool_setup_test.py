@@ -94,7 +94,7 @@ class ToolSetup(unittest.TestCase):
             tty.readline.return_value = task["id"]
             fh.main()
             run.assert_called_once_with([str(exe), "-p", fh.prompt(task)],
-                                        stdin=subprocess.DEVNULL, cwd=self.home)
+                                        stdin=subprocess.DEVNULL, cwd=self.home.resolve())
         fh.profile_path().chmod(0o644)
         with self.assertRaises(ValueError):
             fh.read_profile()
@@ -150,7 +150,7 @@ class ToolSetup(unittest.TestCase):
         plan = session.handle({"op":"plan", "keys":["configure/freehand"]})
         self.assertFalse(fh.profile_path().exists())
         session.handle({"op":"apply", "approval":plan["approval"]})
-        self.assertEqual(fh.read_profile(), (str(tool), str(self.home)))
+        self.assertEqual(fh.read_profile(), (str(tool), str(self.home.resolve())))
         recent = tools.WebSession().handle({"op":"scan"})["history"]
         self.assertEqual(recent[0]["result"], "Profile saved")
         self.assertNotIn(str(tool), str(recent))

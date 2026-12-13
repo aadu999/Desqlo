@@ -101,6 +101,7 @@ pub mod packet_kind {
     pub const MOUSE_WHEEL: u8 = 3;
     pub const KEY_EVENT: u8 = 4;
     pub const CLIPBOARD_SET: u8 = 5;
+    pub const CLIPBOARD_TRANSFER: u8 = 6;
 
     // Shell channel (3)
     pub const SHELL_OPEN: u8 = 1;

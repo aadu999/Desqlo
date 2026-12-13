@@ -5,7 +5,7 @@ import { h, toast } from "./ui.js";
 
 const active = t => ["draft", "queued", "running", "waiting"].includes(t.status);
 
-export function taskBoard(stepUp) {
+export function taskBoard(stepUp, devices = () => [], reviewHostTask) {
   const create = h("button", { class: "btn task-primary", onclick: () => open() }, "+ New task");
   const summary = h("summary", {}, "Tasks");
   const list = h("div");
@@ -118,6 +118,17 @@ export function taskBoard(stepUp) {
       h("option", {value:""}, t ? "Choose a delegate" : "Unassigned · save as draft"),
       ...delegates.map(name => h("option", { value:name }, name)));
     if (t?.assignee && delegates.includes(t.assignee)) select.value = t.assignee;
+    const hosts = !plan && (!t || t.status === "draft") ? devices() : [];
+    const host = h("select",{class:"select","aria-label":"Task computer"},
+      hosts.map(d=>h("option",{value:d.id},d.label)));
+    const direct = h("button",{type:"button",class:"btn btn-primary",onclick:()=>{
+      if (!t && (!title.reportValidity() || !instructions.reportValidity())) return;
+      const device = hosts.find(d=>String(d.id)===host.value);
+      if (!device) return;
+      const text = t ? t.title+"\n\n"+t.instructions : title.value+"\n\n"+instructions.value;
+      dialog.close();
+      reviewHostTask(device, text);
+    }},"Review on computer");
     const ready = runners.filter(r => !r.busy);
     const choices = [];
     for (const image of new Set(ready.map(r=>r.image))) {
@@ -210,6 +221,9 @@ export function taskBoard(stepUp) {
         inventory.filter(i=>i.mission===t.mission).map(i=>h("div",{dataset:{source:i.id}},i.title+" · "+state(i)))) ,
       !t && dependencies,
       t?.image && h("small",{class:"muted"},"Offline check · " + t.image),
+      hosts.length > 0 && h("fieldset",{class:"task-inputs"},
+        h("legend",{},"Run in Codex"),host,direct,
+        h("small",{class:"muted"},"Opens an encrypted session for review. Requires operator access and a configured Codex workspace. The gateway queue stays unchanged.")),
       assignable && manual,
       assignable && help,
       error,

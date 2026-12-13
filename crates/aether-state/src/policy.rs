@@ -153,9 +153,18 @@ fn shellexpand_tilde(path: &str) -> String {
 fn canonicalize_best_effort(path: &str) -> PathBuf {
     let p = Path::new(path);
     std::fs::canonicalize(p).unwrap_or_else(|_| {
-        // For paths that don't exist yet, normalize manually
-        let mut result = PathBuf::new();
-        for component in p.components() {
+        // Resolve existing parents of a new file (e.g. macOS /tmp -> /private/tmp).
+        let (mut result, suffix) = p
+            .ancestors()
+            .skip(1)
+            .find_map(|parent| {
+                Some((
+                    std::fs::canonicalize(parent).ok()?,
+                    p.strip_prefix(parent).ok()?,
+                ))
+            })
+            .unwrap_or_else(|| (PathBuf::new(), p));
+        for component in suffix.components() {
             match component {
                 std::path::Component::ParentDir => {
                     result.pop();

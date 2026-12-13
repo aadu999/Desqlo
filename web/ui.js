@@ -77,7 +77,7 @@ export function modal({ title, body, actions = [{ label: "OK", value: true, kind
       if (e.target === backdrop && dismissable) close(null);
     });
     document.addEventListener("keydown", onKey, true);
-    document.body.append(backdrop);
+    (document.fullscreenElement || document.body).append(backdrop);
     const autofocus = dialog.querySelector("[autofocus]") || buttons[buttons.length - 1];
     autofocus?.focus();
   });

@@ -113,7 +113,7 @@ Channels: `1 Screen`, `2 Input`, `3 Shell`, `4 Files`, `5 Control`, `6 Semantic`
 | 7    | FRAME_END        | a→v | `{"frame_id": u64, "display_idx", "width", "height"}` — all tiles of the frame sent   |
 | 5    | FRAME_ACK        | v→a | `{"frame_id": u64}` — sent once the frame's tiles are drawn (agent keeps ≤ 2 frames un-acked) |
 
-### Input (2) — viewer → agent
+### Input (2)
 
 Coordinates are in captured-frame pixels of the given display.
 
@@ -124,6 +124,10 @@ Coordinates are in captured-frame pixels of the given display.
 | 3    | MOUSE_WHEEL   | `{"dx": i32, "dy": i32}` — notches; positive `dy` scrolls down, positive `dx` right     |
 | 4    | KEY_EVENT     | `{"key": UnifiedKey, "down": bool}`                                                    |
 | 5    | CLIPBOARD_SET | `{"text": str}` — agent types the text into the focused window                         |
+| 6    | CLIPBOARD_TRANSFER | Timed Mac or Linux desktop operator, request and response with matching `id` |
+
+When encrypted SESSION_INFO advertises `text_clipboard` (or the older `mac_clipboard` flag), send `{id: u32, op: "copy" | "fetch" | "paste", text?: string}`. Copy requests a new selection, fetch reads existing text and paste writes plain text before sending Command+V on macOS or Ctrl+V on Linux. Linux copy checks for changed text, so use fetch to retrieve an unchanged selection. Replies carry the same ID and either text, an error, or an acknowledgement without text. The limit is 64 KiB UTF-8. Other input messages are viewer to agent only.
+
 
 `UnifiedKey` JSON: a string for named keys (`"Return"`, `"NumpadEnter"`, `"Space"`, `"Tab"`,
 `"Backspace"`, `"Escape"`, `"Delete"`, `"Insert"`, `"Home"`, `"End"`, `"PageUp"`, `"PageDown"`,
@@ -206,4 +210,10 @@ Encrypted SESSION_INFO includes `environment: true` only for a timed browser-key
 - `{"op":"scan"}` returns the local tool catalog, eligibility and recent history.
 - `{"op":"plan","keys":["ruff"]}` accepts 1–12 distinct permitted keys and returns a preview and random approval ID. Execution arguments stay in the helper.
 - `{"op":"apply","approval":"…"}` consumes that ID and rechecks eligibility and launcher paths. Any intervening request invalidates the plan. The helper uses a monotonic 90-second review limit. An approval is scoped to this session, and proves no independent human presence.
+- Any number of intermediate `{"progress":{"phase":"…"}}` messages can precede the final response. Install progress includes the tool key, one-based number and total, step and steps. Only the final reply completes the request.
 - Failures return an error. No automatic retries. See [setup and recovery](engineering-tools.md#provision-from-the-browser).
+
+
+## Interactive Codex tasks
+
+When SESSION_INFO includes `codex_tasks: true`, AGENT_OPEN for `tool: "codex"` with `resume: false` accepts an optional plain text `prompt` up to 8192 UTF-8 bytes. The host passes it as one positional argument after `--` to its configured executable. Local process arguments and model providers may see the prompt. The viewer asks for review on each launch. Interactive sessions do not update gateway queue status.

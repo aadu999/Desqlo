@@ -29,6 +29,22 @@ use crate::shell::{ShellEvent, ShellManager};
 use crate::tile_encoder::TileEncoder;
 
 pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(25);
+#[cfg(all(target_os = "macos", feature = "desktop"))]
+mod clipboard;
+#[cfg(all(target_os = "linux", feature = "desktop"))]
+#[path = "session/linux_clipboard.rs"]
+mod clipboard;
+
+fn desktop_clipboard_available() -> bool {
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
+    {
+        clipboard::available()
+    }
+    #[cfg(not(all(target_os = "linux", feature = "desktop")))]
+    {
+        cfg!(all(target_os = "macos", feature = "desktop"))
+    }
+}
 mod direct;
 mod operator;
 mod provision;
@@ -854,8 +870,9 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::Receiver<FramePa
         input_focus: input_focus.clone(),
     };
     let files = FilesHandler::default();
-    let mut aether =
-        crate::aether::AetherRuntime::new(Arc::new(crate::semantic::SystemSemanticObserver));
+    let mut aether = crate::aether::AetherRuntime::new(crate::semantic::session_observer(
+        desktop.is_some() && ctx.profile == HostProfile::TrustedOperator,
+    ));
     if ctx.profile == HostProfile::Observer {
         use aether_state::ActionCapability::{DesktopObserve, SemanticObserve};
         aether.set_policy(aether_state::ExecutionPolicy {
@@ -888,6 +905,11 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::Receiver<FramePa
                 "hostname": ctx.hostname,
                 "direct": offer,
                 "environment":ctx.provision.is_some(),
+                "text_clipboard": desktop_clipboard_available() && desktop.is_some() && ctx.deadline.is_some()
+                    && ctx.profile.permits(Channel::Input, packet_kind::CLIPBOARD_TRANSFER),
+                "mac_clipboard": cfg!(all(target_os = "macos", feature = "desktop"))
+                    && desktop.is_some() && ctx.deadline.is_some() && ctx.profile.permits(Channel::Input, packet_kind::CLIPBOARD_TRANSFER),
+                "codex_tasks": ctx.deadline.is_some() && ctx.workspace.as_ref().is_some_and(|w| w.tools().contains(&"codex")),
                 "agent_tools": ctx.workspace.as_ref().map(workspace::Workspace::tools),
                 "operator_until": ctx.deadline.map(|deadline| deadline.unix_secs),
                 "os": local_os(),
@@ -998,6 +1020,13 @@ async fn handle_packet(
             };
             res.input_focus.note_input(focus);
             if let Some(d) = desktop {
+                #[cfg(all(any(target_os = "linux", target_os = "macos"), feature = "desktop"))]
+                if packet.kind == packet_kind::CLIPBOARD_TRANSFER {
+                    if let Some(deadline) = ctx.deadline {
+                        clipboard::transfer(ctx, deadline, d.input.as_ref(), &packet).await;
+                    }
+                    return;
+                }
                 handle_input(d.input.as_ref(), &packet);
             }
         }
@@ -1766,6 +1795,51 @@ mod tests {
         }
     }
 
+    // Used only by the encrypted browser fixture. No live desktop or general clipboard.
+    #[cfg(all(target_os = "macos", feature = "desktop"))]
+    #[tokio::test]
+    #[ignore = "requires a disposable loopback test gateway"]
+    async fn clipboard_browser_fixture() {
+        struct Pad;
+        impl InputBackend for Pad {
+            fn send(&self, event: InputEvent) {
+                if let InputEvent::Key {
+                    key: UnifiedKey::Char('c'),
+                    down: true,
+                } = event
+                {
+                    clipboard::simulate_copy();
+                }
+            }
+        }
+        let path = PathBuf::from(std::env::var_os("DESQLO_FIXTURE_CONFIG").unwrap());
+        let config = AgentConfig::load(&path).unwrap();
+        assert!(
+            config
+                .server_url
+                .strip_prefix("http://127.0.0.1:")
+                .unwrap()
+                .parse::<u16>()
+                .is_ok()
+        );
+        assert!(std::env::var_os("DESQLO_OPERATOR_KEY_FILE").is_some());
+        let mut agent = AgentRuntime::new(config, path, false).unwrap();
+        let mut handle = fixture(Mode::Ok, 0).handle;
+        handle.input = Arc::new(Pad);
+        agent.desktop = Arc::new(Mutex::new(Some(handle)));
+        agent.deadline = Some(
+            OperatorDeadline::new(
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs()
+                    + 90,
+            )
+            .unwrap(),
+        );
+        agent.run_forever().await.unwrap();
+    }
+
     struct Fixture {
         handle: DesktopHandle,
         shared: SharedDesktop,
@@ -2158,6 +2232,10 @@ mod tests {
             }
             let parsed = output.split("DESQLO_PID=").skip(1).find_map(|rest| {
                 let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+                // A PTY packet can end in the middle of a PID.
+                if !rest[digits.len()..].starts_with(['\r', '\n']) {
+                    return None;
+                }
                 digits.parse::<i32>().ok()
             });
             if let (Some(pid), true) = (parsed, frame_seen) {
