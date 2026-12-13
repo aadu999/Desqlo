@@ -223,6 +223,10 @@ impl Database {
                 task_id TEXT PRIMARY KEY REFERENCES work_items(id) ON DELETE CASCADE,
                 role TEXT NOT NULL, target TEXT
             );
+            CREATE TABLE IF NOT EXISTS worker_claims (
+                day INTEGER NOT NULL, role TEXT NOT NULL, claims INTEGER NOT NULL,
+                PRIMARY KEY(day,role)
+            );
             CREATE TABLE IF NOT EXISTS advisor_usage (day INTEGER PRIMARY KEY, calls INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS mission_steps (
                 mission TEXT NOT NULL, step TEXT NOT NULL,

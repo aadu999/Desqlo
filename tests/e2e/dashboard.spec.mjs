@@ -159,4 +159,31 @@ test("command center search, keyboard controls and responsive layout", async ({ 
   expect(plan.next.device).toBe("sample-3");
   expect(plan.next.passRulesOut).toEqual(["Revision alone","Either factor"]);
   expect(plan.cells.map(c=>c.state)).toEqual(["Fail","Missing","Missing","Pass"]);
+
+  await page.route("**/api/tasks",route=>route.fulfill({json:{
+    delegates:[],day:42,usage:[{day:42,role:"analysis",claims:6},{day:40,role:"review",claims:2}],
+    risks:{plan:"stalled"},
+    models:[{name:"atlas",role:"analysis",state:"Stalled"},{name:"nova",role:"analysis",state:"Recently polled",helpful:7,rated:8}],
+    tasks:[
+      {id:"plan",title:"Release readiness · Plan",status:"running",role:"analysis",stalled:true,assignee:"atlas",mission:"sample",updated:now-400,result:"",instructions:"Review builds"},
+      {id:"brief",title:"Release readiness · Brief",status:"waiting",role:"review",target:"judge",mission:"sample",depends_on:["plan"],updated:now}
+    ]
+  }}));
+  await page.reload();
+  await expect(page.locator(".tasks summary")).toContainText("Needs attention (1)");
+  await page.locator(".tasks summary").click();
+  const panel=page.locator(".supervision");
+  await expect(panel).toContainText("1 downstream step at risk");
+  await expect(panel).toContainText("Consider nova");
+  await panel.getByLabel("Analysis USD").fill("0.12");
+  await expect(panel).toContainText("$0.72");
+  await panel.getByLabel("Claim period").selectOption("7");
+  await panel.getByLabel("Review USD").fill("0.25");
+  await expect(panel).toContainText("$1.22");
+  await page.setViewportSize({width:360,height:780});
+  expect(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  await page.setViewportSize({width:1080,height:960});
+  if(process.env.DESQLO_DOCS_CAPTURE==="1") await page.locator(".tasks").screenshot({path:path.join(root,"docs/images/supervision.png")});
+  await panel.locator(".risk-row").click();
+  await expect(page.getByRole("dialog")).toContainText("Stop mission");
 });

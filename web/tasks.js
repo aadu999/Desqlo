@@ -1,3 +1,4 @@
+import { supervisor } from "./supervision.js";
 import { missionPicker, workflows, ratingLabel } from "./mission.js";
 import { api } from "./api.js";
 import { h, toast } from "./ui.js";
@@ -9,7 +10,8 @@ export function taskBoard(stepUp) {
   const summary = h("summary", {}, "Tasks");
   const list = h("div");
   const presence = h("div", { class:"worker-presence" });
-  const root = h("details", { class: "tasks" }, summary, presence, list);
+  const monitor = supervisor(open);
+  const root = h("details", { class: "tasks" }, summary, monitor.root, presence, list);
   let runners = [], models = [], inventory = [];
   const assignment = t => t.assignee || t.target || (t.role ? "Automatic" : "Unassigned");
   const state = t => {
@@ -42,7 +44,8 @@ export function taskBoard(stepUp) {
         presence.append(h("span",{class:"badge",title},m.name," · ",m.role," · ",m.state,ratingLabel(m)));
       }
       const name = document.activeElement?.dataset?.task;
-      summary.textContent = "Tasks · " + tasks.filter(active).length + " active";
+      const count = monitor.update(data);
+      summary.textContent = "Tasks · " + tasks.filter(active).length + " active" + (count ? " · Needs attention ("+count+")" : "");
       list.replaceChildren(...tasks.map(t =>
         h("button", { class: "task-row", dataset: {task: t.id}, onclick: () => open(t) },
           h("span", { class: "task-state " + state(t) }, state(t)),
@@ -74,6 +77,7 @@ export function taskBoard(stepUp) {
       runners = [];
       models = [];
       inventory = [];
+      monitor.update({tasks:[]});
       presence.replaceChildren();
       summary.textContent = "Tasks · refresh failed";
       list.replaceChildren(h("p", {}, "Task board unavailable. Retrying automatically."));

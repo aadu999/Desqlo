@@ -60,9 +60,31 @@ fn announce(previous: &Alerts, active: &Alerts, now: i64) {
 pub async fn run(state: AppState) {
     let log = std::env::var("DESQLO_FLEET_EVENTS").as_deref() == Ok("1");
     let mut failed = false;
+    let mut risks = BTreeSet::new();
     let mut announced = Alerts::new();
     loop {
         tokio::time::sleep(Duration::from_secs(15)).await;
+        if log {
+            let now = unix_now_secs();
+            match desqlo_server::tasks::supervision(&state.db, now).await {
+                Ok(rows) => {
+                    let current: BTreeSet<_> = rows.into_iter().collect();
+                    for (event, changes) in [
+                        ("task_risk_cleared", risks.difference(&current)),
+                        ("task_risk_opened", current.difference(&risks)),
+                    ] {
+                        for (id, reason) in changes {
+                            eprintln!(
+                                "{}",
+                                json!({"at":now,"event":event,"task_id":id,"reason":reason})
+                            );
+                        }
+                    }
+                    risks = current;
+                }
+                Err(_) => eprintln!("{}", json!({"at":now,"event":"task_monitor_unavailable"})),
+            }
+        }
         let result = sample(&state).await;
         if failed != result.is_err() {
             failed = result.is_err();

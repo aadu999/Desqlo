@@ -697,3 +697,10 @@ body.mobile-fullscreen .desktop-stage.fullscreen {
 .recovery form { margin-top: 16px; }
 .recovery-list article { display: grid; gap: 8px; padding: 16px 0; border-top: 1px solid var(--border); grid-template-columns: minmax(0,1fr); }
 .recovery-list code { font-size: 12px; overflow-wrap: anywhere; }
+.risk-list { max-height: 240px; overflow: auto; }
+.risk-row { display: grid; gap: 4px; width: 100%; text-align: left; background: var(--panel); color: inherit; border: 1px solid var(--border); border-left: 3px solid #f3b563; border-radius: 8px; padding: 12px; margin-bottom: 10px; cursor: pointer; overflow-wrap: anywhere; }
+.risk-row:hover { border-color: var(--accent); }
+.claim-cost { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr)); align-items:center; margin: 0 0 14px; font-size:14px; }
+.claim-cost > * { min-width:0; }
+.claim-cost output, .claim-cost small { grid-column:1/-1; }
+.claim-cost output { color:var(--accent); }

@@ -244,6 +244,7 @@ test("create and delegate a task without any devices", async ({page}) => {
     expect(received[5].data.inputs.map(i=>i.title).sort()).toEqual(["Release readiness · Challenge","Release readiness · Plan"]);
     const brief=page.locator(".task-row").filter({hasText:"Release readiness · Brief"});
     await expect(brief).toContainText("approved");
+    await expect(page.locator(".claim-cost")).toContainText("4 analysis · 2 review");
     await brief.click();
     await expect(dialog.locator(".mission-steps")).toContainText("Release readiness · Plan · completed");
     await expect(dialog.locator(".task-output")).toHaveText("Both inputs agree.");

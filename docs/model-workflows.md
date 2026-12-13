@@ -36,6 +36,28 @@ Ratings stay in the gateway database and are excluded from the default advisor r
 
 [Dean W. Perkins's post](https://x.com/deanwperkins/status/2131722923748589713) highlights patterns described in [Anthropic's guide](https://www.anthropic.com/engineering/building-effective-agents). Use the cheapest workflow that answers the question. One analysis task handles a simple request. Named routing, chained inputs, parallel work and one bounded critique cycle handle more involved decisions. The owner selects a fixed workflow. The model cannot create additional steps. The [browser evaluation](../tests/e2e/tasks.spec.mjs) checks ordering, evidence flow, claim counts and rejection using synthetic responses. It does not measure real model accuracy.
 
+## Mission supervision
+
+Open **Tasks** to see model work that needs attention. A delay affecting three waiting steps appears ahead of one affecting a single step. Select a warning to inspect the task and its inputs. A shared descendant counts once per warning. Counts use the current task board and can overlap across warnings.
+
+![A stalled planner, alternate worker and seven days of synthetic claim estimates](images/supervision.png)
+
+| Signal | When it appears | What to check |
+| --- | --- | --- |
+| Stalled | Five minutes without a running task update | Check whether a slow provider call is still active before retrying. |
+| Unavailable | A step has been eligible for at least a minute without an eligible worker currently busy on fresh work or polling within 45 seconds | Check worker registration, the pinned name and connectivity. |
+| Blocked | A direct input failed, was cancelled or is missing | Inspect the input before starting another run. |
+
+These rules identify likely delays. They cannot predict whether the model will produce a good answer. Suggestions use recent polls and the existing owner rating order. They exclude workers already attached to the mission or direct inputs. A suggestion grants no authority. Review provider access and costs before stopping a mission and creating a replacement. Existing requests may still incur charges.
+
+For unattended monitoring enable `DESQLO_FLEET_EVENTS=1` on the gateway. Every 15 seconds it checks for changes and emits `task_risk_opened` and `task_risk_cleared` JSON events on stderr with time, task ID and reason. The first successful sample after restart announces current risks again. A cleared warning only means its condition ended. The gateway emits `task_monitor_unavailable` if the risk query fails.
+
+### Estimate worker spending
+
+After the first successful model claim, choose today, seven days or thirty days (UTC, including today). Enter the average USD cost per claim for each used role. Rates remain in the current page and apply to the entire selected period. For example, six analysis claims at $0.12 and two reviews at $0.25 give an estimate of $1.22.
+
+The gateway counts all its model worker claims from the upgrade onward. It stores daily totals by role in SQLite, pruning days outside the 30-day window on the next claim. Retries count again, even if a worker never reaches a provider. Empty polls, unclaimed steps, Ask Desqlo and independently run agent sessions are excluded. Reconcile against provider invoices and set limits at the provider.
+
 ## Example workflow
 
 1. Create a task called **Risk assessment**. Choose **AI analysis · Automatic** and describe the risks to assess. Include only material the provider is permitted to process.

@@ -149,6 +149,35 @@ fn task(row: SqliteRow) -> Value {
     })
 }
 
+// Only task IDs and fixed reason codes may reach unattended event collectors.
+pub async fn supervision(
+    db: &Database,
+    now: i64,
+) -> Result<std::collections::BTreeMap<String, String>, sqlx::Error> {
+    let rows=sqlx::query_as::<_,(String,String)>(
+        "WITH risks AS (
+          SELECT w.id, CASE
+            WHEN w.status='running' AND w.updated<=?1-300 THEN 'stalled'
+            WHEN w.status='waiting' AND EXISTS (
+              SELECT 1 FROM job_inputs i LEFT JOIN work_items p ON p.id=i.source
+              WHERE i.task_id=w.id AND (p.id IS NULL OR p.status IN ('failed','cancelled'))) THEN 'blocked'
+            WHEN w.status='waiting' AND max(w.created,coalesce(s.due,0))<=?1-60
+              AND NOT EXISTS (SELECT 1 FROM job_inputs i LEFT JOIN work_items p ON p.id=i.source
+                WHERE i.task_id=w.id AND (p.status IS NOT 'completed' OR p.updated>?1-60))
+              AND NOT EXISTS (
+                SELECT 1 FROM model_roles r JOIN delegates d USING(name) LEFT JOIN model_polls q USING(name)
+                WHERE d.expires>?1 AND r.role=j.role AND (j.target IS NULL OR j.target=r.name)
+                  AND (q.seen>?1-45 OR EXISTS (SELECT 1 FROM work_items b WHERE b.assignee=r.name AND b.status='running' AND b.updated>?1-300))
+                  AND (j.role!='review' OR NOT EXISTS (SELECT 1 FROM job_inputs i JOIN work_items p ON p.id=i.source WHERE i.task_id=w.id AND p.assignee=r.name)))
+              THEN 'unavailable'
+          END AS reason
+          FROM work_items w JOIN model_jobs j ON j.task_id=w.id LEFT JOIN model_schedule s ON s.task_id=w.id
+          WHERE w.status IN ('waiting','running')
+        ) SELECT id,reason FROM risks WHERE reason IS NOT NULL")
+        .bind(now).fetch_all(db.pool()).await?;
+    Ok(rows.into_iter().collect())
+}
+
 async fn board(
     State(s): State<AppState>,
     _: AuthenticatedSession,
@@ -200,8 +229,12 @@ async fn board(
          (w.status='waiting' AND w.id IN (SELECT id FROM blocked)) AS blocked
          FROM work_items w LEFT JOIN model_jobs m ON m.task_id=w.id LEFT JOIN model_schedule s ON s.task_id=w.id LEFT JOIN model_feedback f ON f.task_id=w.id ORDER BY status IN ('draft','queued','running','waiting') DESC,updated DESC,w.rowid DESC LIMIT 200").bind(now).bind(now-300)
         .fetch_all(s.db.pool()).await.map_err(DbError::from)?;
+    let risks = supervision(&s.db, now).await.map_err(DbError::from)?;
+    let usage=sqlx::query_as::<_,(i64,String,i64)>("SELECT day,role,claims FROM worker_claims WHERE day BETWEEN ? AND ? ORDER BY day DESC,role")
+        .bind(now/86400-29).bind(now/86400).fetch_all(s.db.pool()).await.map_err(DbError::from)?
+        .into_iter().map(|(day,role,claims)|json!({"day":day,"role":role,"claims":claims})).collect::<Vec<_>>();
     Ok(Json(
-        json!({"models":models,"runners":runners,"delegates":workers,"tasks":rows.into_iter().map(task).collect::<Vec<_>>()}),
+        json!({"risks":risks,"usage":usage,"day":now/86400,"models":models,"runners":runners,"delegates":workers,"tasks":rows.into_iter().map(task).collect::<Vec<_>>()}),
     ))
 }
 
@@ -721,6 +754,15 @@ async fn next_model_job(
         return Ok(Json(json!({"task":null})));
     };
     let mut item = task(row);
+    // Count successful claims in the same transaction, even for later retries.
+    let day = now / 86400;
+    sqlx::query("INSERT INTO worker_claims VALUES(?,?,1) ON CONFLICT(day,role) DO UPDATE SET claims=claims+1")
+        .bind(day).bind(&request.role).execute(&mut *tx).await.map_err(DbError::from)?;
+    sqlx::query("DELETE FROM worker_claims WHERE day<?")
+        .bind(day - 29)
+        .execute(&mut *tx)
+        .await
+        .map_err(DbError::from)?;
     // Bind feedback to this registration at claim time. Revoking a name cascades
     // through its feedback, so a replacement never inherits the previous record.
     sqlx::query("INSERT OR REPLACE INTO model_feedback(task_id,name) VALUES(?,?)")

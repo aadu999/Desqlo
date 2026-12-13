@@ -873,11 +873,16 @@ async fn delegation_without_devices_is_scoped_and_replay_safe() {
         .0,
         409
     );
+    let snapshot = call("/api/tasks", "owner", Value::Null).await.1;
+    assert_eq!(snapshot["risks"][first_id], "stalled");
+    assert_eq!(snapshot["usage"][0]["claims"], 1);
     let stop = format!("/api/missions/{mission_id}/stop");
     assert_eq!(call(&stop, &a, json!({})).await.0, 401);
     assert_eq!(call(&stop, "owner", json!({})).await.0, 204);
     assert_eq!(call(&stop, "owner", json!({})).await.0, 409);
     let stopped = call("/api/tasks", "owner", Value::Null).await.1;
+    assert_eq!(stopped["risks"], json!({}));
+    assert_eq!(stopped["usage"], snapshot["usage"]);
     assert_eq!(
         stopped["tasks"]
             .as_array()
@@ -912,6 +917,8 @@ async fn delegation_without_devices_is_scoped_and_replay_safe() {
         call("/api/delegate/next", &a, pull.clone()).await.1["task"],
         Value::Null
     );
+    let usage = call("/api/tasks", "owner", Value::Null).await.1;
+    assert_eq!(usage["usage"][0]["claims"], 3);
     for (who, item) in [(&a, x.1), (&b, y.1)] {
         assert_eq!(
             call("/api/delegate/next", &r, review.clone()).await.1["task"],
@@ -1189,4 +1196,39 @@ async fn recovery_requires_owner_and_a_fresh_matching_rerun() {
     let history = call(route, "owner", Value::Null).await.1;
     assert_eq!(history[0]["passed_at"], now - 1);
     assert_eq!(history[0]["title"], "Diagnose");
+}
+
+#[tokio::test]
+async fn supervision_waits_for_schedules_and_inputs() {
+    use desqlo_server::tasks::supervision;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("tasks.db")).await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO work_items(id,title,instructions,status,created,updated) VALUES
+        ('plan','Plan','','waiting',0,0),('review','Review','','waiting',0,0);
+        INSERT INTO model_jobs VALUES('plan','analysis',NULL),('review','review',NULL);
+        INSERT INTO job_inputs VALUES('review','plan');
+        INSERT INTO model_schedule VALUES('plan',100);",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    assert!(supervision(&db, 159).await.unwrap().is_empty());
+    let warnings = supervision(&db, 160).await.unwrap();
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings["plan"], "unavailable");
+    sqlx::query("UPDATE work_items SET status='failed' WHERE id='plan'")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(supervision(&db, 161).await.unwrap()["review"], "blocked");
+    sqlx::query("UPDATE work_items SET status='completed',updated=162 WHERE id='plan'")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert!(supervision(&db, 221).await.unwrap().is_empty());
+    assert_eq!(
+        supervision(&db, 222).await.unwrap()["review"],
+        "unavailable"
+    );
 }

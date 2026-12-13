@@ -4,6 +4,10 @@ Desqlo is a self-hosted remote access & agentic computing platform written in Ru
 
 ## Fleet command center
 
+[Supervise missions](docs/model-workflows.md#mission-supervision) from **Tasks**. See which delays put the most downstream work at risk, review alternate workers and estimate AI worker costs over 1, 7 or 30 days.
+
+![Mission supervision with synthetic workers and claim estimates](docs/images/supervision.png)
+
 [Incident history](docs/command-center.md#incident-history) highlights recurring problems across gateway restarts. Use the [Recovery log](docs/command-center.md#recovery-log) to link an investigation, check a rerun against the intended commit and draft a verification mission if the failure returns. [Rate model results](docs/model-workflows.md#teach-the-mission-picker) to guide future worker recommendations.
 
 [Plan a mission](docs/ask-desqlo.md#plan-a-mission) in **Ask Desqlo**. Describe your goal and review a suggested workflow, missing evidence and acceptance criteria. Check the recommended workers and estimate costs before you [launch](docs/model-workflows.md#launch-a-mission).
