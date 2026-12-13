@@ -3,7 +3,7 @@ import { test, expect } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -49,6 +49,16 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
     await expect.poll(()=>fetch(local).then(r=>r.ok).catch(()=>false)).toBe(true);
     const config = ["--config",join(home,"agent.json")];
     const enrollment = execFileSync(agent,[...config,"enroll","--server",local,"--token-stdin"],{input:token,env,encoding:"utf8"});
+    writeFileSync(join(home,"pyproject.toml"),"");
+    writeFileSync(join(home,"uv"), [
+      "#!/bin/sh", 'test "$5" = ruff || exit 1', 'touch "$HOME/ruff"', 'chmod 700 "$HOME/ruff"',
+    ].join("\n"),{mode:0o700});
+    env.PATH = home + ":/usr/bin:/bin";
+    env.DESQLO_TOOL_SETUP = fileURLToPath(new URL("../../scripts/tool_setup.py",import.meta.url));
+    env.DESQLO_TOOL_ALLOW = "ruff,prettier";
+    writeFileSync(join(home,"npm"), [
+      "#!/bin/sh", 'touch "$HOME/started"', 'sleep 12', 'touch "$HOME/finished"',
+    ].join("\n"),{mode:0o700});
     host = spawn(agent,[...config,"run","--headless"],{env,stdio:"ignore"});
     await page.goto(base);
     await page.locator('[name=password]').fill(password);
@@ -74,9 +84,29 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
       await disconnect.click();
     }
     writeFileSync(pin,JSON.stringify(record));
-    await reconnect();
+    await card.getByRole("button",{name:"Configure",exact:true}).click();
     await expect(badge).toContainText("Operator until");
     await expect(page.locator('[data-tab="shell"]')).toBeVisible();
+    const environment = page.locator('[data-tab="environment"]');
+    await expect(environment).toHaveAttribute("aria-selected","true");
+    const setup = page.locator(".environment");
+    await expect(setup.getByRole("checkbox",{name:"Microsoft FreeHand"})).toBeDisabled();
+    await setup.getByLabel("Setup profile").selectOption("Recommended");
+    await expect(setup.getByRole("checkbox",{name:"Ruff"})).toBeChecked();
+    if (process.env.DESQLO_ENV_CAPTURE === "1") {
+      await setup.screenshot({path:fileURLToPath(new URL("../../docs/images/web-environment.png",import.meta.url))});
+    }
+    await setup.getByRole("button",{name:"Review plan"}).click();
+    await expect(setup.locator("pre")).toContainText("tool install");
+    await setup.getByRole("button",{name:"Cancel"}).click();
+    await expect(setup.getByLabel("Setup profile")).toBeEnabled();
+    expect(existsSync(join(home,"ruff"))).toBe(false);
+    await setup.getByRole("checkbox",{name:"Ruff"}).check();
+    await setup.getByRole("button",{name:"Review plan"}).click();
+    await setup.getByRole("button",{name:"Apply changes"}).click();
+    await expect(setup.getByRole("status")).toContainText("Plan finished");
+    expect(existsSync(join(home,"ruff"))).toBe(true);
+    await expect(setup.getByRole("checkbox",{name:"Ruff"})).toBeDisabled();
     const agents = page.locator('[data-tab="agents"]');
     await agents.click();
     const work = page.locator(".agent-workspace");
@@ -101,11 +131,19 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
     await expect(work.getByLabel("Message codex")).toBeVisible();
     await work.getByRole("button",{name:"Close session"}).click();
     await expect(output).toContainText("opencode-started");
+    await environment.click();
+    await setup.getByRole("checkbox",{name:"Prettier"}).check();
+    await setup.getByRole("button",{name:"Review plan"}).click();
+    await setup.getByRole("button",{name:"Apply changes"}).click();
+    await expect.poll(()=>existsSync(join(home,"started"))).toBe(true);
     rmSync(pin);
     await expect(badge).toContainText("View only");
     await expect(page.locator('[data-tab="shell"]')).toHaveCount(0);
 
     await expect(agents).toHaveCount(0);
+    await expect(environment).toHaveCount(0);
+    await page.waitForTimeout(12500);
+    expect(existsSync(join(home,"finished"))).toBe(false);
 
     // The same gateway login and device pin cannot substitute for the private key.
     await disconnect.click();

@@ -89,6 +89,13 @@ pub(super) async fn dispatch(
 
     ctx.workspace = workspace::Workspace::local();
     let sender = ctx.sender.clone();
+    let (tx, rx) = mpsc::channel(1);
+    let helper = provision::local();
+    if helper.is_some() {
+        ctx.provision = Some(tx);
+    }
+    let worker = provision::serve(helper, rx, sender.clone(), deadline);
+    tokio::pin!(worker);
     let revoked = async {
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
@@ -102,6 +109,7 @@ pub(super) async fn dispatch(
         biased;
         _ = deadline.wait() => {},
         _ = revoked => {},
+        _ = &mut worker => {},
         _ = run_dispatcher(ctx, inbound) => return,
     }
     sender.close();

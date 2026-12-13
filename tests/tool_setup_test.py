@@ -98,3 +98,59 @@ class ToolSetup(unittest.TestCase):
         fh.profile_path().chmod(0o644)
         with self.assertRaises(ValueError):
             fh.read_profile()
+
+    def test_web_session_rejects_unknown_and_unapproved_actions(self):
+        self.fake("uv")
+        os.environ["DESQLO_TOOL_ALLOW"] = "ruff"
+        session = tools.WebSession()
+        for keys in ([], ["ruff", "ruff"], ["freehand"], ["../ruff"], [None]):
+            with self.assertRaises(ValueError):
+                session.handle({"op":"plan", "keys":keys})
+        with self.assertRaises(ValueError):
+            session.handle({"op":"plan", "keys":["ruff"], "args":["extra"]})
+        steps = session.handle({"op":"plan", "keys":["ruff"]})
+        with self.assertRaises(ValueError):
+            session.handle({"op":"apply", "approval":steps["approval"], "keys":["freehand"]})
+        with self.assertRaises(ValueError):
+            session.handle({"op":"apply", "approval":steps["approval"]})
+
+    @patch("tool_setup.install")
+    def test_web_plan_consumed_expired_and_separate(self, install):
+        self.fake("uv")
+        os.environ["DESQLO_TOOL_ALLOW"] = "ruff"
+        session = tools.WebSession()
+        def request():
+            plan = session.handle({"op":"plan", "keys":["ruff"]})
+            return {"op":"apply", "approval":plan["approval"]}
+        approval = request()
+        with self.assertRaises(ValueError):
+            tools.WebSession().handle(approval)
+        with patch("time.monotonic", return_value=float("inf")), self.assertRaises(ValueError):
+            session.handle(approval)
+        approval = request()
+        session.handle({"op":"scan"})
+        with self.assertRaises(ValueError):
+            session.handle(approval)
+        approval = request()
+        self.fake("ruff")
+        with self.assertRaises(ValueError):
+            session.handle(approval)
+        (self.bin/"ruff").unlink()
+        install.assert_not_called()
+        approval = request()
+        self.assertTrue(session.handle(approval)["complete"])
+        with self.assertRaises(ValueError):
+            session.handle(approval)
+        install.assert_called_once()
+
+    def test_web_profile_uses_host_paths(self):
+        tool = self.fake("freehand")
+        os.environ.update(DESQLO_TOOL_ALLOW="configure/freehand", DESQLO_AGENT_WORKSPACE=str(self.home))
+        session = tools.WebSession()
+        plan = session.handle({"op":"plan", "keys":["configure/freehand"]})
+        self.assertFalse(fh.profile_path().exists())
+        session.handle({"op":"apply", "approval":plan["approval"]})
+        self.assertEqual(fh.read_profile(), (str(tool), str(self.home)))
+        recent = tools.WebSession().handle({"op":"scan"})["history"]
+        self.assertEqual(recent[0]["result"], "Profile saved")
+        self.assertNotIn(str(tool), str(recent))

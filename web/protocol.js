@@ -33,6 +33,7 @@ export const Kind = Object.freeze({
   SHELL_CLOSE: 4,
   SHELL_EXIT: 5,
   AGENT_OPEN: 6,
+  ENVIRONMENT: 7,
   // Files
   FILE_LIST_DIR: 1,
   FILE_READ_CHUNK: 2,

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Local engineering tool inventory and operator-reviewed, per-user installs."""
 import os
+import json
+import time
+import tempfile
 from pathlib import Path
 import shlex
 import shutil
@@ -104,7 +107,7 @@ def plan(key, found):
     return steps
 
 
-def install(key, steps):
+def private_folder():
     if os.geteuid() == 0:
         raise ValueError("Run setup as your regular desktop user.")
     folder = base()
@@ -112,6 +115,11 @@ def install(key, steps):
     info = folder.lstat()
     if folder.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError("Tool installation directory must be private and owned by you.")
+    return folder
+
+
+def install(key, steps):
+    folder = private_folder()
     env = {k:v for k,v in os.environ.items() if k in {
         "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "SHELL", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"}}
     env.update(PATH=os.pathsep.join([p for p in os.get_exec_path() if os.path.isabs(p)] +
@@ -142,6 +150,138 @@ def recorded(client):
         return dest.parent == base() and dest.is_dir()
     except (ValueError, OSError):
         return False
+
+
+def history():
+    path = base() / "web-activity.json"
+    if not path.exists():
+        return []
+    private_folder()
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 8192:
+        raise ValueError("Check the host activity file.")
+    entries = json.loads(path.read_bytes())
+    if not isinstance(entries, list) or len(entries) > 25:
+        raise ValueError("Invalid host activity.")
+    for item in entries:
+        if (not isinstance(item, dict) or set(item) != {"time", "key", "result"}
+                or not isinstance(item["time"], int) or not isinstance(item["key"], str)
+                or not isinstance(item["result"], str)):
+            raise ValueError("Invalid host activity.")
+    return entries
+
+
+def save_history(entries):
+    folder = private_folder()
+    with tempfile.NamedTemporaryFile(dir=folder, mode="w", delete=False) as tmp:
+        try:
+            json.dump(entries, tmp)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            os.replace(tmp.name, folder / "web-activity.json")
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+
+
+class WebSession:
+    """One helper per encrypted session. Browser input never supplies paths or argv."""
+    def __init__(self):
+        self.pending = None
+        self.allowed = set(os.getenv("DESQLO_TOOL_ALLOW", "").split(","))
+        project = Path(os.getenv("DESQLO_AGENT_WORKSPACE", ""))
+        self.project = project if project.is_absolute() and project.is_dir() else None
+        self.history = history()
+        self.configured = False
+
+    def catalog(self):
+        found, needed = inventory(self.project)
+        rows = []
+        for name, path in found.items():
+            manager = PACKAGES[name][0] if name in PACKAGES else None
+            reason = ("Detected" if path else "Manual setup" if not manager else
+                      "Host restricted" if name not in self.allowed else
+                      "Needs " + manager if not found[manager] else "")
+            rows.append(dict(key=name, name=name, reason=reason, recommended=name in needed))
+        for client, title in CLIENTS.items():
+            if not found[client]:
+                continue
+            key = "token/" + client
+            reason = ("Setup recorded" if recorded(client) else
+                      "Host restricted" if key not in self.allowed else
+                      "Needs git" if not found["git"] else "")
+            rows.append(dict(key=key, name="TokenEconomizer · " + title, reason=reason, recommended=True))
+        if "configure/freehand" in self.allowed:
+            reason = ("Saved" if self.configured else "Needs FreeHand" if not found["freehand"] else
+                      "Needs host project" if not self.project else "")
+            rows.append(dict(key="configure/freehand", name="Save FreeHand project", reason=reason))
+        return found, rows
+
+    def handle(self, request):
+        pending, self.pending = self.pending, None
+        if not isinstance(request, dict):
+            raise ValueError("Invalid request")
+        found, rows = self.catalog()
+        available = {row["key"] for row in rows if not row["reason"]}
+        if request == {"op": "scan"}:
+            return {"tools": rows, "history": self.history}
+        if request.keys() == {"op", "keys"} and request["op"] == "plan":
+            keys = request["keys"]
+            if (not isinstance(keys, list) or not 1 <= len(keys) <= 12 or
+                    not all(isinstance(k, str) and k in available for k in keys) or
+                    len(set(keys)) != len(keys)):
+                raise ValueError("Select available tools permitted by this host.")
+            jobs = []
+            preview = []
+            for key in keys:
+                if key == "configure/freehand":
+                    steps = []
+                    preview.append("Save FreeHand launcher " + ascii(found["freehand"]) +
+                                   " and project " + ascii(str(self.project)) + " in the local profile.")
+                else:
+                    steps = plan(key, found)
+                    preview.extend(shlex.join(step) for step in steps)
+                jobs.append((key, steps))
+            if len(json.dumps(preview)) > 32000:
+                raise ValueError("Select fewer tools.")
+            token = uuid.uuid4().hex
+            self.pending = (token, time.monotonic()+90, found, jobs)
+            return {"approval": token, "preview": preview}
+        if (request.keys() != {"op", "approval"} or request["op"] != "apply" or
+                not pending or request["approval"] != pending[0] or time.monotonic() >= pending[1]
+                or found != pending[2] or any(k not in available for k, _ in pending[3])):
+            raise ValueError("Review a fresh plan. The selection expired, changed or was already used.")
+        for key, steps in pending[3]:
+            self.history.insert(0, {"key":key, "time":int(time.time()), "result":"Started"})
+            del self.history[25:]
+            save_history(self.history)
+            try:
+                if key == "configure/freehand":
+                    import runpy
+                    helper = Path(__file__).resolve().with_name(
+                        "desqlo-freehand" if Path(__file__).name == "desqlo-tools" else "freehand_task.py")
+                    runpy.run_path(str(helper))["save_profile"](found["freehand"], self.project)
+                    self.configured = True
+                    result = "Profile saved"
+                else:
+                    install(key, steps)
+                    result = ("Verify in client" if key.startswith("token/") else
+                              "Detected" if location(key) else "Check PATH")
+                self.history[0]["result"] = result
+                save_history(self.history)
+            except (OSError, ValueError) as exc:
+                self.history[0]["result"] = "Failed"
+                save_history(self.history)
+                raise ValueError(f"{key} failed. Check this host before retrying. Earlier changes may remain.") from exc
+        return {"tools":self.catalog()[1], "history":self.history, "complete":True}
+
+
+def web_session():
+    session = WebSession()
+    for line in sys.stdin:
+        try:
+            response = session.handle(json.loads(line))
+        except (ValueError, OSError) as exc:
+            response = {"error": str(exc)[:512], "history":session.history}
+        print(json.dumps(response), flush=True)
 
 
 def setup(parent=None):
@@ -307,4 +447,7 @@ def setup(parent=None):
 
 
 if __name__ == "__main__":
-    setup()
+    if sys.argv[1:] == ["--web-session"]:
+        web_session()
+    else:
+        setup()

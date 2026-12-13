@@ -1,3 +1,5 @@
+import { EnvironmentPanel } from "./environment.js";
+import { Kind } from "./protocol.js";
 import { recoveryLog } from "./recovery.js";
 import { askDesqlo, overview } from "./advisor.js";
 // Desqlo SPA entry point: login, devices dashboard, settings, and session workspace.
@@ -360,6 +362,9 @@ async function deviceCard(device) {
       pin === "match" && !device.quarantined && h("button", {
         type:"button", class:"btn btn-sm btn-ghost", onclick: () => showOperatorPin(device),
       }, "Operator key"),
+      pin === "match" && device.online && !device.quarantined && caps.includes("shell") &&
+        h("button", {type:"button", class:"btn btn-sm", title:"Check host provisioning access",
+          onclick:()=>connectDevice(device, true)}, "Configure"),
       connect,
     ),
   );
@@ -414,7 +419,7 @@ async function ensureStepUp() {
   await performStepUp();
 }
 
-async function connectDevice(device) {
+async function connectDevice(device, configure = false) {
   const status = pinStatus(device);
   if (status === "mismatch") return resetPin(device);
   let pinned = getPin(device.id);
@@ -433,13 +438,14 @@ async function connectDevice(device) {
   }
   const directUrl = approvedDownlink(device, await deviceFingerprint(pinned));
   leaveViews();
-  state.workspace = new Workspace(device, pinned, directUrl);
+  state.workspace = new Workspace(device, pinned, directUrl, configure === true);
 }
 
 // ---------------------------------------------------------------- workspace
 
 class Workspace {
-  constructor(device, pinnedB64, directUrl) {
+  constructor(device, pinnedB64, directUrl, configure) {
+    this.configure = configure;
     this.device = device;
     this.pinnedB64 = pinnedB64;
     this.capabilities = device.capabilities?.length ? device.capabilities : ["shell", "files"];
@@ -521,13 +527,15 @@ class Workspace {
     const wanted = [
       ["desktop", "🖥 Desktop", () => new DesktopPanel(ctx)],
       ["shell", "⌨ Shell", () => new ShellPanel(ctx)],
+      ["environment", "Environment", () => new EnvironmentPanel(ctx)],
       ["agents", "Agents", () => new AgentWorkspace(ctx, this.agentTools)],
       ["files", "📁 Files", () => new FilesPanel(ctx)],
       ["aether", "🤖 Aether", () => new AetherPanel(ctx)],
     ];
     const tabs = [];
     for (const [name, label, create] of wanted) {
-      const enabled = name === "agents"
+      const enabled = name === "environment" ? this.canProvision && this.has("shell") && !this.has("observer")
+        : name === "agents"
         ? this.has("shell") && !this.has("observer") && this.agentTools?.length
         : name === "aether" || this.has(name);
       if (enabled && !this.panels[name]) {
@@ -548,7 +556,12 @@ class Workspace {
     }
     if (this.panels.desktop) this.panels.desktop.setDisplays(this.device.displays || []);
     this.tabBar.replaceChildren(...tabs);
-    if (!this.activeTab) this.selectTab(this.has("desktop") ? "desktop" : this.has("shell") ? "shell" : "aether");
+    if (!this.activeTab && this.configure) {
+      if (this.accessConfirmed) {
+        this.selectTab(this.panels.environment ? "environment" : "aether");
+        if (!this.panels.environment) toast("Environment unavailable. Check the host setup path, browser pin and operator deadline.");
+      }
+    } else if (!this.activeTab) this.selectTab(this.has("desktop") ? "desktop" : this.has("shell") ? "shell" : "aether");
     this.panels.aether.takeoverBtn.disabled = this.has("observer");
   }
 
@@ -588,8 +601,9 @@ class Workspace {
     s.addEventListener("lost", () => {
       this.panelsReady = false;
       this.agentTools = [];
-      if (this.panels.agents) this.syncPanels();
+      this.canProvision = false;
       this.accessConfirmed = false;
+      if (this.panels.agents || this.panels.environment) this.syncPanels();
       for (const panel of Object.values(this.panels)) panel.onSessionLost();
       this.network.close();
       this.latency.hidden = true;
@@ -625,6 +639,7 @@ class Workspace {
       this.panels.desktop.handleVisualCachePacket(packet);
       return;
     }
+    if (packet.channel === 3 && packet.kind === Kind.ENVIRONMENT) return this.panels.environment?.handlePacket(packet);
     if (packet.channel === 3) this.panels.agents?.handlePacket(packet);
     const target = {
       1: this.panels.desktop,
@@ -637,6 +652,7 @@ class Workspace {
   }
 
   onInfo(info) {
+    this.canProvision = info.environment === true;
     this.agentTools = Array.isArray(info.agent_tools) ? info.agent_tools : [];
     this.accessConfirmed = true;
     this.operatorUntil = Number.isSafeInteger(info.operator_until) ? new Date(info.operator_until * 1000) : null;

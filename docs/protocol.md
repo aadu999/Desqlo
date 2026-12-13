@@ -141,6 +141,7 @@ Coordinates are in captured-frame pixels of the given display.
 | 4    | SHELL_CLOSE  | v→a | `{"shell_id": str}`                                           |
 | 5    | SHELL_EXIT   | a→v | `{"shell_id": str, "code": i32 \| null}`                       |
 | 6 | AGENT_OPEN | v→a | `{"shell_id": str, "cols": u16, "rows": u16, "tool": str, "resume": bool}` |
+| 7 | ENVIRONMENT | ↔ | JSON metadata for host tool provisioning, no payload |
 
 The [Agent Workspace](agent-workspace.md) uses the encrypted SESSION_INFO field `agent_tools` (array of launcher names or null). Only a timed, verified operator receives configured names. The host resolves each name from its fixed catalog and local launcher directory. It chooses the project and resume arguments. Extra metadata fields are rejected. The PTY uses the existing shell data, resize, exit and close packets.
 
@@ -197,3 +198,12 @@ Task IDs, action IDs and principal IDs are limited to 256 bytes. Task descriptio
 An opt-in host restriction on the existing timed trusted-operator profile. The browser verifies the agent's handshake signature against its pinned device identity first. It signs the concatenation of ASCII `desqlo-operator-v1`, the 32 raw bytes of that identity and the 64 raw bytes of the verified handshake signature. This binds the role, device and existing transcript including fresh agent and viewer ephemeral keys, session ID and nonce. The agent uses its own handshake signature and identity when verifying with Ed25519 strict verification. No viewer-selected principal, relay claims or client clock participates in the decision.
 
 The [local pin file](aether-guard.md#restrict-a-window-to-one-browser) contains exactly `device` and `operator`, each a standard padded base64 Ed25519 public key. Maximum size is 1024 bytes. When configured on an operator host, the agent consumes the first decrypted packet during admission, allowing up to three seconds. A first packet other than proof is discarded. Failure selects observer for this session. Subsequent proofs cannot upgrade it. Unrestricted legacy hosts ignore the proof. Only encrypted SESSION_INFO determines the browser's effective permissions. This extension has not undergone independent cryptographic review.
+
+## Browser provisioning
+
+Encrypted SESSION_INFO includes `environment: true` only for a timed browser-key-verified operator on a Unix host with the setup helper configured. The agent handles ENVIRONMENT on the existing privileged Shell channel. Requests are limited to 2 KiB of metadata. The helper is started lazily with Python isolated mode and a separate process group. One request may wait while another runs. Replies are bounded to 64 KiB including framing.
+
+- `{"op":"scan"}` returns the local tool catalog, eligibility and recent history.
+- `{"op":"plan","keys":["ruff"]}` accepts 1–12 distinct permitted keys and returns a preview and random approval ID. Execution arguments stay in the helper.
+- `{"op":"apply","approval":"…"}` consumes that ID and rechecks eligibility and launcher paths. Any intervening request invalidates the plan. The helper uses a monotonic 90-second review limit. An approval is scoped to this session, and proves no independent human presence.
+- Failures return an error. No automatic retries. See [setup and recovery](engineering-tools.md#provision-from-the-browser).

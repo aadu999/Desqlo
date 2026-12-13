@@ -157,6 +157,10 @@ Use `--bin-dir /trusted/bin` to choose the binary directory. By default the wiza
 
 ### Set up engineering tools and FreeHand
 
+**From the browser** select **Configure → Environment** on a verified machine. [Enable timed web provisioning](docs/engineering-tools.md#provision-from-the-browser) on the host first. Scan for missing tools, review a profile and apply the host-approved plan. Installation history stays on that machine.
+
+![Environment manager with sample tool recommendations](docs/images/web-environment.png)
+
 Open **Agent → Engineering tools**. Select a project for local recommendations, select a missing tool and choose **Review install**. The list includes Microsoft TokenEconomizer plugins for detected compatible clients. Use **Agent → Set up FreeHand** in a separate disposable VM to save its launcher and project folder for reviewed tasks.
 
 | Local scan and installer | FreeHand task settings |

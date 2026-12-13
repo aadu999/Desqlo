@@ -31,6 +31,7 @@ use crate::tile_encoder::TileEncoder;
 pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(25);
 mod direct;
 mod operator;
+mod provision;
 mod workspace;
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(15);
@@ -552,6 +553,7 @@ impl AgentRuntime {
         let sender = SessionSender::new(session_id, send, out);
         let (inbound_tx, inbound_rx) = mpsc::channel(MAX_PENDING_PACKETS);
         let ctx = SessionContext {
+            provision: None,
             workspace: None,
             deadline: self.deadline,
             profile: self.profile,
@@ -748,6 +750,7 @@ impl Drop for ActiveSession {
 }
 
 struct SessionContext {
+    provision: Option<mpsc::Sender<serde_json::Value>>,
     workspace: Option<workspace::Workspace>,
     deadline: Option<OperatorDeadline>,
     profile: HostProfile,
@@ -884,6 +887,7 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::Receiver<FramePa
             json!({
                 "hostname": ctx.hostname,
                 "direct": offer,
+                "environment":ctx.provision.is_some(),
                 "agent_tools": ctx.workspace.as_ref().map(workspace::Workspace::tools),
                 "operator_until": ctx.deadline.map(|deadline| deadline.unix_secs),
                 "os": local_os(),
@@ -958,6 +962,20 @@ async fn handle_packet(
                     payload: Vec::new(),
                 };
                 ctx.sender.send(&pong).await;
+            }
+        }
+        Channel::Shell if packet.kind == packet_kind::ENVIRONMENT => {
+            if let Some(tx) = &ctx.provision
+                && packet.payload.is_empty()
+                && packet.meta_json.len() <= 2048
+                && let Ok(request) = packet.parse_meta::<serde_json::Value>()
+                && tx.try_send(request).is_err()
+            {
+                provision::error(
+                    &ctx.sender,
+                    "Setup busy or unavailable. Reconnect and check host settings.",
+                )
+                .await;
             }
         }
         Channel::Shell => handle_shell(ctx, &mut res.shells, packet).await,
@@ -2075,6 +2093,7 @@ mod tests {
         let (sender, mut rx, mut recv) = test_sender(256);
         let (status_tx, _status_rx) = mpsc::unbounded_channel();
         let ctx = SessionContext {
+            provision: None,
             workspace: None,
             deadline: None,
             profile: HostProfile::TrustedOperator,
