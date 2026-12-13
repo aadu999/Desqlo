@@ -40,7 +40,7 @@ test("create and delegate a task without any devices", async ({page}) => {
     const keyFile=path.join(dir,"advisor-key");
     fs.writeFileSync(keyFile,"synthetic-advisor",{mode:0o600});
     const origin="http://127.0.0.1:"+advisor.address().port;
-    const policy={daily_cents:155,workers:[
+    const policy={daily_cents:200,workers:[
       {name:"first",role:"analysis",cents:10},{name:"second",role:"analysis",cents:15},
       {name:"auditor",role:"review",cents:20}
     ]};
@@ -130,6 +130,10 @@ test("create and delegate a task without any devices", async ({page}) => {
       const data = JSON.parse(body.messages[1].content);
       received.push({data,auth:req.headers.authorization,path:req.url,tools:body.tools});
       if (!data.inputs.length) await hold;
+      if (data.title==="Continuity · Plan" && !data.instructions.startsWith("Recovery attempt.")) {
+        res.writeHead(503);
+        return res.end();
+      }
       const content = data.title==="Recovery · Brief" ? JSON.stringify({approved:false,summary:"Restore evidence missing."})
         : body.messages[0].content.includes("Independently assess") ? JSON.stringify({approved:true,summary:"Both inputs agree."}) : data.title + " findings";
       res.end(JSON.stringify({choices:[{finish_reason:"stop",message:{content}}]}));
@@ -275,6 +279,31 @@ test("create and delegate a task without any devices", async ({page}) => {
     await verdict.click();
     await expect(dialog.locator(".task-output")).toHaveText("Restore evidence missing.");
     await page.keyboard.press("Escape");
+    const mission={id:crypto.randomUUID(),title:"Invalid backup",goal:"Check",analysts:["first"],reviewer:"auditor",backup:"second",max_claims:2};
+    for (const data of [mission,{...mission,max_claims:3,backup:"first"},{...mission,max_claims:3,backup:"auditor"}]) {
+      expect((await page.request.post(base+"/api/missions",{data})).status()).toBe(400);
+    }
+    await page.getByRole("button",{name:"New task"}).click();
+    await dialog.getByLabel("Title").fill("Continuity");
+    await dialog.getByLabel("Instructions").fill("Assess evidence");
+    await dialog.getByLabel("Execution").selectOption({label:"Mission · Plan + review"});
+    await dialog.getByLabel("Propose a plan").selectOption("first");
+    await expect(dialog.getByLabel("Backup analyst")).toHaveValue("");
+    await dialog.getByLabel("Backup analyst").selectOption("second");
+    await expect(dialog).toContainText("3 worker claims maximum");
+    if(process.env.DESQLO_DOCS_CAPTURE==="1") await dialog.screenshot({path:path.join(root,"docs/images/backup.png")});
+    await dialog.getByRole("button",{name:"Launch mission"}).click();
+    const resumed=page.locator(".task-row").filter({hasText:"Continuity · Plan"});
+    await expect(resumed).toHaveCount(1);
+    for (const worker of ["first","first","second","auditor"]) await run(worker);
+    expect(received).toHaveLength(13);
+    expect(received[11].data.instructions).toContain("Recovery attempt.");
+    expect(received[12].data.inputs).toHaveLength(1);
+    expect(received[12].data.inputs[0].result).toBe("Continuity · Plan findings");
+    await expect(resumed).toContainText("completed");
+    await resumed.click();
+    await expect(dialog).toContainText("Recovery used · first → second");
+    await page.keyboard.press("Escape");
     await expect(page.locator(".supervision")).toContainText("$0.10 remaining");
     for (const title of ["Final allocation","Over budget"]) {
       const response=await page.request.post(base+"/api/tasks",{data:{title,instructions:"Check",role:"analysis"}});
@@ -282,8 +311,8 @@ test("create and delegate a task without any devices", async ({page}) => {
     }
     await Promise.all([run("second"),run("first")]);
     await run("first");
-    expect(received).toHaveLength(11);
-    expect(received[10].data.title).toBe("Final allocation");
+    expect(received).toHaveLength(14);
+    expect(received[13].data.title).toBe("Final allocation");
     await expect(page.locator(".supervision")).toContainText("$0.00 remaining");
     await expect(page.locator(".supervision")).toContainText("Daily allowance too low");
     if(process.env.DESQLO_DOCS_CAPTURE==="1") await page.locator(".supervision").screenshot({path:path.join(root,"docs/images/routing.png")});

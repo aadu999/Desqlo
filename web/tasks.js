@@ -206,6 +206,7 @@ export function taskBoard(stepUp) {
       !t && mission.root,
       !t && schedule,
       t?.mission && h("div",{class:"mission-steps"},h("strong",{},"Mission · "+t.mission.slice(0,8)),
+        t.backup && h("small",{class:"muted"},t.retried ? "Recovery used · "+t.original_worker+" → "+t.backup : "One backup authorized · "+t.backup),
         inventory.filter(i=>i.mission===t.mission).map(i=>h("div",{dataset:{source:i.id}},i.title+" · "+state(i)))) ,
       !t && dependencies,
       t?.image && h("small",{class:"muted"},"Offline check · " + t.image),

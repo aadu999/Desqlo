@@ -105,6 +105,10 @@ pub async fn issue_role(
 
 pub async fn revoke(db: &Database, name: &str) -> Result<(), DbError> {
     let mut tx = db.pool().begin().await?;
+    sqlx::query("DELETE FROM mission_backup WHERE backup=? AND retried IS NULL")
+        .bind(name)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM delegates WHERE name=?")
         .bind(name)
         .execute(&mut *tx)
@@ -128,6 +132,9 @@ fn task(row: SqliteRow) -> Value {
     json!({
         "rateable":row.try_get::<bool,_>("rateable").unwrap_or(false),
         "useful":row.try_get::<Option<bool>,_>("useful").ok().flatten(),
+        "backup":row.try_get::<String,_>("backup").ok(),
+        "retried":row.try_get::<String,_>("retried").ok(),
+        "original_worker":row.try_get::<String,_>("original_worker").ok(),
         "mission":row.try_get::<String,_>("mission").ok(),
         "role":row.try_get::<String,_>("role").ok(),
         "target":row.try_get::<String,_>("target").ok(),
@@ -222,12 +229,13 @@ async fn board(
             SELECT i.task_id FROM job_inputs i JOIN blocked b ON i.source=b.id
             JOIN work_items child ON child.id=i.task_id WHERE child.status='waiting'
          )
-         SELECT w.*,m.role,m.target,s.due,
+         SELECT w.*,m.role,m.target,s.due,bk.backup,bk.retried,bk.original AS original_worker,
          (f.task_id IS NOT NULL AND w.status IN ('completed','failed')) AS rateable, f.useful,(SELECT mission FROM mission_steps WHERE task_id=w.id) AS mission,COALESCE(w.status='waiting' AND s.due>?,0) AS scheduled,
          (m.role IS NOT NULL AND w.status='running' AND w.updated<=?) AS stalled,(SELECT image FROM isolated_jobs WHERE task_id=w.id) AS image,
          (SELECT group_concat(source) FROM job_inputs WHERE task_id=w.id) AS deps,
          (w.status='waiting' AND w.id IN (SELECT id FROM blocked)) AS blocked
-         FROM work_items w LEFT JOIN model_jobs m ON m.task_id=w.id LEFT JOIN model_schedule s ON s.task_id=w.id LEFT JOIN model_feedback f ON f.task_id=w.id ORDER BY status IN ('draft','queued','running','waiting') DESC,updated DESC,w.rowid DESC LIMIT 200").bind(now).bind(now-300)
+         FROM work_items w LEFT JOIN model_jobs m ON m.task_id=w.id LEFT JOIN model_schedule s ON s.task_id=w.id LEFT JOIN model_feedback f ON f.task_id=w.id
+         LEFT JOIN mission_steps ms ON ms.task_id=w.id LEFT JOIN mission_backup bk ON bk.mission=ms.mission ORDER BY status IN ('draft','queued','running','waiting') DESC,updated DESC,w.rowid DESC LIMIT 200").bind(now).bind(now-300)
         .fetch_all(s.db.pool()).await.map_err(DbError::from)?;
     let risks = supervision(&s.db, now).await.map_err(DbError::from)?;
     let routing = if let Some(policy) = &s.routing {
@@ -300,6 +308,7 @@ struct Mission {
     analysts: Vec<String>,
     reviewer: String,
     max_claims: usize,
+    backup: Option<String>,
     revision_criteria: Option<String>,
     not_before: Option<i64>,
 }
@@ -322,7 +331,8 @@ async fn launch(
             .revision_criteria
             .as_ref()
             .is_some_and(|c| !valid(c, 500) || plan.analysts.len() != 2 || plan.goal.len() > 3100)
-        || plan.max_claims != plan.analysts.len() + 1 + usize::from(revise)
+        || plan.max_claims
+            != plan.analysts.len() + 1 + usize::from(revise) + usize::from(plan.backup.is_some())
         || plan.analysts.iter().any(|a| a == &plan.reviewer)
         || (plan.analysts.len() == 2 && plan.analysts[0] == plan.analysts[1])
     {
@@ -336,6 +346,14 @@ async fn launch(
             .await
             .map_err(DbError::from)?;
     let now = unix_now_secs();
+    if let Some(backup) = &plan.backup {
+        if plan.analysts.contains(backup) || backup==&plan.reviewer ||
+            !backup_allowed(&s,backup) ||
+            !sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM model_roles JOIN delegates USING(name) WHERE name=? AND role='analysis' AND expires>?)")
+                .bind(backup).bind(now).fetch_one(&mut *tx).await.map_err(DbError::from)? {
+            return Err(AuthError::BadRequest("Choose a distinct active backup analyst allowed by the gateway policy.".into()));
+        }
+    }
     let mut parents = Vec::<String>::new();
     let planner = &plan.analysts[0];
     let mut steps = vec![(
@@ -391,6 +409,15 @@ async fn launch(
             ));
         }
         parents.push(task_id.to_owned());
+    }
+    if let Some(backup) = plan.backup {
+        sqlx::query("INSERT INTO mission_backup(mission,brief,backup) VALUES(?,?,?)")
+            .bind(&id)
+            .bind(parents.last())
+            .bind(backup)
+            .execute(&mut *tx)
+            .await
+            .map_err(DbError::from)?;
     }
     prune(&mut tx).await?;
     tx.commit().await.map_err(DbError::from)?;
@@ -639,6 +666,56 @@ struct Update {
     image: Option<String>,
 }
 
+fn backup_allowed(state: &AppState, name: &str) -> bool {
+    state.routing.as_ref().is_some_and(|p| {
+        p.workers
+            .iter()
+            .any(|w| w.name == name && w.role == "analysis")
+    })
+}
+
+// Consume one mission-wide authorization only on a definitive analyst failure.
+// Keep the original task ID and immutable input edges so completed work stays put.
+async fn recover_analysis(
+    state: &AppState,
+    db: &mut sqlx::SqliteConnection,
+    id: &str,
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    let Some(backup) = sqlx::query_scalar::<_, String>(
+        "SELECT b.backup FROM mission_backup b JOIN mission_steps step USING(mission)
+        JOIN model_jobs job ON job.task_id=step.task_id
+        JOIN delegates d ON d.name=b.backup JOIN model_roles r ON r.name=d.name
+        JOIN work_items brief ON brief.id=b.brief
+        JOIN work_items failed ON failed.id=step.task_id
+        WHERE step.task_id=? AND job.role='analysis' AND failed.status='failed' AND b.retried IS NULL
+          AND d.expires>? AND r.role='analysis' AND brief.status='waiting'
+          AND NOT EXISTS(SELECT 1 FROM job_inputs i LEFT JOIN work_items w ON i.source=w.id
+                         WHERE i.task_id=step.task_id AND w.status IS NOT 'completed')",
+    )
+    .bind(id)
+    .bind(now)
+    .fetch_optional(&mut *db)
+    .await?
+    else {
+        return Ok(());
+    };
+    if !backup_allowed(state, &backup) {
+        return Ok(());
+    }
+    sqlx::query("UPDATE mission_backup SET retried=?,original=(SELECT assignee FROM work_items WHERE id=?),failed_at=?
+        WHERE mission=(SELECT mission FROM mission_steps WHERE task_id=?)")
+        .bind(id).bind(id).bind(now).bind(id).execute(&mut *db).await?;
+    sqlx::query("UPDATE model_jobs SET target=? WHERE task_id=?")
+        .bind(backup)
+        .bind(id)
+        .execute(&mut *db)
+        .await?;
+    sqlx::query("UPDATE work_items SET assignee=NULL,status='waiting',result='',revision=revision+1 WHERE id=?")
+        .bind(id).execute(&mut *db).await?;
+    Ok(())
+}
+
 async fn progress(
     State(s): State<AppState>,
     Path(id): Path<String>,
@@ -656,11 +733,22 @@ async fn progress(
         }
     };
     let now = unix_now_secs();
+    let mut tx =
+        s.db.pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(DbError::from)?;
     let row = sqlx::query(
         "UPDATE work_items SET status=?,result=?,updated=?,revision=revision+1
         WHERE id=? AND revision=? AND status=? AND (SELECT image FROM isolated_jobs WHERE task_id=id) IS ? AND assignee=(SELECT name FROM delegates WHERE secret_hash=? AND expires>?) RETURNING *")
-        .bind(after).bind(input.result).bind(now).bind(id).bind(input.revision).bind(before).bind(input.image)
-        .bind(credential(&headers)?).bind(now).fetch_optional(s.db.pool()).await.map_err(DbError::from)?.ok_or_else(changed)?;
+        .bind(after).bind(input.result).bind(now).bind(&id).bind(input.revision).bind(before).bind(input.image)
+        .bind(credential(&headers)?).bind(now).fetch_optional(&mut *tx).await.map_err(DbError::from)?.ok_or_else(changed)?;
+    if after == "failed" {
+        recover_analysis(&s, &mut tx, &id, now)
+            .await
+            .map_err(DbError::from)?;
+    }
+    tx.commit().await.map_err(DbError::from)?;
     Ok(Json(task(row)))
 }
 
@@ -781,6 +869,7 @@ async fn next_model_job(
            SELECT w.id FROM work_items w JOIN model_jobs j ON j.task_id=w.id
            WHERE w.status='waiting' AND NOT EXISTS(SELECT 1 FROM model_schedule WHERE task_id=w.id AND due>?2)
              AND j.role=?3 AND (j.target IS NULL OR j.target=?4)
+             AND (?1 IS NOT NULL OR NOT EXISTS(SELECT 1 FROM mission_backup WHERE retried=w.id))
              AND NOT EXISTS (SELECT 1 FROM work_items WHERE assignee=?4 AND status='running')
              AND NOT EXISTS (
                SELECT 1 FROM job_inputs i LEFT JOIN work_items p ON i.source=p.id
@@ -844,6 +933,17 @@ async fn next_model_job(
     let evidence:Vec<_>=sources.into_iter().map(|r| json!({
         "id":r.get::<String,_>("id"),"title":r.get::<String,_>("title"),"result":r.get::<String,_>("result")
     })).collect();
+    if sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM mission_backup WHERE retried=?)")
+        .bind(item["id"].as_str())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(DbError::from)?
+    {
+        item["instructions"] = json!(format!(
+            "Recovery attempt. Rebuild this step independently from the supplied inputs. Verify assumptions and flag gaps before proposing a revised plan.\n{}",
+            item["instructions"].as_str().unwrap_or_default()
+        ));
+    }
     item["role"] = json!(request.role);
     item["inputs"] = json!(evidence);
     tx.commit().await.map_err(DbError::from)?;
@@ -854,6 +954,68 @@ async fn next_model_job(
 mod routing_tests {
     use super::*;
     use crate::{ServerConfig, routing::Policy};
+
+    #[tokio::test]
+    async fn backup_preserves_inputs_and_never_retries_review_or_a_second_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("backup.db");
+        let db = Database::open(&path).await.unwrap();
+        let mut state = AppState::new(
+            db.clone(),
+            ServerConfig {
+                db_path: path,
+                listen_addr: "127.0.0.1:0".parse().unwrap(),
+                rp_origin: "http://localhost:8090".into(),
+                rp_id: "localhost".into(),
+                require_stepup: true,
+            },
+        )
+        .unwrap();
+        let policy: Policy = serde_json::from_value(json!({"daily_cents":30,"workers":[
+            {"name":"standby","role":"analysis","cents":10}
+        ]}))
+        .unwrap();
+        state.routing = Some(policy.into());
+        issue_role(&db, "standby", Some("analysis")).await.unwrap();
+        let mut tx = db.pool().begin().await.unwrap();
+        sqlx::raw_sql("INSERT INTO work_items(id,title,instructions,assignee,status,result,created,updated) VALUES
+            ('plan','Plan','','alpha','completed','original evidence',0,0),
+            ('crit','Critique','','beta','failed','untrusted',0,0),
+            ('end','Brief','',NULL,'waiting','',0,0);
+            INSERT INTO model_jobs VALUES('plan','analysis','alpha'),('crit','analysis','beta'),('end','review','judge');
+            INSERT INTO mission_steps VALUES('m','Plan','plan'),('m','Critique','crit'),('m','Brief','end');
+            INSERT INTO job_inputs VALUES('crit','plan'),('end','crit');
+            INSERT INTO mission_backup(mission,brief,backup) VALUES('m','end','standby');").execute(&mut *tx).await.unwrap();
+        let now = unix_now_secs();
+        recover_analysis(&state, &mut tx, "end", now).await.unwrap();
+        recover_analysis(&state, &mut tx, "crit", now)
+            .await
+            .unwrap();
+        let row:(String,String,String,String)=sqlx::query_as("SELECT w.status,w.result,m.target,p.result FROM work_items w
+            JOIN model_jobs m ON m.task_id=w.id JOIN job_inputs i ON i.task_id=w.id JOIN work_items p ON p.id=i.source WHERE w.id='crit'")
+            .fetch_one(&mut *tx).await.unwrap();
+        assert_eq!(
+            row,
+            (
+                "waiting".into(),
+                "".into(),
+                "standby".into(),
+                "original evidence".into()
+            )
+        );
+        sqlx::query("UPDATE work_items SET status='failed',assignee='standby' WHERE id='crit'")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        recover_analysis(&state, &mut tx, "crit", now)
+            .await
+            .unwrap();
+        let status: String = sqlx::query_scalar("SELECT status FROM work_items WHERE id='crit'")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        assert_eq!(status, "failed");
+    }
 
     #[tokio::test]
     async fn adaptive_claims_respect_ratings_role_pins_and_atomic_daily_limit() {

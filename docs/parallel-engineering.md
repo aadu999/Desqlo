@@ -38,3 +38,11 @@ The integrator coordinates shared protocol changes, workspace manifests, lockfil
 Each writer returns the base SHA, branch, commit, changed paths, tests run, limitations and dependencies. The integrator checks each diff against the common base, integrates prerequisites first, then runs the checks in AGENTS.md and the full browser suite in `tests/e2e/run.sh`. Assign the review role to check the combined result before release. A worktree is safe to remove only after its changes are integrated or preserved and its working tree is clean.
 
 For remote-access comparisons, record hardware, network conditions, relay distance, task completion time, reconnect time, bytes transferred, CPU load and revocation latency. Compare the same application activity and trust requirements. Tailscale provides a network overlay. Desqlo currently relays application sessions. The tile benchmark alone cannot establish relative network performance.
+
+## Operator skills
+
+Open the checkout as a trusted workspace. Ask the client to use `desqlo-setup` for a local gateway preflight or `desqlo-mission-recovery` to diagnose a failed step from redacted evidence. Neither skill grants operational permissions or starts a remote session.
+
+Codex uses the canonical files under `.agents/skills/`. The generator mirrors them under `.github/skills/` for Copilot, `.opencode/skills/` for OpenCode and `.agent/skills/` for Antigravity. Discovery depends on client version and workspace settings. If the client has no skill picker, point it to the corresponding `SKILL.md` file.
+
+After editing the canonical skills run `python3 scripts/engineering_agents.py --generate`, then `python3 scripts/engineering_agents.py --check`.

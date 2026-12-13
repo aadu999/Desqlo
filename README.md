@@ -2,6 +2,23 @@
 
 Desqlo is a self-hosted remote access & agentic computing platform written in Rust. One small server (`desqlo-server`) runs behind a Cloudflare Tunnel or any TLS reverse proxy, serving an embedded browser UI and relaying opaque end-to-end encrypted (`X25519 + Ed25519 + HKDF-SHA256 + AES-256-GCM`) frames. Agents (`desqlo-agent`) on Ubuntu/Linux, macOS, and Raspberry Pi (`arm64` & `armhf`) connect over outbound WebSockets—so both humans in a browser and AI agents via `aether-mcp` can connect to enrolled machines.
 
+## Local setup
+
+On Linux or macOS, run this from a trusted checkout with Python 3, Rust and a C toolchain. See [build prerequisites](#prerequisites) for platform packages.
+
+```sh
+python3 scripts/quickstart.py
+```
+
+The first run builds the gateway from the locked workspace with Cargo and prompts twice for a hidden password (at least 12 characters). Open [localhost:8090](http://localhost:8090), sign in as `admin` and register a security key. The gateway requests step-up authentication after the first key is registered. Use **Ctrl+C** to stop it. Run the same command to restart with the existing account.
+
+- Use `python3 scripts/quickstart.py --check` to preview the paths and basic prerequisites without writing files. This does not test compilation or port availability.
+- Already have a trusted binary? Use `python3 scripts/quickstart.py --server /path/to/desqlo-server` to skip compilation. Add `--port 8091` if the default port is busy.
+- The launcher uses a dedicated database under `~/.local/share/desqlo/quickstart/gateway.db`. It leaves other installations alone. New builds go under the same directory in `bin/`. To update from a reviewed checkout, run `cargo install --locked --path crates/desqlo-server --root "$HOME/.local/share/desqlo/quickstart" --force` with the gateway stopped. Back up the database first.
+- The server listens on IPv4 loopback only. The launcher creates no service, tunnel, enrolled machine or provider account. See [server configuration](#server-quickstart) for a managed deployment.
+
+Two [repository skills](docs/parallel-engineering.md#operator-skills) guide setup and mission diagnosis. To authorize a single retry with a different analyst, see [mission recovery](docs/model-workflows.md#mission-recovery).
+
 ## Fleet command center
 
 [Enable adaptive routing](docs/model-workflows.md#adaptive-routing) to choose among approved AI workers by availability, owner ratings, workload and cost. Set a daily allowance for model claims on the gateway.

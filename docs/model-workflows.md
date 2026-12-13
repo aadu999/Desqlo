@@ -24,6 +24,18 @@ Start from **+ New task**, **Ask Desqlo → Draft task** or **Test history → I
 
 **Data shared** — All workers and their configured providers receive the title, goal and any criteria. In revision mode each successive worker gets all earlier results. The relay can read these records. Review sensitive fields before launching. Missions do not inspect a repository or rerun tests on their own.
 
+### Mission recovery
+
+Enable [adaptive routing](#adaptive-routing) and register one extra, distinct analysis worker in the gateway policy. Choose **Backup analyst** before launching a mission. Recovery is off by default. The picker shows the increased maximum claim count. Check that you trust the backup's provider with the same goal and inputs.
+
+![Selecting an optional backup analyst in a synthetic mission](images/backup.png)
+
+The first explicit analyst failure can move the same step to the authorized backup. The gateway checks that the required inputs are still completed and the reviewer is waiting. It preserves input links, increments the step revision and clears the failed response. The backup receives the original instructions, a request to reassess assumptions independently and the completed inputs. The failed worker's output is excluded. Completed status records a workflow checkpoint. It cannot establish that a finding is true.
+
+The backup consumes at most one extra claim across the whole mission. Normal budget and role checks apply at claim time. Open a mission step to see the original and replacement workers. If the backup is offline, the step waits. Use **Stop mission** to cancel remaining work. Revoking an unused backup removes its authorization.
+
+A second failure, an uncertain running call, cancellation or a review rejection never triggers a retry. Successful recovery continues through the same independent review gate. No host actions or new steps are authorized.
+
 ### Teach the mission picker
 
 Open a completed or failed model task claimed after this upgrade. Select **Useful** or **Not useful**. A rejection can be valuable if it caught missing evidence. Reopen the task to change or clear your rating. Only the authenticated owner can rate, subject to the same step-up checks as task creation. Ratings have no effect on approval, dependencies or execution rights.

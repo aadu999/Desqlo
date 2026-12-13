@@ -48,7 +48,18 @@ ROLES = {
 LANES = {"codex": "host", "copilot": "relay", "antigravity": "viewer", "opencode": "autonomy"}
 
 
+SKILLS = ("desqlo-setup", "desqlo-mission-recovery")
+
+
 def profiles():
+    for name in SKILLS:
+        source = ROOT / ".agents/skills" / name / "SKILL.md"
+        text = source.read_text(encoding="utf-8")
+        if not text.startswith(f"---\nname: {name}\ndescription: "):
+            raise SystemExit(f"Invalid skill header in {source}")
+        for client in (".github", ".opencode", ".agent"):
+            yield ROOT / client / "skills" / name / "SKILL.md", text
+
     for role, (description, scope, guidance, test) in ROLES.items():
         name = f"desqlo-{role}"
         review = role == "review"
@@ -127,7 +138,7 @@ def main():
             path.write_text(data, encoding="utf-8")
         elif not path.exists() or path.read_text(encoding="utf-8") != data:
             raise SystemExit(f"Missing or outdated profile {path.relative_to(ROOT)}")
-    print(f"Verified {len(ROLES)} roles across four clients.")
+    print(f"Verified {len(ROLES)} roles and {len(SKILLS)} skills across four clients.")
 
 
 if __name__ == "__main__":

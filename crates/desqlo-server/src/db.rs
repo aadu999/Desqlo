@@ -236,6 +236,10 @@ impl Database {
                 task_id TEXT UNIQUE NOT NULL REFERENCES model_jobs(task_id) ON DELETE CASCADE,
                 PRIMARY KEY (mission,step)
             );
+            CREATE TABLE IF NOT EXISTS mission_backup (
+                mission TEXT PRIMARY KEY, brief TEXT UNIQUE NOT NULL REFERENCES model_jobs(task_id) ON DELETE CASCADE,
+                backup TEXT NOT NULL, retried TEXT, original TEXT, failed_at INTEGER
+            );
             CREATE TABLE IF NOT EXISTS model_polls (
                 name TEXT PRIMARY KEY REFERENCES model_roles(name) ON DELETE CASCADE,
                 seen INTEGER NOT NULL

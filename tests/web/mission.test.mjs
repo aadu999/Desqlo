@@ -21,6 +21,7 @@ test("mission estimate charges once for review and counts each analyst step",()=
   assert.equal(estimate(3,"0.12","0.25"),0.49);
   assert.equal(estimate(4,"0.0001","0.0050"),0.0053);
   assert.equal(estimate(4,"0","0"),0);
+  assert.equal(estimate(4,"0.1","0.25",true),0.65);
   for (const rate of ["", "-1", "0.00001", "Infinity", "1e3", "oops"]) {
     assert.equal(estimate(3,rate,"1"),null);
   }
