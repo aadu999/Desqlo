@@ -41,3 +41,30 @@ class QuickstartTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 setup.initialize("server", self.folder)
         self.assertFalse(self.db.exists())
+
+    def test_stop_requests_are_scoped_to_one_launch(self):
+        with patch.object(Path, "home", return_value=self.folder):
+            self.assertEqual(setup.local_state("agent"), "Stopped")
+            owner = setup.LocalProcess("agent", paired=True)
+            self.addCleanup(owner.close)
+            with self.assertRaises(BlockingIOError):
+                setup.LocalProcess("agent")
+            self.assertEqual(setup.local_state("agent", stop_if="Running"), "Paired")
+            self.assertFalse(owner.requested())
+            self.assertEqual(setup.local_state("agent", stop_if="Paired"), "Stopping")
+            self.assertTrue(owner.requested())
+            owner.close()
+            self.assertEqual(setup.local_state("agent"), "Stopped")
+            replacement = setup.LocalProcess("agent")
+            self.addCleanup(replacement.close)
+            self.assertFalse(replacement.requested())
+            self.assertEqual(setup.local_state("server"), "Stopped")
+
+    def test_control_link_is_rejected(self):
+        with patch.object(Path, "home", return_value=self.folder):
+            folder = self.folder / ".local/share/desqlo/quickstart"
+            folder.mkdir(mode=0o700, parents=True)
+            (folder / "server.control").symlink_to(self.db)
+            with self.assertRaises(OSError):
+                setup.LocalProcess("server")
+            self.assertFalse(self.db.exists())

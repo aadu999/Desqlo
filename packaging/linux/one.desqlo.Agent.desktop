@@ -11,7 +11,7 @@ Terminal=false
 StartupNotify=false
 Categories=Network;RemoteAccess;
 Keywords=desqlo;remote;desktop;access;vnc;shell;agent;
-Actions=status;enroll;tools;freehand;restart;logs;console;
+Actions=status;enroll;tools;freehand;restart;stop;logs;console;
 
 [Desktop Action status]
 Name=Agent Service Status
@@ -40,3 +40,7 @@ Exec=desqlo-agent-launcher --freehand
 [Desktop Action tools]
 Name=Engineering Tools…
 Exec=desqlo-agent-launcher --tools
+
+[Desktop Action stop]
+Name=Stop Agent Service
+Exec=desqlo-agent-launcher --stop

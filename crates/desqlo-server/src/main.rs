@@ -62,12 +62,23 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
             let listener = TcpListener::bind(listen_addr).await?;
             println!("desqlo-server listening on http://{listen_addr}");
-            axum::serve(
+            let (draining, shutdown) = tokio::sync::oneshot::channel();
+            let server = axum::serve(
                 listener,
                 app.into_make_service_with_connect_info::<SocketAddr>(),
             )
-            .with_graceful_shutdown(shutdown_signal())
-            .await?;
+            .with_graceful_shutdown(async move {
+                shutdown_signal().await;
+                let _ = draining.send(());
+            });
+            // Bound draining even if a client never finishes sending its request.
+            tokio::select! {
+                result = async { server.await } => result?,
+                _ = async {
+                    let _ = shutdown.await;
+                    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                } => eprintln!("gateway shutdown drain timed out"),
+            }
         }
     }
 

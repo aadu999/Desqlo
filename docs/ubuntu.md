@@ -4,6 +4,8 @@ Use this guide for a personal gateway and an agent on **the same Ubuntu computer
 
 If you already have a gateway on a Mac or another computer and only want to connect Ubuntu to it, skip to [Join an existing gateway](#join-an-existing-gateway). Creating a second server will give you a separate device list.
 
+For the shortest setup, use the [interactive one-line installer](guided-install.md). The manual steps below also support custom ports, generated passwords and reviewed local source.
+
 ## Choose a desktop session
 
 | Ubuntu | Desktop build | Headless |
@@ -54,7 +56,7 @@ For optional remote control, stop the supervisor after the first connection. Ope
 
 ## Restart, stop and update
 
-Press Ctrl+C in the installer terminal to stop both processes. This setup does not install a login service. Restart without recompiling, using the original port and mode.
+Use **Stop agent** or **Stop server** in either launcher and confirm stopping the paired processes. Alternatively press Ctrl+C in the installer terminal or run `python3 scripts/ubuntu_setup.py --stop` from the checkout. This setup does not install a login service. Restart without recompiling, using the original port and mode.
 
 ```sh
 cd Desqlo

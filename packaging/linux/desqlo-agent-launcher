@@ -8,6 +8,7 @@
 #   desqlo-agent-launcher --restart   (re)start the per-user service
 #   desqlo-agent-launcher --tools    scan and install engineering tools
 #   desqlo-agent-launcher --freehand configure supervised FreeHand handoff
+#   desqlo-agent-launcher --stop      stop the per-user service
 #   desqlo-agent-launcher --logs      follow the service log in a terminal
 #   desqlo-agent-launcher --console   open the web console in the default browser
 #
@@ -231,6 +232,13 @@ case ${1:-} in
         ;;
     --enroll-tty) enroll_tty ;;
     --restart) restart_service ;;
+    --stop)
+        if systemctl --user stop "$UNIT"; then
+            notify "Agent service stopped" "Enrollment saved. Use Start or Restart to reconnect."
+        else
+            notify "Unable to stop agent service" "Check systemctl --user status $UNIT"
+            exit 1
+        fi ;;
     --logs) in_terminal journalctl --user -u "$UNIT" -f -n 200 ;;
     --console) open_console ;;
     --freehand) setup_local freehand --setup ;;
@@ -244,7 +252,7 @@ case ${1:-} in
         ;;
     -h | --help) sed -n '2,13p' "$self" | sed 's/^# \{0,1\}//' ;;
     *)
-        echo "usage: $(basename "$self") [--enroll|--restart|--logs|--console|--freehand|--tools|--help]" >&2
+        echo "usage: $(basename "$self") [--enroll|--restart|--stop|--logs|--console|--freehand|--tools|--help]" >&2
         exit 2
         ;;
 esac

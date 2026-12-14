@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install and pair one personal Ubuntu gateway and observer, then supervise both."""
+"""Install and pair one personal macOS or Linux gateway and observer, then supervise both."""
 import argparse
 import contextlib
 import fcntl
@@ -17,6 +17,7 @@ import time
 
 import quickstart
 
+MAC = sys.platform == "darwin"
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -47,12 +48,14 @@ def ready(child, marker, timeout=30):
     raise SystemExit("Startup failed. Check the port, enrollment, build and graphical session.")
 
 
-def supervise(children):
+def supervise(children, controls):
     with selectors.DefaultSelector() as selector:
         for child in children:
             selector.register(child.stdout, selectors.EVENT_READ)
         while all(c.poll() is None for c in children):
-            for key, _ in selector.select(1):
+            if any(control.requested() for control in controls):
+                return
+            for key, _ in selector.select(.25):
                 if not os.read(key.fd, 16384):
                     selector.unregister(key.fd)
     raise SystemExit("A Desqlo process stopped. Both processes are closing.")
@@ -60,6 +63,8 @@ def supervise(children):
 
 def os_release():
     import platform
+    if MAC:
+        return None
     info = platform.freedesktop_os_release()
     return info.get("VERSION_ID") if info.get("ID") == "ubuntu" else None
 
@@ -81,28 +86,45 @@ def install(args):
             raise SystemExit(f"Missing executable {src / exe}")
     if not args.headless and not json.loads(sp.check_output([src / "desqlo-agent", "inspect"]))["desktop"]:
         raise SystemExit("This agent has no desktop support. Choose --headless or a desktop build.")
-    sp.run(["sh", ROOT / "packaging/linux/install-desktop.sh", "--bin-dir", src], check=True)
+    if MAC:
+        sp.run([sys.executable, ROOT / "scripts/install_macos.py", "--bin-dir", src], check=True)
+    else:
+        sp.run(["sh", ROOT / "packaging/linux/install-desktop.sh", "--bin-dir", src], check=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="read-only preflight")
+    mode.add_argument("--stop", action="store_true", help="stop this user's supervised pair")
+    mode.add_argument("--install-only", action="store_true", help="install launchers for pairing with an existing gateway")
     mode.add_argument("--install", action="store_true", help="build locked source and register per-user apps")
     parser.add_argument("--bin-dir", type=Path, help="use a verified server and agent instead of compiling")
     parser.add_argument("--generate-password", action="store_true", help="create a private first-login file on initial setup")
     parser.add_argument("--headless", action="store_true", help="do not capture a desktop")
     parser.add_argument("--port", type=int, default=8090)
-    parser.add_argument("--label", default="Ubuntu")
+    parser.add_argument("--label", default="Mac" if MAC else "Ubuntu")
     args = parser.parse_args()
-    if sys.platform != "linux" or os.getuid() == 0:
-        parser.error("Run as the regular Linux desktop user, without sudo.")
+    if sys.platform not in ("linux", "darwin") or os.getuid() == 0:
+        parser.error("Run as the regular desktop user, without sudo.")
     if not 1024 <= args.port <= 65535 or not args.label.strip() or len(args.label.encode()) > 80 or not args.label.isprintable():
         parser.error("Use port 1024–65535 and a printable device name of up to 80 bytes.")
     os.umask(0o077)
+    if args.stop:
+        for role in ("agent", "server"):
+            if quickstart.local_state(role) == "Paired":
+                quickstart.local_state(role, stop_if="Paired")
+                print("Stopping the supervised pair.")
+                return
+        print("No supervised pair running.")
+        return
+    if args.install_only:
+        install(args)
+        return
     home = Path.home()
     folder = home / ".local/share/desqlo/quickstart"
-    cfg = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "desqlo-agent/config.json"
+    config_home = home / "Library/Application Support" if MAC else Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    cfg = config_home / "desqlo-agent/config.json"
     if not cfg.is_absolute():
         parser.error("XDG_CONFIG_HOME must be absolute.")
     db = folder / "gateway.db"
@@ -124,10 +146,11 @@ def main():
         sock.bind(("127.0.0.1", args.port))
     if not args.headless and os_release() == "22.04" and (os.getenv("WAYLAND_DISPLAY") or os.getenv("XDG_SESSION_TYPE") == "wayland"):
         parser.error("Ubuntu 22.04 needs Ubuntu on Xorg. Log out and use the login gear menu, or specify --headless.")
+    display = MAC or os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")
     if args.check:
-        print("Existing pair" if cfg.exists() else "New pair", "· desktop session" if os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY") else "· no display, use --headless")
+        print("Existing pair" if cfg.exists() else "New pair", "· desktop session" if display else "· no display, use --headless")
         return
-    if not args.headless and not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
+    if not args.headless and not display:
         parser.error("Open a desktop terminal or specify --headless.")
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     quickstart.private(folder)
@@ -136,7 +159,13 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args.install:
             install(args)
-        directory = home / ".local/bin" if args.install or not args.bin_dir else args.bin_dir.resolve()
+        controls = []
+        for role in ("server", "agent"):
+            control = quickstart.LocalProcess(role, paired=True)
+            stack.callback(control.close)
+            controls.append(control)
+        installed = home / "Applications/Desqlo Agent.app/Contents/Resources/bin" if MAC else home / ".local/bin"
+        directory = installed if args.install or not args.bin_dir else args.bin_dir.resolve()
         for name in ("desqlo-server", "desqlo-agent"):
             if not os.access(directory / name, os.X_OK):
                 parser.error(f"Missing {name}. Use --install first or supply --bin-dir.")
@@ -188,7 +217,7 @@ def main():
             raise SystemExit("Enrollment changed. Refusing to start a different identity.")
         host = launch([*agent, "run"] + (["--headless"] if args.headless else []), b"authenticated as device")
         print(f"Observer started. Open {origin} as admin. Match fingerprint {fingerprint}. Ctrl+C stops both.", flush=True)
-        supervise([gateway, host])
+        supervise([gateway, host], controls)
 
 
 if __name__ == "__main__":
@@ -201,5 +230,5 @@ if __name__ == "__main__":
         pass
     except OSError as exc:
         raise SystemExit(f"Setup stopped ({exc.strerror}). Check the port and file permissions in docs/ubuntu.md.") from None
-    except (sp.SubprocessError, getpass.GetPassWarning, EOFError) as exc:
+    except (ValueError, sp.SubprocessError, getpass.GetPassWarning, EOFError) as exc:
         raise SystemExit(f"Setup stopped ({type(exc).__name__}). See docs/ubuntu.md for recovery.") from None

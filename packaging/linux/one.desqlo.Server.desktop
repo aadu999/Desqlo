@@ -11,3 +11,9 @@ Terminal=false
 StartupNotify=false
 Categories=Network;RemoteAccess;
 Keywords=desqlo;server;gateway;pairing;setup;
+Actions=stop;
+
+[Desktop Action stop]
+Name=Stop System Server Service
+Exec=systemctl stop desqlo-server.service
+Terminal=true

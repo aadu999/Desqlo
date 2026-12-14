@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import subprocess
 import sys
 import tempfile
 import time
@@ -68,7 +69,40 @@ def exercise(window):
     sharing.set("Encrypted Aether")
     press("Detect local tools")
     assert sharing.get() == "Encrypted Aether"
+    def wait_idle(role):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            window.update()
+            if setup_wizard.quickstart.local_state(role) == "Stopped":
+                return
+            time.sleep(.05)
+        raise AssertionError(role + " did not stop")
+
+    # Exercise the real observer with capture disabled, even on the test Mac.
+    original = subprocess.Popen
+    def headless(command, *args, **kw):
+        if isinstance(command, list) and command[-1:] == ["run"]:
+            command = command + ["--headless"]
+        return original(command, *args, **kw)
+
+    subprocess.Popen = headless
+    try:
+        for _ in range(2):
+            press("Start view-only agent")
+            assert setup_wizard.quickstart.local_state("agent") == "Running"
+            time.sleep(.6)
+            press("Stop agent")
+            wait_idle("agent")
+            assert setup_wizard.quickstart.local_state("server") == "Running"
+    finally:
+        subprocess.Popen = original
     press("Stop server")
+    wait_idle("server")
+    assert not errors
+    with socket.socket() as sock:
+        assert sock.connect_ex(("127.0.0.1", number)) != 0
+    assert (Path.home() / "agent.json").exists()
+    print("Verified agent restart, independent Stop buttons and port release")
     press("Engineering tools")
     tree = next(w for w in walk(window) if isinstance(w, ttk.Treeview))
     assert "freehand" in tree.get_children()

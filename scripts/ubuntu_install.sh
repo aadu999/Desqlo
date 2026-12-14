@@ -7,18 +7,25 @@ if [ "$(id -u)" -eq 0 ]; then
     exit 2
 fi
 . /etc/os-release
-if [ "$ID" != ubuntu ] || ! dpkg --compare-versions "$VERSION_ID" ge 22.04; then
-    echo "This dependency installer requires Ubuntu 22.04 or newer. See docs/ubuntu.md for other builds." >&2
+case "$ID" in
+    ubuntu) minimum=22.04 ;;
+    debian|raspbian) minimum=12 ;;
+    *) echo "Use Ubuntu, Debian or Raspberry Pi OS." >&2; exit 2 ;;
+esac
+if ! dpkg --compare-versions "$VERSION_ID" ge "$minimum"; then
+    echo "This dependency installer requires Ubuntu 22.04+ or Debian 12+. See docs/ubuntu.md for other builds." >&2
     exit 2
 fi
 desktop=yes
+mode=--install
 for opt in "$@"; do
     case "$opt" in
+        --install-only) mode= ;;
         --headless) desktop=no ;;
         --check|--bin-dir*|--install|-h|--help) exec python3 scripts/ubuntu_setup.py "$@" ;;
     esac
 done
-python3 scripts/ubuntu_setup.py --check "$@"
+if [ -n "$mode" ]; then python3 scripts/ubuntu_setup.py --check "$@"; fi
 if [ "$desktop" = yes ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
     echo "Open a graphical terminal or use --headless." >&2
     exit 2
@@ -31,7 +38,7 @@ if [ "$desktop" = yes ]; then
     fi
 fi
 if ! command -v rustup >/dev/null && ! command -v cargo >/dev/null; then
-    if [ "$VERSION_ID" = 22.04 ]; then
+    if [ "$VERSION_ID" = 22.04 ] || [ "$ID" != ubuntu ]; then
         packages="$packages curl"
     else
         packages="$packages rustup"
@@ -66,4 +73,4 @@ if command -v rustup >/dev/null; then
     export RUSTUP_TOOLCHAIN=stable
 fi
 cargo --version
-exec python3 scripts/ubuntu_setup.py --install "$@"
+exec python3 scripts/ubuntu_setup.py $mode "$@"

@@ -133,33 +133,68 @@ def run(args):
                 messagebox.showerror("Setup stopped", str(exc), parent=window)
         return button(parent, text, guarded, primary)
 
-    def launch(key, program, env, status, control, start_label, stop_label):
-        proc = subprocess.Popen(program, env=env)
-        children[key] = proc
-        control.configure(text=stop_label)
+    stops, indicators, stopping = {}, {}, {}
 
-        def monitor():
-            if children.get(key) != proc:
-                return
-            if proc.poll() is None:
-                window.after(1000, monitor)
-                return
-            children.pop(key)
-            control.configure(text=start_label)
-            if key == "server":
-                port.configure(state="normal")
-            status("Stopped. Check the terminal for details." if proc.returncode else "Stopped.")
-        window.after(1000, monitor)
+    def launch(key, program, env):
+        owner = quickstart.LocalProcess(key)
+        try:
+            children[key] = (subprocess.Popen(program, env=env), owner)
+        except BaseException:
+            owner.close()
+            raise
+        refresh_processes()
 
-    def stop(key):
-        child = children.pop(key)
-        if child.poll() is None:
-            child.terminate()
+    def request_stop(key):
+        state = quickstart.local_state(key)
+        if state == "Paired" and not messagebox.askokcancel(
+                "Stop both processes?", "Setup runs this server and agent together. "
+                "Stopping either disconnects viewers and stops both. Pairing is saved.", parent=window):
+            return
+        quickstart.local_state(key, stop_if=state)
+        refresh_processes()
+
+    def refresh_processes():
+        for key, control in stops.items():
+            report = status if key == "server" else agent_status
+            if key in children:
+                child, owner = children[key]
+                if child.poll() is not None:
+                    owner.close()
+                    del children[key]
+                    stopping.pop(key, None)
+                    report("Stopped. Pairing saved." if child.returncode == 0 else
+                           f"Exited with code {child.returncode}. Check the terminal for details.")
+                elif owner.requested():
+                    if key not in stopping:
+                        child.terminate()
+                        stopping[key] = time.monotonic()
+                        report("Stopping…")
+                    elif time.monotonic() - stopping[key] > 8:
+                        report("Still stopping. Close this window to finish shutdown.")
             try:
-                child.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                child.kill()
-                child.wait()
+                state = quickstart.local_state(key)
+            except (SystemExit, ValueError, OSError):
+                state = "Unavailable"
+            indicators[key].configure(text=state)
+            control.configure(state="normal" if state in ("Running", "Paired") else "disabled")
+            idle = state == "Stopped"
+            if key == "agent":
+                for item in (observe_btn, paired_btn):
+                    item.configure(state="normal" if idle else "disabled")
+                share_box.configure(state="readonly" if idle else "disabled")
+            elif not args.db:
+                for item in (start_btn, port):
+                    item.configure(state="normal" if idle else "disabled")
+
+    def poll_processes():
+        refresh_processes()
+        window.after(300, poll_processes)
+
+    for role in ("server", "agent"):
+        stops[role] = action(ui.bar, "Stop " + role, lambda key=role: request_stop(key))
+        stops[role].pack_configure(padx=(12, 6))
+        indicators[role] = label(ui.bar, size=12, color=MINT)
+        indicators[role].pack(side="left")
 
     def port_url():
         value = port.get().strip()
@@ -170,14 +205,8 @@ def run(args):
     local_url = "http://localhost:8090"
     destination = None
 
-    def gateway_toggle():
+    def start_server():
         nonlocal local_url
-        if "server" in children:
-            stop("server")
-            port.configure(state="normal")
-            start_btn.configure(text="Start server")
-            status("Server stopped. Your account and devices are saved.")
-            return
         url = port_url()
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         quickstart.private(folder)
@@ -191,7 +220,7 @@ def run(args):
         quickstart.initialize(server, folder, prompt)
         launch("server", [server, "--db", db, "serve", "--listen", "127.0.0.1:"+str(urlsplit(url).port),
                           "--rp-id", "localhost", "--rp-origin", url],
-               dict(os.environ, DESQLO_REQUIRE_STEPUP="true"), status, start_btn, "Start server", "Stop server")
+               dict(os.environ, DESQLO_REQUIRE_STEPUP="true"))
         port.configure(state="disabled")
         status(f"Starting {url} · Sign in as admin and register a security key.")
         for entry in (address, destination):
@@ -241,7 +270,7 @@ def run(args):
     if not args.db:
         server_line = row(gateway, (8, 0))
         port = field(server_line, "Port", "8090", width=7)
-        start_btn = action(server_line, "Start server", gateway_toggle, True)
+        start_btn = action(server_line, "Start server", start_server, True)
         start_btn.pack_configure(anchor="s")
         import webbrowser
         action(server_line, "Command Center", lambda: webbrowser.open(port_url())).pack_configure(anchor="s")
@@ -291,7 +320,7 @@ def run(args):
                 browser_file.unlink()
                 agent_status("Browser revoked. Restart in view-only mode or pair a new browser.")
             return
-        if "agent" in children:
+        if quickstart.local_state("agent") != "Stopped":
             raise ValueError("Stop screen sharing before displaying the private setup key.")
         raw = simpledialog.askstring("Pair browser", "Paste the public Operator key record from the dashboard.", parent=window)
         if not raw:
@@ -337,23 +366,13 @@ def run(args):
         popup.after(180000, popup.destroy)
 
     def observe(paired=False):
-        if "agent" in children:
-            stop("agent")
-            observe_btn.configure(text="Start view-only agent")
-            share_box.configure(state="readonly")
-            agent_status("Agent stopped.")
-            return
         if paired and not browser_file.is_file():
             raise ValueError("Use Browser access to pair your browser first.")
         env = dict(os.environ, DESQLO_HOST_PROFILE="observer", DESQLO_DISCOVER_AGENTS=sharing[share.get()])
         if paired:
             env.update(DESQLO_HOST_PROFILE="paired-mfa", DESQLO_OPERATOR_KEY_FILE=str(browser_file))
         env.pop("DESQLO_OPERATOR_UNTIL", None)
-        def stopped(text):
-            share_box.configure(state="readonly")
-            agent_status(text)
-        launch("agent", [agent, "run"], env, stopped, observe_btn, "Start view-only agent", "Stop agent")
-        share_box.configure(state="disabled")
+        launch("agent", [agent, "run"], env)
         agent_status("Agent process started. Verify connectivity in the console.")
 
     fields = row(host)
@@ -382,16 +401,20 @@ def run(args):
     engineering = row(host)
     action(engineering, "Engineering tools", setup_tools)
     action(engineering, "Set up FreeHand", setup_freehand)
+    plist = Path.home() / "Library/LaunchAgents/one.desqlo.agent.plist"
+    if sys.platform == "darwin" and plist.is_file():
+        def stop_service():
+            if messagebox.askokcancel("Stop login agent", "Disconnect the background agent until the next login?", parent=window):
+                subprocess.run(["/bin/launchctl", "bootout", f"gui/{os.getuid()}/one.desqlo.agent"],
+                               check=True, timeout=15)
+                agent_status("Login agent stopped.")
+        action(row(host), "Stop login agent", stop_service)
     heading(host, "Session access")
     hint(host, "Already paired? Start here. The owner can see your screen when capture is available. Closing setup stops this agent.")
     controls = row(host)
     observe_btn = action(controls, "Start view-only agent", observe, True)
     action(controls, "Browser access", browser_access)
-    def start_paired():
-        if "agent" in children:
-            raise ValueError("Stop the running agent first.")
-        observe(True)
-    action(controls, "Start with MFA", start_paired)
+    paired_btn = action(controls, "Start with MFA", lambda: observe(True))
     agent_status = notice(host)
 
     if sys.platform.startswith("linux") and Path(__file__).with_name("virtual-desktop.sh").is_file():
@@ -499,11 +522,21 @@ def run(args):
     if page_name:
         window.title("Desqlo " + page_name)
     ui.show(page_name or "Server")
+    poll_processes()
     try:
         window.mainloop()
     finally:
-        for key in list(children):
-            stop(key)
+        for child, owner in reversed(list(children.values())):
+            try:
+                if child.poll() is None:
+                    child.terminate()
+                    try:
+                        child.wait(timeout=6)
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        child.wait()
+            finally:
+                owner.close()
 
 
 if __name__ == "__main__":

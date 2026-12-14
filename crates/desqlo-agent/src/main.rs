@@ -160,9 +160,17 @@ fn run_agent(
                 Some(until) => agent.with_operator_deadline(until)?,
                 None => agent,
             };
+            #[cfg(unix)]
+            let mut terminate =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+            #[cfg(unix)]
+            let termination = terminate.recv();
+            #[cfg(not(unix))]
+            let termination = std::future::pending::<()>();
             tokio::select! {
+                _ = termination => Ok(()),
                 res = agent.run_forever() => res,
-                _ = tokio::signal::ctrl_c() => Ok(()),
+                signal = tokio::signal::ctrl_c() => signal.map_err(Into::into),
             }
         })
     };

@@ -118,7 +118,7 @@ class Shell:
         label(side, "●   Local controls", 12, MINT).pack(side="bottom", anchor="w", padx=24, pady=26)
         main = tk.Frame(w, bg=BG)
         main.pack(fill="both", expand=True)
-        bar = row(main)
+        self.bar = bar = row(main)
         bar.configure(height=46)
         bar.pack_propagate(False)
         if not native:

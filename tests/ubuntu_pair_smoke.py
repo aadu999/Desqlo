@@ -1,4 +1,4 @@
-"""Use real Linux binaries with a temporary HOME, isolated gateway and synthetic login."""
+"""Use real Mac or Linux binaries with a temporary HOME, isolated gateway and synthetic login."""
 import json
 import os
 from pathlib import Path
@@ -25,6 +25,8 @@ with tempfile.TemporaryDirectory() as temp:
         cmd.append("--headless")
     state = home / ".local/share/desqlo/quickstart"
     config = home / ".config/desqlo-agent/config.json"
+    if sys.platform == "darwin":
+        config = home / "Library/Application Support/desqlo-agent/config.json"
     first = state / "first-login.txt"
     base = f"http://127.0.0.1:{port}"
     headers = {"Origin":f"http://localhost:{port}", "Content-Type":"application/json"}
@@ -56,8 +58,12 @@ with tempfile.TemporaryDirectory() as temp:
                 assert path.stat().st_mode & 0o077 == 0
             password = first.read_text().strip()
             assert password.encode() not in logs and b"DESQLO_ENROLL_" not in logs
-            for entry in ["Server", "Agent", "Console"]:
-                assert (home / f".local/share/applications/one.desqlo.{entry}.desktop").exists()
+            if sys.platform == "darwin":
+                for entry in ["Server", "Agent", "Command Center"]:
+                    assert (home / f"Applications/Desqlo {entry}.app/Contents/MacOS/Desqlo").exists()
+            else:
+                for entry in ["Server", "Agent", "Console"]:
+                    assert (home / f".local/share/applications/one.desqlo.{entry}.desktop").exists()
             with request("auth/login/password",json.dumps(dict(username="admin",password=password)).encode()) as r:
                 headers["Cookie"] = r.headers["Set-Cookie"].split(";")[0]
             for _ in range(40):
@@ -76,6 +82,9 @@ with tempfile.TemporaryDirectory() as temp:
             request("auth/logout",b"{}").close()
             del headers["Cookie"]
             assert sp.run(cmd + ["--check"],env=env,capture_output=True).returncode != 0
+            if attempt:
+                sp.run(cmd + ["--stop"], env=env, check=True)
+                assert child.wait(timeout=15) == 0
         finally:
             child.terminate()
             child.wait(timeout=15)

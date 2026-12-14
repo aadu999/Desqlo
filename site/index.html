@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Self-host remote desktop access and coding agent tasks on your own computers with Desqlo. Connect from a browser, review work and keep control of permissions.">
+<title>Desqlo — Your computers, in one browser</title>
+<link rel="icon" href="favicon.svg">
+<link rel="stylesheet" href="style.css">
+<script defer src="site.js"></script>
+</head>
+<body>
+<header><nav aria-label="Main"><a class="brand" href="./"><img src="favicon.svg" width="29" height="29" alt="">Desqlo</a><a href="#workflow">Features</a><a href="https://github.com/aadu999/Desqlo#readme">Docs</a><a class="repo" href="https://github.com/aadu999/Desqlo">GitHub ↗</a><a class="cta" href="#install">Install Desqlo</a></nav></header>
+<main>
+<section class="hero">
+<div><div class="tag">Self-hosted remote access</div>
+<h1>Your computers.<br>One <em>browser.</em></h1>
+<p>Open your desktop, run a coding task and check the result from anywhere. Your own gateway connects the machines.</p>
+<div class="actions"><a class="cta" href="#install">Get started <span>↓</span></a><a href="https://github.com/aadu999/Desqlo">View source ↗</a></div>
+</div>
+<div class="demo" aria-label="Interactive sample session">
+<div class="toolbar"><img src="favicon.svg" width="20" alt="">Command center<small>Interactive demo</small></div>
+<div class="devices" role="group" aria-label="Example devices">
+<button aria-pressed="true">Studio Mac</button><button aria-pressed="false">Ubuntu PC</button><button aria-pressed="false">Pi server</button>
+</div>
+<div class="screen">
+<svg viewBox="0 0 600 310" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<defs>
+<linearGradient id="sky" x2=".3" y2="1"><stop stop-color="#104873"/><stop offset=".55" stop-color="#57c6ca"/><stop offset="1" stop-color="#f8cf8e"/></linearGradient>
+<linearGradient id="hill" x2="0" y2="1"><stop stop-color="#1a7d89"/><stop offset="1" stop-color="#123356"/></linearGradient>
+<radialGradient id="light"><stop stop-color="#fff7c6" stop-opacity=".55"/><stop offset="1" stop-color="#fff7c6" stop-opacity="0"/></radialGradient>
+</defs>
+<path fill="url(#sky)" d="M0 0H600V310H0z"/>
+<circle cx="426" cy="125" r="148" fill="url(#light)"/><circle cx="426" cy="125" r="45" fill="#fff6cc"/>
+<path fill="#548c98" d="M0 165l85 -31 52 27 78 -29 75 18 58 -10 39 19 90 -8 69 -31 54 4v186H0Z"/>
+<path fill="url(#hill)" d="M0 97l83 14 96 48 69 4 83 30 74 -14 64 -24 83 -12 48 -28v195H0Z"/>
+<path fill="#9cdbd5" d="M0 199h600v111H0z"/>
+<path fill="#f9e9bb" d="M380 204h106l-75 3 60 3 -91 4 36 2 -51 8 104 2 -109 4 92 8 -144 2 119 -8 -91 -6 53 -7 -54 -4 83 -4Z"/>
+<path fill="#113a52" d="M0 118l59 40 72 16 39 16 170 21 -113 1 53 8L0 241zM600 143l-74 30 -86 24 160 11z"/>
+<path fill="#0a2336" d="M600 193l-112 28 -50 7 -69 18 -155 14 -62 50h448zM0 196l72 29 105 11 67 11 -104 20L0 285z"/>
+<path fill="#081924" d="M0 220l124 35 104 12 123 43H0zm600 10 -121 35 -170 45h291z"/>
+</svg>
+<div class="session"><i></i><span>macOS · View only</span></div>
+<div class="task" aria-live="polite"><div>Aether <b>Completed</b></div><strong>Run the test suite</strong><samp>Codex · 42 tests passed</samp></div>
+</div>
+<div class="bottom"><span>Sample data</span><span>Click a device to switch</span></div>
+</div>
+</section>
+<section id="workflow">
+<div class="tag">How it works</div>
+<h2>From a screen to a finished task.</h2>
+<div class="steps">
+<article><span>01 / Connect</span><h3>See your desktop</h3><p>Pair with a one-time code. Check the device fingerprint, then open a view-only session from your phone or laptop.</p></article>
+<article><span>02 / Authorize</span><h3>Choose who can act</h3><p>Pair a browser locally and use an authenticator code for operator access. Revoke the pairing from the host.</p></article>
+<article><span>03 / Review</span><h3>Follow work in Aether</h3><p>Choose a configured coding tool, review the task and follow its progress and output on the selected computer.</p></article>
+</div>
+</section>
+<section id="install">
+<div class="tag">Install Desqlo</div><h2>Start with one computer.</h2>
+<p>Run in Terminal as your regular user. The installer asks before downloading and building the latest main branch. Review the <a href="install.sh">installer</a> and <a href="https://github.com/aadu999/Desqlo/blob/main/scripts/guided_install.sh">setup script</a> first.</p>
+<div class="command"><code>curl -fsSL https://raw.githubusercontent.com/aadu999/Desqlo/main/site/install.sh | sh</code><button id="copy">Copy</button></div>
+<div id="feedback" role="status"></div>
+<details open><summary>macOS</summary>Use Apple Command Line Tools. Install Homebrew or have stable Rust and Python 3.10+ with Tk 8.6 ready. Approve screen recording locally when needed.</details>
+<details><summary>Ubuntu, Debian and Raspberry Pi</summary>Use Ubuntu 22.04+ or Debian 12+ on a 64-bit machine. Ubuntu 22.04 desktop requires Xorg. Choose headless for a server without a display. Debian and Pi builds are experimental.</details>
+<details><summary>Phones, tablets and Windows</summary>Use your browser to open your gateway over HTTPS. The installer is for macOS and supported Linux hosts. Remote access requires a separately configured route to your gateway.</details>
+</section>
+</main>
+<footer><a class="brand" href="./"><img src="favicon.svg" width="24" alt="">Desqlo</a><a href="https://github.com/aadu999/Desqlo/blob/main/docs/aether-guard.md">Security model ↗</a></footer>
+</body></html>
