@@ -43,5 +43,9 @@ class AgentOnly(unittest.TestCase):
             subprocess.run([sys.executable, ROOT / "scripts/install_macos.py", "--bin-dir", home,
                             "--destination", apps, "--agent-only"], check=True)
             self.assertEqual([p.name for p in apps.iterdir()], ["Desqlo Agent.app"])
+            app = apps / "Desqlo Agent.app"
+            subprocess.run(["codesign", "--verify", "--strict", app], check=True)
+            self.assertFalse((app / "Contents/MacOS/Desqlo").read_bytes().startswith(b"#!"))
+            self.assertIn("setup_wizard.py", (app / "Contents/Resources/start-wizard.sh").read_text())
             binaries = apps / "Desqlo Agent.app/Contents/Resources/bin"
             self.assertEqual([p.name for p in binaries.iterdir()], ["desqlo-agent"])

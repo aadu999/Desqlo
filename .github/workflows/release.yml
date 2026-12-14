@@ -179,6 +179,8 @@ jobs:
              "target/${{ matrix.target }}/release/aether-mcp" "dist/$name/bin/"
           cp README.md docs/aether.md "dist/$name/"
           mkdir -p "dist/$name/scripts"
+          cpu="${arch%%-*}"
+          clang -Os -arch "${cpu/aarch64/arm64}" scripts/mac_launcher.c -o "dist/$name/scripts/mac-launcher"
           cp scripts/{ubuntu_setup,quickstart,setup_wizard,setup_ui,install_macos,freehand_task,tool_setup}.py "dist/$name/scripts/"
           python3 -m pip install --target "dist/$name/scripts" --no-compile --no-deps --require-hashes --only-binary=:all: -r packaging/qr-requirements.txt
           rm -f "dist/$name/scripts/bin/qr"

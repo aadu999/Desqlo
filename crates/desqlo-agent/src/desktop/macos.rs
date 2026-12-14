@@ -12,7 +12,7 @@ use crate::capture::{CaptureBackend, DesktopBackends, RawFrame};
 const MONITOR_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 
 /// CoreGraphics capture via `xcap`. Requires the Screen Recording permission; input requires
-/// Accessibility (macOS prompts on first use).
+/// Accessibility. Background probes must never present system permission dialogs.
 ///
 /// `xcap::Monitor` on macOS is just a `CGDirectDisplayID`, so the handles are cached and only
 /// re-enumerated (at most once per [`MONITOR_REFRESH_INTERVAL`]) when a capture fails.
@@ -24,6 +24,9 @@ pub struct MacCapture {
 }
 
 pub fn probe() -> Result<DesktopBackends> {
+    if !core_graphics::access::ScreenCaptureAccess.preflight() {
+        bail!("Screen Recording is unavailable. Use Check Mac permissions in Desqlo Agent.");
+    }
     let monitors = Monitor::all().context("enumerating monitors")?;
     if monitors.is_empty() {
         bail!("no monitors found");
@@ -51,7 +54,13 @@ pub fn probe() -> Result<DesktopBackends> {
         });
         geometry.push(DisplayGeometry::new(m.x()?, m.y()?, scale));
     }
-    let input = EnigoInput::spawn(enigo::Settings::default(), geometry)?;
+    let input = EnigoInput::spawn(
+        enigo::Settings {
+            open_prompt_to_get_permissions: false,
+            ..Default::default()
+        },
+        geometry,
+    )?;
     Ok(DesktopBackends {
         kind: "macos",
         capture: Box::new(MacCapture {

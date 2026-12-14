@@ -247,6 +247,11 @@ test("browser key and authenticator are both required and revocable", async ({pa
   let gateway, host;
   try {
     const env = {...process.env, HOME:home, DESQLO_HOST_PROFILE:"paired-mfa", DESQLO_OPERATOR_KEY_FILE:pin};
+    const project = join(home,"workspace");
+    mkdirSync(project);
+    writeFileSync(join(home,"codex"),"#!/bin/sh\nexit 0\n",{mode:0o700});
+    Object.assign(env, {DESQLO_AGENT_WORKSPACE:project, DESQLO_AGENT_BIN_DIR:home,
+      DESQLO_AGENT_ALLOW:"codex", DESQLO_TOOL_SETUP:fileURLToPath(new URL("../../scripts/tool_setup.py",import.meta.url))});
     delete env.DESQLO_OPERATOR_UNTIL;
     execFileSync(server,[...db,"init-admin"],{input:password+"\n"});
     const token = execFileSync(server,[...db,"add-device","--pair","Lab"]);
@@ -304,9 +309,17 @@ test("browser key and authenticator are both required and revocable", async ({pa
     await unlock(used);
     await expect(badge).toContainText("Operator until");
     await expect(page.locator('[data-tab="shell"]')).toBeVisible();
+    await expect(page.locator('[data-tab="files"]')).toBeVisible();
+    await expect(page.locator('[data-tab="environment"]')).toBeVisible();
+    await expect(page.locator('[data-tab="agents"]')).toBeVisible();
+    await page.locator('[data-tab="aether"]').click();
+    await expect(page.getByLabel("Task agent")).toHaveValue("codex");
+    await expect(page.getByRole("button",{name:"Start task",exact:true}).first()).toBeEnabled();
     rmSync(pin);
     await expect(badge).toContainText("View only");
-    await expect(page.locator('[data-tab="shell"]')).toHaveCount(0);
+    for (const tab of ["shell","files","environment","agents"]) {
+      await expect(page.locator(`[data-tab="${tab}"]`)).toHaveCount(0);
+    }
     await disconnect.click();
     writeFileSync(pin,JSON.stringify({...record,totp:secret.toString("base64")}),{mode:0o600});
     await page.waitForTimeout(10500);

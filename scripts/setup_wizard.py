@@ -426,6 +426,25 @@ def run(args):
                                check=True, timeout=15)
                 agent_status("Login agent stopped.")
         action(row(host), "Stop login agent", stop_service)
+    if sys.platform == "darwin":
+        def permissions():
+            import ctypes
+            graphics = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+            services = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+            capture = graphics.CGPreflightScreenCaptureAccess
+            control = services.AXIsProcessTrusted
+            capture.restype = control.restype = ctypes.c_bool
+            if not capture():
+                pane, feature = "ScreenCapture", "Screen & System Audio Recording"
+            elif not control():
+                pane, feature = "Accessibility", "Accessibility"
+            else:
+                messagebox.showinfo("Mac permissions", "Screen recording and Accessibility are enabled.", parent=window)
+                return
+            if messagebox.askokcancel("Mac permissions", f"Enable {feature} for this Desqlo app in Privacy & Security. "
+                                      "Quit and reopen the app after changing permissions. Open Settings?", parent=window):
+                subprocess.run(["/usr/bin/open", "x-apple.systempreferences:com.apple.preference.security?Privacy_" + pane], check=True)
+        action(row(host), "Check Mac permissions", permissions)
     heading(host, "Session access")
     hint(host, "Already paired? Start here. The owner can see your screen when capture is available. Closing setup stops this agent.")
     controls = row(host)

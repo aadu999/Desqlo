@@ -55,9 +55,22 @@ def build(app, role, binaries, image, agent_only=False):
                 shutil.copytree(package, resources / package.name)
         for name in (("desqlo-agent",) if agent_only else ("desqlo-server", "desqlo-agent")):
             shutil.copy(binaries / name, resources / "bin" / name)
-        script += 'cd "$(dirname "$0")/../Resources"\n'
+
         script += 'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"\n'
         script += f'exec {shlex.quote(sys.executable)} -B -E -s setup_wizard.py --native-frame --page {role} --bin-dir "$PWD/bin"\n'
+    if role != "Command Center":
+        (resources / "start-wizard.sh").write_text(script)
+        native = ROOT / "scripts/mac-launcher"
+        if native.is_file():
+            shutil.copyfile(native, launcher)
+        else:
+            # Source checkouts only. Release archives ship the native launcher.
+            subprocess.run(["/usr/bin/clang", "-Os", ROOT / "scripts/mac_launcher.c",
+                            "-o", launcher], check=True)
+        launcher.chmod(0o755)
+        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", app], check=True)
+        subprocess.run(["/usr/bin/codesign", "--verify", "--strict", app], check=True)
+        return
     launcher.write_text(script)
     launcher.chmod(0o755)
 

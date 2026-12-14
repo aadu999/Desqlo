@@ -428,7 +428,25 @@ For an installed agent on PATH omit the environment variable. Choose 1280x720, 1
 
 **GNOME Wayland, first run:** run `desqlo-agent run` in a terminal inside your desktop session. GNOME shows a screen-sharing / remote-control dialog. Select the monitors, allow remote interaction, and enable the option to remember or restore the permission if one is offered. You have 120 s to answer. The agent saves the restore token, so later runs (including the service) start without prompting. Stop it with Ctrl+C, then run `install-service`.
 
-**macOS:** grant Screen Recording and Accessibility in *System Settings → Privacy & Security*. Grant them to your terminal app for foreground runs, and to the `desqlo-agent` binary for the LaunchAgent. Restart the agent after granting them.
+**macOS desktop permissions**
+
+In the Finder launcher, use **Agent → Check Mac permissions**. Under *System Settings → Privacy & Security*, enable **Screen & System Audio Recording** and **Accessibility** for the Desqlo app you actually launched. Quit and reopen it after changing permissions. A terminal run uses the terminal’s identity. A standalone LaunchAgent can use the agent executable’s identity. If a locally signed build replaces an older copy, macOS may still list the previous identity. Check the installed app path before granting access again.
+
+The desktop backend requires both permissions. Background retries check silently. If the browser shows Shell and Files but Desktop is missing, check these permissions first. If the badge says **View only**, disconnect and choose **Unlock control** with a fresh authenticator code. The code used to set up the authenticator cannot be reused.
+
+**Task and Configure controls on the Mac**
+
+MFA unlocks capabilities configured on the host. To opt into reviewed tasks, start the launcher with a project directory, trusted executable directories outside that project and a list of allowed tools. For example, if Codex is installed in `~/.local/bin` and the project is `~/Projects/example`, quit any previous launcher and run
+
+```sh
+app="$HOME/Applications/Desqlo Agent.app"
+open -n --env "DESQLO_AGENT_WORKSPACE=$HOME/Projects/example" \
+  --env "DESQLO_AGENT_BIN_DIR=$HOME/.local/bin" \
+  --env "DESQLO_AGENT_ALLOW=codex" \
+  --env "DESQLO_TOOL_SETUP=$app/Contents/Resources/tool_setup.py" "$app"
+```
+
+Choose **Start with MFA** and unlock from the paired browser. The example enables tool inventory and a Codex task workspace for this launch. Select **Encrypted Aether** for private tool discovery. Additional trusted directories can be supplied through `DESQLO_AGENT_BIN_DIRS` as a colon-separated list. The Configure panel only offers installs explicitly allowed through `DESQLO_TOOL_ALLOW`. Keep the launcher open during the session.
 
 **Headless Linux hosts:** use the `--no-default-features` build or `run --headless`. `systemd --user` services only run while you are logged in unless lingering is enabled (`loginctl enable-linger $USER`).
 
