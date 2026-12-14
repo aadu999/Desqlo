@@ -10,9 +10,16 @@ use std::path::Path;
 struct Pin {
     device: String,
     operator: String,
+    totp: Option<String>,
 }
 
-fn read_pin(path: &Path, device: &[u8; 32]) -> Option<VerifyingKey> {
+#[derive(PartialEq)]
+struct Binding {
+    key: VerifyingKey,
+    seed: Option<[u8; 20]>,
+}
+
+fn read_pin(path: &Path, device: &[u8; 32]) -> Option<Binding> {
     if !path.is_absolute() || !path.symlink_metadata().ok()?.is_file() {
         return None;
     }
@@ -46,10 +53,33 @@ fn read_pin(path: &Path, device: &[u8; 32]) -> Option<VerifyingKey> {
     if pin.device != STANDARD.encode(device) {
         return None;
     }
-    VerifyingKey::from_bytes(&STANDARD.decode(pin.operator).ok()?.try_into().ok()?).ok()
+    let key =
+        VerifyingKey::from_bytes(&STANDARD.decode(pin.operator).ok()?.try_into().ok()?).ok()?;
+    let seed = if let Some(secret) = pin.totp {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let parent = path.parent()?.symlink_metadata().ok()?;
+            // SAFETY: geteuid has no preconditions.
+            let uid = unsafe { libc::geteuid() };
+            if !parent.is_dir()
+                || parent.uid() != uid
+                || parent.mode() & 0o077 != 0
+                || meta.mode() & 0o077 != 0
+                || meta.uid() != uid
+                || meta.nlink() != 1
+            {
+                return None;
+            }
+        }
+        Some(STANDARD.decode(secret).ok()?.try_into().ok()?)
+    } else {
+        None
+    };
+    Some(Binding { key, seed })
 }
 
-async fn load(path: &Path, device: [u8; 32]) -> Option<VerifyingKey> {
+async fn load(path: &Path, device: [u8; 32]) -> Option<Binding> {
     let path = path.to_owned();
     tokio::time::timeout(
         Duration::from_secs(1),
@@ -67,20 +97,48 @@ pub(super) async fn dispatch(
     ack: Vec<u8>,
     path: Option<PathBuf>,
 ) {
-    let Some(path) = path.filter(|_| ctx.profile == HostProfile::TrustedOperator) else {
+    let paired = ctx.profile == HostProfile::PairedMfa;
+    if paired {
+        ctx.profile = HostProfile::Observer;
+    }
+    let Some(path) = path.filter(|_| paired || ctx.profile == HostProfile::TrustedOperator) else {
         return run_dispatcher(ctx, inbound).await;
     };
     // Only the first authenticated frame can establish authority. No later upgrade.
     let authorize = async {
-        let deadline = ctx.deadline?;
         let packet = inbound.recv().await?;
         if packet.channel != Channel::Control || packet.kind != packet_kind::OPERATOR_PROOF {
             return None;
         }
         let pin = load(&path, device).await?;
-        (!deadline.remaining().is_zero()
-            && verify_operator_proof(&pin, &device, &ack, &packet.payload))
-        .then_some((pin, deadline))
+        if !verify_operator_proof(&pin.key, &device, &ack, &packet.payload) {
+            return None;
+        }
+        let deadline = if paired {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Factor {
+                totp: String,
+            }
+            if packet.meta_json.len() > 32 {
+                return None;
+            }
+            let digits = packet.parse_meta::<Factor>().ok()?.totp;
+            let seed = pin.seed?;
+            let file = path.clone();
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+            tokio::task::spawn_blocking(move || mfa::verify(&file, &seed, digits.as_bytes(), now))
+                .await
+                .ok()??;
+            OperatorDeadline::new(now.checked_add(1800)?).ok()?
+        } else {
+            // Never silently downgrade a paired record to a key-only grant.
+            if pin.seed.is_some() {
+                return None;
+            }
+            ctx.deadline?
+        };
+        (!deadline.remaining().is_zero()).then_some((pin, deadline))
     };
     let Ok(Some((pin, deadline))) = tokio::time::timeout(Duration::from_secs(3), authorize).await
     else {
@@ -89,6 +147,8 @@ pub(super) async fn dispatch(
         return run_dispatcher(ctx, inbound).await;
     };
 
+    ctx.profile = HostProfile::TrustedOperator;
+    ctx.deadline = Some(deadline);
     ctx.workspace = workspace::Workspace::local();
     let sender = ctx.sender.clone();
     let (tx, rx) = mpsc::channel(1);
@@ -101,7 +161,7 @@ pub(super) async fn dispatch(
     let revoked = async {
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
-            if load(&path, device).await != Some(pin) {
+            if load(&path, device).await.as_ref() != Some(&pin) {
                 break;
             }
         }

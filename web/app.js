@@ -364,6 +364,8 @@ async function deviceCard(device) {
       pin === "match" && !device.quarantined && h("button", {
         type:"button", class:"btn btn-sm btn-ghost", onclick: () => showOperatorPin(device),
       }, "Operator key"),
+      pin === "match" && device.online && !device.quarantined && caps.includes("operator-mfa:v1") &&
+        h("button",{type:"button",class:"btn btn-sm",onclick:()=>connectDevice(device,false,null,true)},"Unlock control"),
       pin === "match" && device.online && !device.quarantined && caps.includes("shell") &&
         h("button", {type:"button", class:"btn btn-sm", title:"Check host provisioning access",
           onclick:()=>connectDevice(device, true)}, "Configure"),
@@ -380,9 +382,9 @@ async function showOperatorPin(device) {
     await modal({
       title: "Browser operator key",
       body: h("div", {},
-        h("p", {}, "Save this public key record on the destination host. Verify both keys independently before granting timed operator access."),
+        h("p", {}, "In Desqlo Agent on the destination, open Browser access and pair this public record. Compare both keys on the two screens."),
         h("textarea", {readonly:true, rows:5, "aria-label":"Operator key record"}, JSON.stringify(pin)),
-        h("p", {class:"muted"}, "This browser profile signs automatically on reconnect. Scripts from this site can use the key. Remove the host record to revoke access.")),
+        h("p", {class:"muted"}, "This browser keeps a signing key for this site. With authenticator pairing, use Unlock control for each new session. Revoke pairing on the destination.")),
       actions: [{label:"Done", value:true, kind:"primary"}],
     });
   } catch {
@@ -421,7 +423,7 @@ async function ensureStepUp() {
   await performStepUp();
 }
 
-async function connectDevice(device, configure = false, prompt = null) {
+async function connectDevice(device, configure = false, prompt = null, unlock = false) {
   const status = pinStatus(device);
   if (status === "mismatch") return resetPin(device);
   let pinned = getPin(device.id);
@@ -438,15 +440,31 @@ async function connectDevice(device, configure = false, prompt = null) {
     if (isAuthError(err)) return showLogin("Your session expired. Please sign in again.");
     return toast(`Security key verification failed: ${err.message}`);
   }
+  let totp = null;
+  if (unlock || ((configure || prompt) && device.capabilities?.includes("operator-mfa:v1"))) {
+    const field = h("input",{class:"input",type:"password",inputmode:"numeric",maxlength:6,
+      autocomplete:"one-time-code",autofocus:true,"aria-label":"Authenticator code"});
+    const confirmed = await modal({
+      title:"Unlock " + device.label,
+      body:h("div",{class:"field"},
+        h("p",{},"Use the browser paired on this computer. Enter its six-digit authenticator code for up to 30 minutes of operator access, including shell and files."),field),
+      actions:[{label:"Cancel",value:false},{label:"Verify and connect",value:true,kind:"primary"}],
+    });
+    if (!confirmed) return;
+    totp = field.value;
+    field.value = "";
+    if (!/^\d{6}$/.test(totp)) return toast("Enter six digits from your authenticator.");
+  }
   const directUrl = approvedDownlink(device, await deviceFingerprint(pinned));
   leaveViews();
-  state.workspace = new Workspace(device, pinned, directUrl, configure === true, prompt);
+  state.workspace = new Workspace(device, pinned, directUrl, configure === true, prompt, totp);
 }
 
 // ---------------------------------------------------------------- workspace
 
 class Workspace {
-  constructor(device, pinnedB64, directUrl, configure, prompt) {
+  constructor(device, pinnedB64, directUrl, configure, prompt, totp) {
+    this.unlockRequested = !!totp;
     this.pendingPrompt = prompt;
     this.configure = configure;
     this.device = device;
@@ -458,6 +476,7 @@ class Workspace {
     this.session = new RemoteSession({
       deviceId: device.id,
       pinnedPublicKey: base64ToBytes(pinnedB64),
+      totp,
       directUrl,
       beforeConnect: () => this.beforeConnect(),
     });
@@ -666,6 +685,10 @@ class Workspace {
     this.accessConfirmed = true;
     this.operatorUntil = Number.isSafeInteger(info.operator_until) ? new Date(info.operator_until * 1000) : null;
     if (Array.isArray(info.capabilities)) this.capabilities = info.capabilities;
+    if (this.unlockRequested && this.has("observer")) {
+      toast("Control stayed locked. Check the host pairing and clock, then try a new code from the dashboard.", "warn", 8500);
+    }
+    this.unlockRequested = false;
     if (Array.isArray(info.displays)) this.device = { ...this.device, displays: info.displays };
     this.syncPanels();
     const {aether, agents, environment} = this.panels;

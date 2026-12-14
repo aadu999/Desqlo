@@ -58,11 +58,12 @@ export class FatalSessionError extends Error {
  *  - "latency" {ms}
  */
 export class RemoteSession extends EventTarget {
-  constructor({ deviceId, pinnedPublicKey, beforeConnect, directUrl = null }) {
+  constructor({ deviceId, pinnedPublicKey, beforeConnect, directUrl = null, totp = null }) {
     super();
     this.deviceId = deviceId;
     this.pinnedPublicKey = pinnedPublicKey;
     this.beforeConnect = beforeConnect;
+    this.totp = totp;
     this.ws = null;
     this.cipher = null;
     this.sessionId = null;
@@ -89,6 +90,7 @@ export class RemoteSession extends EventTarget {
   /** User-initiated disconnect; no reconnect afterwards. */
   stop() {
     this.stopped = true;
+    this.totp = null;
     clearTimeout(this.retryTimer);
     this.teardown("viewer disconnected");
     this.setStatus("closed", "Disconnected");
@@ -233,7 +235,9 @@ export class RemoteSession extends EventTarget {
         markLive();
         // Queue before any status listeners can send application traffic.
         const negotiated = this.cipher;
-        const frame = encodePacket(Channel.Control, Kind.OPERATOR_PROOF, {}, proof);
+        const meta = proof && this.totp ? {totp:this.totp} : {};
+        this.totp = null;
+        const frame = encodePacket(Channel.Control, Kind.OPERATOR_PROOF, meta, proof);
         try {
           const {seq, ciphertext} = await negotiated.encrypt(frame);
           if (ws !== this.ws || negotiated !== this.cipher) return;

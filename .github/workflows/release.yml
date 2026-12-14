@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Native x86_64 builds (Ubuntu 24.04 full desktop + 22.04 headless), native ARM64
+        # Native x86_64 builds (Ubuntu 24.04 full desktop + 22.04 Xorg), native ARM64
         # (Ubuntu 24.04 ARM64 / Raspberry Pi 4-5 64-bit desktop), plus glibc-2.35
         # cross-builds targeting Raspberry Pi OS Bookworm/Trixie (arm64 & armhf).
         include:
@@ -37,10 +37,11 @@ jobs:
           - os: ubuntu-22.04
             label: ubuntu-22.04
             rust_target: ""
-            dist_flags: --headless-only
+            dist_flags: --x11-only
             extra_apt: ""
             test_cmd: >-
               cargo test --workspace --release --locked --exclude desqlo-agent &&
+              cargo test -p desqlo-agent --no-default-features --features desktop --release --locked &&
               cargo test -p desqlo-agent --no-default-features --release --locked
           - os: ubuntu-24.04-arm
             label: ubuntu-24.04-arm

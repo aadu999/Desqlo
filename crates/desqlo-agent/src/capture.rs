@@ -88,7 +88,7 @@ pub fn capabilities(desktop_available: bool) -> Vec<String> {
 }
 
 /// `DESQLO_WAYLAND_BACKEND=portal` skips the GNOME Mutter backend and uses the XDG portal.
-#[cfg(all(feature = "desktop", target_os = "linux"))]
+#[cfg(all(feature = "wayland", target_os = "linux"))]
 fn force_portal() -> bool {
     std::env::var("DESQLO_WAYLAND_BACKEND").is_ok_and(|v| v.eq_ignore_ascii_case("portal"))
 }
@@ -98,7 +98,12 @@ fn force_portal() -> bool {
 pub async fn can_probe_unattended(env: &DesktopEnv, config: &AgentConfig) -> bool {
     #[cfg(all(feature = "desktop", target_os = "linux"))]
     {
+        #[cfg(not(feature = "wayland"))]
+        let _ = config;
         if env.has_wayland() {
+            #[cfg(not(feature = "wayland"))]
+            return false;
+            #[cfg(feature = "wayland")]
             return config.wayland_restore_token.is_some()
                 || (!force_portal() && crate::desktop::mutter::is_available().await);
         }
@@ -133,6 +138,17 @@ pub async fn probe_desktop_backends_with(
 ) -> Option<DesktopBackends> {
     #[cfg(all(feature = "desktop", target_os = "linux"))]
     {
+        #[cfg(not(feature = "wayland"))]
+        {
+            let _ = config;
+            if env.has_wayland() {
+                tracing::warn!(
+                    "X11-only agent requires an Xorg session. XWayland cannot capture the desktop."
+                );
+                return None;
+            }
+        }
+        #[cfg(feature = "wayland")]
         if env.has_wayland() {
             if !force_portal() && crate::desktop::mutter::is_available().await {
                 match crate::desktop::mutter::probe().await {

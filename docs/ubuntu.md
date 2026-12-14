@@ -1,8 +1,18 @@
 # Desqlo on Ubuntu
 
-Use this guide for a personal gateway and an agent on **the same Ubuntu 24.04 computer**. The gateway binds to loopback. The desktop agent shares the signed-in desktop with authenticated viewers in observer mode. It does not grant keyboard, mouse, clipboard, files, shell or CLI execution. Use headless mode to avoid desktop capture.
+Use this guide for a personal gateway and an agent on **the same Ubuntu computer running 22.04 or newer**. The gateway binds to loopback. The desktop agent shares the signed-in desktop with authenticated viewers in observer mode. It does not grant keyboard, mouse, clipboard, files, shell or CLI execution. Use headless mode to avoid desktop capture.
 
 If you already have a gateway on a Mac or another computer and only want to connect Ubuntu to it, skip to [Join an existing gateway](#join-an-existing-gateway). Creating a second server will give you a separate device list.
+
+## Choose a desktop session
+
+| Ubuntu | Desktop build | Headless |
+| --- | --- | --- |
+| 22.04 | Xorg. At login select your account, use the gear menu to choose **Ubuntu on Xorg**, then sign in. XWayland inside a Wayland session cannot expose the whole desktop. | Supported |
+| 24.04 | X11 and Wayland backends. Wayland requires compositor and portal support. | Supported |
+| Other versions newer than 22.04 | Source installer accepts these systems. Verify dependencies and capture locally. | Build from source |
+
+On 22.04 the installer selects `--no-default-features --features desqlo-agent/desktop` for the desktop agent. No newer PipeWire packages are required. If Rust is absent it uses the [official Rust bootstrap binary](https://rust-lang.github.io/rustup/installation/other.html) and checks its published SHA-256 before running it as your user. For an existing outdated distro Cargo, install stable Rust before starting. The prebuilt packages of older releases can still be headless-only.
 
 ## First installation from current main
 
@@ -37,6 +47,10 @@ Use a normal user account. You need an internet connection, permission to instal
 5. Open [http://localhost:8090](http://localhost:8090) or the printed localhost URL. Sign in as **admin**, register a security key in Settings and keep using the same hostname. Click **Connect** and compare the full fingerprint with the terminal before confirming. Stop on a mismatch. Check the **View only** badge. A headless observer opens Aether without desktop video.
 
 6. Open **Aether → Coding tools**. The installer enables encrypted tool-name discovery. **Refresh agents** scans known launchers. A detected tool can be signed out or unavailable for execution. To show names on dashboard cards too, use the graphical Agent launcher and explicitly select **Dashboard and Aether** after stopping the supervised instance. That choice shares names with the gateway and inventory readers.
+
+## Remember a browser
+
+For optional remote control, stop the supervisor after the first connection. Open the Server and Agent launchers separately, start the same personal gateway, and follow [Browser access](aether-guard.md#remember-a-browser-with-an-authenticator). The combined supervisor always starts an observer.
 
 ## Restart, stop and update
 
@@ -82,7 +96,7 @@ Do not run the combined installer for this route. Install the [Ubuntu agent pack
 | No desktop, black screen or clipboard | Start inside the signed-in graphical session and allow the desktop portal prompt where needed. The desktop build uses PipeWire or X11. The installer includes xclip, wl-clipboard and procps. Clipboard control requires an authorized operator. Wayland support varies by compositor. |
 | Agent tools missing | Run `~/.local/bin/desqlo-agent inspect` as the agent account. Check PATH, executable permissions and `agy` for Antigravity. GUI-only installations may lack a CLI. |
 | Start task disabled | This is expected for observers. Follow [operator pinning](aether-guard.md#restrict-a-window-to-one-browser) and [trusted launcher setup](agent-workspace.md) in a dedicated environment. Operator access includes shell and file access. |
-| Ubuntu 22.04 | Use the matching headless agent and server packages in the [release guide](../README.md#install-on-ubuntu). This desktop wrapper targets 24.04. |
+| Ubuntu 22.04 | Check `echo "$XDG_SESSION_TYPE"` for x11. For Wayland, use a newer supported Ubuntu desktop or run headless. |
 
 ## Ask a coding agent to do it
 

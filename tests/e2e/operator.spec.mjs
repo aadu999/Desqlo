@@ -1,7 +1,7 @@
 // Real gateway, timed local grant and disposable agent. No live host data.
 import { test, expect } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { createServer } from "node:net";
@@ -227,6 +227,85 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
     await reconnect();
     await expect(badge).toContainText("View only");
     await expect(page.locator('[data-tab="shell"]')).toHaveCount(0);
+  } finally {
+    host?.kill();
+    gateway?.kill();
+    rmSync(home,{recursive:true,force:true});
+  }
+});
+
+test("browser key and authenticator are both required and revocable", async ({page}) => {
+  const home = mkdtempSync(join(tmpdir(),"desqlo-pin-"));
+  const server = process.env.DESQLO_E2E_SERVER || fileURLToPath(new URL("../../target/debug/desqlo-server",import.meta.url));
+  const agent = join(dirname(server),"desqlo-agent");
+  const db = ["--db",join(home,"gateway.db")];
+  const password = randomBytes(24).toString("hex");
+  const port = await freePort();
+  const base = "http://localhost:"+port;
+  const local = "http://127.0.0.1:"+port;
+  const pin = join(home, "pin.json");
+  let gateway, host;
+  try {
+    const env = {...process.env, HOME:home, DESQLO_HOST_PROFILE:"paired-mfa", DESQLO_OPERATOR_KEY_FILE:pin};
+    delete env.DESQLO_OPERATOR_UNTIL;
+    execFileSync(server,[...db,"init-admin"],{input:password+"\n"});
+    const token = execFileSync(server,[...db,"add-device","--pair","Lab"]);
+    gateway = spawn(server,[...db,"serve","--listen","127.0.0.1:"+port,"--rp-origin",base,"--rp-id","localhost"],{env,stdio:"ignore"});
+    await expect.poll(()=>fetch(local).then(r=>r.ok).catch(()=>false)).toBe(true);
+    const config = ["--config",join(home,"agent.json")];
+    const enrollment = execFileSync(agent,[...config,"enroll","--server",local,"--token-stdin"],{input:token,env,encoding:"utf8"});
+    host = spawn(agent,[...config,"run","--headless"],{env,stdio:"ignore"});
+    await page.goto(base);
+    await page.locator('[name=password]').fill(password);
+    await page.getByRole("button",{name:"Sign in",exact:true}).click();
+    const card = page.locator(".device-card.online");
+    await expect(card).toBeVisible();
+    await expect(card.locator(".agent-inventory")).toHaveCount(0);
+    expect(enrollment).toContain(await card.locator(".fp").getAttribute("title"));
+    await card.getByRole("button",{name:"Connect"}).click();
+    await page.getByRole("button",{name:"Fingerprints match — trust"}).click();
+    const badge = page.locator(".e2ee-badge");
+    const disconnect = page.getByRole("button",{name:"Disconnect",exact:true});
+    const reconnect = () => card.getByRole("button",{name:"Connect"}).click();
+    await expect(badge).toContainText("View only");
+    await disconnect.click();
+    await card.getByRole("button",{name:"Operator key"}).click();
+    const record = JSON.parse(await page.getByLabel("Operator key record").inputValue());
+    await page.getByRole("button",{name:"Done",exact:true}).click();
+    const secret = randomBytes(20);
+    writeFileSync(pin,JSON.stringify({...record,totp:secret.toString("base64")}),{mode:0o600});
+    const code = (shift=0) => {
+      const counter = Buffer.alloc(8);
+      counter.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)+shift));
+      const digest = createHmac("sha1",secret).update(counter).digest();
+      return String((digest.readUInt32BE(digest[19]&15)&0x7fffffff)%1000000).padStart(6,"0");
+    };
+    const unlock = async digits => {
+      await card.getByRole("button",{name:"Unlock control"}).click();
+      await page.getByLabel("Authenticator code").fill(digits);
+      await page.getByRole("button",{name:"Verify and connect"}).click();
+    };
+    await reconnect();
+    await expect(badge).toContainText("View only");
+    await disconnect.click();
+    let invalid = "000000";
+    while ([code(-1),code(),code(1)].includes(invalid)) invalid = String(+invalid+1).padStart(6,"0");
+    await unlock(invalid);
+    await expect(badge).toContainText("View only");
+    await disconnect.click();
+    await page.waitForTimeout(10500);
+    const used = code();
+    await unlock(used);
+    await expect(badge).toContainText("Operator until");
+    await expect(page.locator('[data-tab="shell"]')).toBeVisible();
+    rmSync(pin);
+    await expect(badge).toContainText("View only");
+    await expect(page.locator('[data-tab="shell"]')).toHaveCount(0);
+    await disconnect.click();
+    writeFileSync(pin,JSON.stringify({...record,totp:secret.toString("base64")}),{mode:0o600});
+    await page.waitForTimeout(10500);
+    await unlock(used);
+    await expect(badge).toContainText("View only");
   } finally {
     host?.kill();
     gateway?.kill();

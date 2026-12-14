@@ -46,6 +46,7 @@ fn desktop_clipboard_available() -> bool {
     }
 }
 mod direct;
+mod mfa;
 mod operator;
 mod provision;
 mod workspace;
@@ -125,6 +126,7 @@ fn status_of(shared: &SharedDesktop, profile: HostProfile) -> (Vec<String>, Vec<
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HostProfile {
     Observer,
+    PairedMfa,
     TrustedOperator,
 }
 
@@ -132,16 +134,22 @@ impl HostProfile {
     fn local() -> Result<Self> {
         match std::env::var("DESQLO_HOST_PROFILE").as_deref() {
             Err(std::env::VarError::NotPresent) | Ok("observer") => Ok(Self::Observer),
+            Ok("paired-mfa") => Ok(Self::PairedMfa),
             Ok("trusted-operator") => Ok(Self::TrustedOperator),
-            _ => anyhow::bail!("DESQLO_HOST_PROFILE must be observer or trusted-operator"),
+            _ => anyhow::bail!(
+                "DESQLO_HOST_PROFILE must be observer, paired-mfa or trusted-operator"
+            ),
         }
     }
 
     fn capabilities(self, desktop: bool) -> Vec<String> {
         let mut caps = capabilities(desktop);
-        if self == Self::Observer {
+        if self != Self::TrustedOperator {
             caps.retain(|cap| cap == "desktop");
             caps.push("observer".into());
+            if self == Self::PairedMfa {
+                caps.push("operator-mfa:v1".into());
+            }
         }
         caps
     }

@@ -14,9 +14,8 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 icons="$here/icons"
-main_svg="$icons/hicolor/scalable/apps/desqlo.svg"
 small_svg="$icons/desqlo-small.svg"
-sizes="16 24 32 48 64 128 256 512"
+sizes="16 24 32 48 64 128 256 512 1024"
 
 pick_renderer() {
     if command -v rsvg-convert >/dev/null 2>&1; then echo rsvg; return; fi
@@ -33,13 +32,15 @@ renderer=${RENDERER:-$(pick_renderer)}
 echo "Rendering with: $renderer"
 
 jobs=""
+for name in desqlo desqlo-server desqlo-console; do
 for size in $sizes; do
-    src=$main_svg
-    [ "$size" -le 32 ] && src=$small_svg
-    out="$icons/hicolor/${size}x${size}/apps/desqlo.png"
+    src="$icons/hicolor/scalable/apps/$name.svg"
+    if [ "$size" -le 32 ] && [ "$name" = desqlo ]; then src=$small_svg; fi
+    out="$icons/hicolor/${size}x${size}/apps/$name.png"
     mkdir -p "$(dirname "$out")"
     jobs="$jobs$src $size $out
 "
+done
 done
 
 case $renderer in
@@ -59,7 +60,7 @@ case $renderer in
 import { chromium } from "playwright";
 import { readFileSync, existsSync } from "node:fs";
 const jobs = readFileSync(0, "utf8").trim().split("\n").map((l) => l.split(" "));
-const opts = existsSync("/usr/bin/google-chrome") ? { channel: "chrome" } : {};
+const opts = process.platform === "darwin" || existsSync("/usr/bin/google-chrome") ? { channel: "chrome" } : {};
 const browser = await chromium.launch(opts);
 const page = await browser.newPage({ deviceScaleFactor: 1 });
 for (const [src, sizeStr, out] of jobs) {

@@ -1,9 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <rect x="4" y="4" width="120" height="120" rx="28" fill="#1c1831" stroke="#413761" stroke-width="2"/>
-  <g fill="#392963" stroke="#ba9aff" stroke-width="7">
-    <rect x="24" y="24" width="29" height="80" rx="8"/>
-    <rect x="69" y="24" width="35" height="32" rx="8"/>
-    <rect x="69" y="72" width="35" height="32" rx="8"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="base" x2=".3" y2="1"><stop stop-color="#202541"/><stop offset="1" stop-color="#090f19"/></linearGradient>
+    <linearGradient id="edge" x2="0" y2="1"><stop stop-color="#485284"/><stop offset="1" stop-color="#17222f"/></linearGradient>
+    <linearGradient id="teal" x2=".25" y2="1"><stop stop-color="#6bdbdf"/><stop offset="1" stop-color="#3194a7"/></linearGradient>
+    <linearGradient id="mint" x2=".25" y2="1"><stop stop-color="#a4f9d5"/><stop offset="1" stop-color="#4ed9b5"/></linearGradient>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="27" fill="url(#base)" stroke="url(#edge)" stroke-width="2"/>
+  <g transform="translate(23.7 21.1) scale(2.6)">
+    <path fill="url(#teal)" d="M2 9 14 2v22L2 31z"/>
+    <path fill="url(#mint)" d="M17 9 29 2v22l-12 7z"/>
   </g>
-  <circle fill="#fff" cx="38.5" cy="40" r="5"/>
+  <path d="m84 92 5 5-5 5m10-1h7" stroke="#b4c4fd" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

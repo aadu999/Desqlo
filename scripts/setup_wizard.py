@@ -1,5 +1,10 @@
 """Local Desqlo setup and offline QR pairing. Requires Python Tk."""
 import argparse
+import base64
+import hashlib
+import hmac
+import time
+import secrets
 import json
 import os
 from pathlib import Path
@@ -46,6 +51,47 @@ def binary(name, directory):
         if path.is_file():
             return path
     return shutil.which(name) or name
+
+
+def checked_browser(text, fingerprint):
+    if len(text) > 1024:
+        raise ValueError("Paste only the public browser record.")
+    record = json.loads(text)
+    if not isinstance(record, dict) or set(record) != {"device", "operator"}:
+        raise ValueError("Expected device and operator public keys.")
+    for key in record.values():
+        if not isinstance(key, str) or len(base64.b64decode(key, validate=True)) != 32:
+            raise ValueError("Invalid public key.")
+    if hashlib.sha256(base64.b64decode(record["device"])).digest().hex(":") != fingerprint:
+        raise ValueError("The browser selected a different computer.")
+    return record
+
+
+def pairing_code(seed, step):
+    digest = hmac.digest(seed, step.to_bytes(8, "big"), "sha1")
+    offset = digest[-1] & 15
+    return f"{(int.from_bytes(digest[offset:offset+4], 'big') & 0x7fffffff) % 1000000:06d}"
+
+
+def save_browser(path, record, seed, digits):
+    step = int(time.time()) // 30
+    if not digits.isascii() or not hmac.compare_digest(pairing_code(seed, step), digits):
+        raise ValueError("Code did not match. Check the clock and use the latest code.")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    quickstart.private(path.parent)
+    if path.exists() or path.is_symlink():
+        raise ValueError("Revoke the current browser before replacing it.")
+    # Do not accept the pairing code a second time for a remote session.
+    import tempfile
+    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+        state = Path(folder) / "state"
+        state.write_bytes(step.to_bytes(8, "big") + bytes(8))
+        state.chmod(0o600)
+        private = Path(folder) / "record"
+        private.write_text(json.dumps(dict(record, totp=base64.b64encode(seed).decode())))
+        private.chmod(0o600)
+        os.replace(state, str(path) + ".attempts")
+        os.link(private, path)
 
 
 def run(args):
@@ -236,14 +282,72 @@ def run(args):
         preview(("Desktop build" if data["desktop"] else "Headless build · No desktop capture") +
                 "   /   " + (", ".join(data["launchers"]) or "No supported launchers found"))
 
-    def observe():
+    browser_file = Path.home() / ".local/share/desqlo/operator/browser.json"
+
+    def browser_access():
+        if browser_file.exists():
+            if messagebox.askokcancel("Revoke browser", "Remove the paired browser and close any active MFA operator session?", parent=window):
+                quickstart.private(browser_file.parent)
+                browser_file.unlink()
+                agent_status("Browser revoked. Restart in view-only mode or pair a new browser.")
+            return
+        if "agent" in children:
+            raise ValueError("Stop screen sharing before displaying the private setup key.")
+        raw = simpledialog.askstring("Pair browser", "Paste the public Operator key record from the dashboard.", parent=window)
+        if not raw:
+            return
+        fingerprint = subprocess.check_output([agent, "fingerprint"], text=True, timeout=10).strip()
+        record = checked_browser(raw, fingerprint)
+        if not messagebox.askokcancel("Verify browser", "Compare this operator key with the browser.\n\n" +
+                record["operator"] + "\n\nThis browser plus a code grants shell, files and desktop control for 30 minutes per connection. Stop all other screen sharing before continuing.", parent=window):
+            return
+        seed = secrets.token_bytes(20)
+        key = base64.b32encode(seed).decode()
+        popup = tk.Toplevel(window, bg=BG, padx=22, pady=16)
+        popup.title("Private authenticator setup")
+        popup.transient(window)
+        popup.grab_set()
+        heading(popup, "Add a verification code")
+        hint(popup, "In your authenticator choose a time-based code. Keep this setup key private.")
+        try:
+            import qrcode
+        except ImportError:
+            pass
+        else:
+            qr = qrcode.QRCode(border=4)
+            qr.add_data("otpauth://totp/Desqlo:Browser?secret=" + key + "&issuer=Desqlo&digits=6&period=30")
+            qr.make(fit=True)
+            matrix = qr.get_matrix()
+            side = len(matrix) * 4
+            canvas = tk.Canvas(popup, width=side, height=side, bg="white", highlightthickness=0)
+            canvas.pack(pady=8)
+            for y, line in enumerate(matrix):
+                for x, dark in enumerate(line):
+                    if dark:
+                        canvas.create_rectangle(4*x,4*y,4*x+4,4*y+4,fill="black",width=0)
+        field(row(popup), "Manual setup key", key, width=40).configure(state="readonly")
+        digits = field(row(popup), "Current six-digit code", secret=True)
+
+        def finish():
+            save_browser(browser_file, record, seed, digits.get().strip())
+            popup.destroy()
+            agent_status("Paired. Start with MFA and use a new code on the dashboard.")
+
+        action(row(popup, (12, 0)), "Verify and pair", finish, True)
+        popup.after(180000, popup.destroy)
+
+    def observe(paired=False):
         if "agent" in children:
             stop("agent")
             observe_btn.configure(text="Start view-only agent")
             share_box.configure(state="readonly")
             agent_status("Agent stopped.")
             return
+        if paired and not browser_file.is_file():
+            raise ValueError("Use Browser access to pair your browser first.")
         env = dict(os.environ, DESQLO_HOST_PROFILE="observer", DESQLO_DISCOVER_AGENTS=sharing[share.get()])
+        if paired:
+            env.update(DESQLO_HOST_PROFILE="paired-mfa", DESQLO_OPERATOR_KEY_FILE=str(browser_file))
         env.pop("DESQLO_OPERATOR_UNTIL", None)
         def stopped(text):
             share_box.configure(state="readonly")
@@ -278,9 +382,16 @@ def run(args):
     engineering = row(host)
     action(engineering, "Engineering tools", setup_tools)
     action(engineering, "Set up FreeHand", setup_freehand)
-    heading(host, "View-only session")
+    heading(host, "Session access")
     hint(host, "Already paired? Start here. The owner can see your screen when capture is available. Closing setup stops this agent.")
-    observe_btn = action(row(host), "Start view-only agent", observe, True)
+    controls = row(host)
+    observe_btn = action(controls, "Start view-only agent", observe, True)
+    action(controls, "Browser access", browser_access)
+    def start_paired():
+        if "agent" in children:
+            raise ValueError("Stop the running agent first.")
+        observe(True)
+    action(controls, "Start with MFA", start_paired)
     agent_status = notice(host)
 
     if sys.platform.startswith("linux") and Path(__file__).with_name("virtual-desktop.sh").is_file():

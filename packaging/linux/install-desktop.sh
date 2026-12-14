@@ -108,7 +108,7 @@ mkdir -p "$bindir" "$datadir/applications" "$datadir/metainfo"
 
 if [ "$binaries" = 1 ]; then
     agent=$bin_src/desqlo-agent
-    # Headless-only tarballs (e.g. Ubuntu 22.04) ship just desqlo-agent-headless.
+    # Headless-only tarballs ship just desqlo-agent-headless.
     if [ "$headless" = 1 ] || [ ! -f "$agent" ]; then agent=$bin_src/desqlo-agent-headless; fi
     installed=0
     if [ -f "$agent" ]; then

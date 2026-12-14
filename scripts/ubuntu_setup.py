@@ -58,6 +58,12 @@ def supervise(children):
     raise SystemExit("A Desqlo process stopped. Both processes are closing.")
 
 
+def os_release():
+    import platform
+    info = platform.freedesktop_os_release()
+    return info.get("VERSION_ID") if info.get("ID") == "ubuntu" else None
+
+
 def install(args):
     src = args.bin_dir
     if not src:
@@ -66,6 +72,8 @@ def install(args):
         cmd = ["cargo", "build", "--locked", "--release", "-p", "desqlo-server", "-p", "desqlo-agent"]
         if args.headless:
             cmd.append("--no-default-features")
+        elif os_release() == "22.04":
+            cmd.extend(["--no-default-features", "--features", "desqlo-agent/desktop"])
         sp.run(cmd, cwd=ROOT, check=True)
         src = ROOT / "target/release"
     for exe in ("desqlo-server", "desqlo-agent"):
@@ -114,6 +122,8 @@ def main():
     with socket.socket() as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("127.0.0.1", args.port))
+    if not args.headless and os_release() == "22.04" and (os.getenv("WAYLAND_DISPLAY") or os.getenv("XDG_SESSION_TYPE") == "wayland"):
+        parser.error("Ubuntu 22.04 needs Ubuntu on Xorg. Log out and use the login gear menu, or specify --headless.")
     if args.check:
         print("Existing pair" if cfg.exists() else "New pair", "· desktop session" if os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY") else "· no display, use --headless")
         return

@@ -6,12 +6,17 @@ license.workspace = true
 description = "Desqlo remote access agent (desktop, shell and files over E2EE)"
 
 [features]
-default = ["desktop"]
+default = ["desktop", "wayland"]
+# Ubuntu 22.04 can build desktop alone for Xorg without the PipeWire bindings.
+wayland = ["desktop", "dep:ashpd", "dep:pipewire"]
 # GUI capture + input backends. Disable (`--no-default-features`) for headless hosts,
 # in which case the agent only advertises `["shell", "files"]`.
-desktop = ["dep:xcap", "dep:enigo", "dep:ashpd", "dep:pipewire", "dep:x11rb", "dep:zbus", "dep:core-foundation", "dep:core-graphics", "dep:objc2-app-kit", "dep:objc2-foundation"]
+desktop = ["dep:xcap", "dep:enigo", "dep:x11rb", "dep:zbus", "dep:core-foundation", "dep:core-graphics", "dep:objc2-app-kit", "dep:objc2-foundation"]
 
 [dependencies]
+hmac = "0.13"
+sha1 = "0.11"
+subtle = "2.6"
 aether-state = { path = "../aether-state" }
 aether-visual = { path = "../aether-visual" }
 anyhow = { workspace = true }
@@ -74,7 +79,7 @@ assets = [
     ["../../scripts/freehand_task.py", "usr/lib/desqlo-agent-ui/", "644"],
     ["../../scripts/tool_setup.py", "usr/lib/desqlo-agent-ui/", "644"],
     ["../../scripts/virtual-desktop.sh", "usr/lib/desqlo-agent-ui/", "755"],
-    ["../../packaging/linux/icons/hicolor/scalable/apps/desqlo-console.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["../../packaging/linux/icons/hicolor/**/desqlo-console.*", "usr/share/icons/hicolor/", "644"],
     ["target/release/desqlo-agent", "usr/bin/", "755"],
     ["../../scripts/tool_setup.py", "usr/bin/desqlo-tools", "755"],
     ["../../scripts/freehand_task.py", "usr/bin/desqlo-freehand", "755"],

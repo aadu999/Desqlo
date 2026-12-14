@@ -197,13 +197,15 @@ gh attestation verify ./downloaded-asset.tar.gz --repo aadu999/Desqlo --signer-w
 
 Check that the verified source commit and tag match your intended release. Stop if verification fails. Older assets may lack attestations. This verifies the GitHub workflow and artifact digest. It does not provide Apple notarization, an APT repository signature or an independent code audit.
 
+For a remembered browser with per-session verification, see [Browser access and authenticator setup](docs/aether-guard.md#remember-a-browser-with-an-authenticator).
+
 ## Install on Ubuntu
 
-**First installation from current source on Ubuntu 24.04** — [Detailed setup, pairing and recovery](docs/ubuntu.md) · [Agent skill](.agents/skills/desqlo-ubuntu/SKILL.md)
+**First installation from current source on Ubuntu 22.04 and newer** — [Detailed setup, pairing and recovery](docs/ubuntu.md) · [Agent skill](.agents/skills/desqlo-ubuntu/SKILL.md)
 
 From a reviewed checkout, run `./scripts/ubuntu_install.sh` as your desktop user. It installs dependencies, builds the locked server and agent, registers the apps, asks for a local admin password and pairs this computer in view-only mode. Add `--headless` for a server without a desktop. For an agent-assisted first run use `--generate-password` to create a private login file. Restart with `python3 scripts/ubuntu_setup.py` in the same mode. A tagged package may predate current main.
 
-Tagged releases on [GitHub Releases](https://github.com/aadu999/Desqlo/releases) include `.deb` packages and tarballs for Ubuntu 24.04 and 22.04 (x86_64), plus `SHA256SUMS`. Pick the files whose names match your Ubuntu version. On 22.04 only the server and the headless agent are available, because its PipeWire (0.3.48) is too old for the desktop agent.
+Tagged releases on [GitHub Releases](https://github.com/aadu999/Desqlo/releases) include `.deb` packages and tarballs for Ubuntu 24.04 and 22.04 (x86_64), plus `SHA256SUMS`. Pick the files whose names match your Ubuntu version. For Ubuntu 22.04 use the current Xorg build or headless mode. Older release packages may lack the desktop build. On 24.04 the default build also supports Wayland.
 
 ### Ubuntu app launcher
 

@@ -14,16 +14,18 @@ MODULES = ("quickstart", "setup_ui", "setup_wizard", "freehand_task", "tool_setu
 ROLES = ("Server", "Agent", "Command Center")
 
 
-def icon(directory):
+def icon(directory, role="Agent"):
+    name = {"Agent":"desqlo", "Server":"desqlo-server", "Command Center":"desqlo-console"}[role]
     icons = directory / "Desqlo.iconset"
-    icons.mkdir()
+    icons.mkdir(parents=True)
     source = ROOT / "packaging/linux/icons/hicolor"
     for size in (16, 32, 128, 256, 512):
-        png = source / f"{size}x{size}/apps/desqlo.png"
+        png = source / f"{size}x{size}/apps/{name}.png"
         shutil.copyfile(png, icons / f"icon_{size}x{size}.png")
         if size in (32, 256, 512):
             n = size // 2
             shutil.copyfile(png, icons / f"icon_{n}x{n}@2x.png")
+    shutil.copyfile(source / f"1024x1024/apps/{name}.png", icons / "icon_512x512@2x.png")
     subprocess.run(["/usr/bin/iconutil", "-c", "icns", icons], check=True)
     return directory / "Desqlo.icns"
 
@@ -80,8 +82,8 @@ def main():
             parser.error(f"Move the existing app before installing: {app}")
     with tempfile.TemporaryDirectory(dir=args.destination) as tmp:
         stage = Path(tmp)
-        image = icon(stage)
         for role, app in apps.items():
+            image = icon(stage / role, role)
             build(stage / app.name, role, args.bin_dir.resolve(), image)
         for app in apps.values():
             (stage / app.name).rename(app)

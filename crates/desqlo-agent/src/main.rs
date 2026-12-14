@@ -121,7 +121,7 @@ fn real_main() -> Result<()> {
                 .collect();
             println!(
                 "{}",
-                serde_json::json!({"desktop":cfg!(feature="desktop"),"launchers":tools})
+                serde_json::json!({"desktop":cfg!(feature="desktop"),"wayland":cfg!(all(target_os="linux", feature="wayland")),"launchers":tools})
             );
         }
         Command::Run {

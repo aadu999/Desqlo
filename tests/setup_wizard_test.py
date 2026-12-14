@@ -22,3 +22,28 @@ class WizardTest(unittest.TestCase):
         for bad in [token + " ", token[:-1], "https://other.example/" + token, token + "\nrun"]:
             with self.assertRaises(ValueError):
                 wizard.qr_matrix(bad)
+
+    def test_mfa_pairing_is_device_bound_private_and_single_use(self):
+        import base64
+        import hashlib
+        import json
+        import tempfile
+        from unittest.mock import patch
+        seed = b"12345678901234567890"
+        record = {key:base64.b64encode(bytes([i])*32).decode() for i,key in enumerate(("device","operator"))}
+        fingerprint = hashlib.sha256(bytes(32)).digest().hex(":")
+        self.assertEqual(wizard.checked_browser(json.dumps(record), fingerprint),record)
+        with self.assertRaises(ValueError):
+            wizard.checked_browser(json.dumps(record),"different")
+        with self.assertRaises(ValueError):
+            wizard.checked_browser(json.dumps(dict(record,totp="injected")),fingerprint)
+        with tempfile.TemporaryDirectory() as home, patch.object(wizard.time, "time", return_value=59):
+            path = Path(home)/"private/browser.json"
+            with self.assertRaises(ValueError):
+                wizard.save_browser(path,record,seed,"123456")
+            self.assertFalse(path.exists())
+            wizard.save_browser(path,record,seed,"287082")
+            self.assertEqual(path.stat().st_mode & 0o777,0o600)
+            self.assertEqual(int.from_bytes(Path(str(path)+".attempts").read_bytes()[:8],"big"),1)
+            with self.assertRaises(ValueError):
+                wizard.save_browser(path,record,seed,"287082")

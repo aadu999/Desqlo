@@ -7,6 +7,7 @@
 #             as desqlo-agent-headless), then desqlo-server + aether-mcp (+ desktop desqlo-agent)
 #   --deb     also build .debs with cargo-deb (desqlo-agent, desqlo-agent-headless,
 #             desqlo-server, aether-mcp); needs `cargo install cargo-deb`
+#   --x11-only     Native Xorg desktop and headless builds (Ubuntu 22.04).
 #   --headless-only
 #             skip the desktop agent (for distros whose PipeWire is too old for the
 #             `pipewire` crate, e.g. Ubuntu 22.04, or cross-compiled RPi builds)
@@ -27,6 +28,7 @@ cd "$repo"
 
 build=0
 deb=0
+x11_only=0
 headless_only=0
 target=""
 out=$repo/target/dist
@@ -36,6 +38,7 @@ while [ $# -gt 0 ]; do
         --build) build=1 ;;
         --deb) deb=1 ;;
         --headless-only) headless_only=1 ;;
+        --x11-only) x11_only=1 ;;
         --target) target=${2:?}; shift ;;
         --out) out=${2:?}; shift ;;
         --label) label=${2:?}; shift ;;
@@ -45,6 +48,9 @@ while [ $# -gt 0 ]; do
     shift
 done
 
+if [ "$x11_only" = 1 ] && { [ -n "$target" ] || [ "$headless_only" = 1 ]; }; then
+    echo "--x11-only requires a native desktop build" >&2; exit 2
+fi
 if [ -z "$label" ]; then
     # shellcheck source=/dev/null
     label=$(. /etc/os-release && echo "${ID}-${VERSION_ID}")
@@ -83,6 +89,9 @@ if [ "$build" = 1 ]; then
     if [ "$headless_only" = 1 ]; then
         # shellcheck disable=SC2086
         cargo build --release --locked $target_flag -p desqlo-server -p aether-mcp
+    elif [ "$x11_only" = 1 ]; then
+        cargo build --release --locked --no-default-features --features desktop -p desqlo-agent
+        cargo build --release --locked -p desqlo-server -p aether-mcp
     else
         # shellcheck disable=SC2086
         cargo build --release --locked $target_flag -p desqlo-server -p desqlo-agent -p aether-mcp
