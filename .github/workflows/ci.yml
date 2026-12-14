@@ -56,6 +56,11 @@ jobs:
         run: xvfb-run -a cargo test --locked -p desqlo-agent --lib x11_clipboard_round_trip -- --ignored
       - name: Capture a private virtual display
         run: scripts/test-virtual-display.sh
+      - name: Install and restart a disposable Ubuntu pair
+        run: |
+          cargo build --locked -p desqlo-server -p desqlo-agent
+          python3 tests/ubuntu_pair_smoke.py target/debug
+          xvfb-run -a python3 tests/ubuntu_pair_smoke.py target/debug --virtual-display
       - name: Setup and worker tests
         run: python3 -B -m unittest discover -s tests -p '*_test.py'
       - uses: actions/setup-node@v4

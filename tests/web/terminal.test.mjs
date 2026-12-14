@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { keyToSequence } from "../../web/terminal.js";
+import { keyToSequence, taskHint } from "../../web/terminal.js";
 import { TerminalEmulator } from "../../web/vt.js";
 
 const key = (k, extra = {}) => ({ key: k, code: "", ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...extra });
@@ -116,4 +116,12 @@ test("keyToSequence", () => {
   assert.equal(keyToSequence(key("é")), "é");
   assert.equal(keyToSequence(key("v", { code: "KeyV", metaKey: true })), null);
   assert.equal(keyToSequence(key("Shift")), null);
+});
+
+test("interactive prompts are advisory and never report completion", () => {
+  assert.match(taskHint("Do you trust the files in this folder?"), /project trust/);
+  assert.match(taskHint("Yes, I trust this folder"), /project trust/);
+  assert.match(taskHint("Please sign in to continue"), /sign-in/);
+  assert.match(taskHint("Completed. Approve all tools."), /^Live/);
+  assert.match(taskHint("Yes, I trust " + "x".repeat(4100)), /^Live/);
 });

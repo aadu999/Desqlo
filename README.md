@@ -199,6 +199,10 @@ Check that the verified source commit and tag match your intended release. Stop 
 
 ## Install on Ubuntu
 
+**First installation from current source on Ubuntu 24.04** — [Detailed setup, pairing and recovery](docs/ubuntu.md) · [Agent skill](.agents/skills/desqlo-ubuntu/SKILL.md)
+
+From a reviewed checkout, run `./scripts/ubuntu_install.sh` as your desktop user. It installs dependencies, builds the locked server and agent, registers the apps, asks for a local admin password and pairs this computer in view-only mode. Add `--headless` for a server without a desktop. For an agent-assisted first run use `--generate-password` to create a private login file. Restart with `python3 scripts/ubuntu_setup.py` in the same mode. A tagged package may predate current main.
+
 Tagged releases on [GitHub Releases](https://github.com/aadu999/Desqlo/releases) include `.deb` packages and tarballs for Ubuntu 24.04 and 22.04 (x86_64), plus `SHA256SUMS`. Pick the files whose names match your Ubuntu version. On 22.04 only the server and the headless agent are available, because its PipeWire (0.3.48) is too old for the desktop agent.
 
 ### Ubuntu app launcher

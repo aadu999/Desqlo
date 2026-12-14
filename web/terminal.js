@@ -479,6 +479,19 @@ export class ShellPanel {
   }
 }
 
+// Display hint only. A CLI, prompt or repository can print arbitrary text.
+// Never act on these matches or infer a successful result from them.
+export function taskHint(screen) {
+  const visible = screen.slice(-4096).replace(/\s+/g," ");
+  if (/do you trust (?:the|this|these)|yes,? i trust|trust (?:this|the) (?:project|folder|directory|workspace)|is this a project you created/i.test(visible)) {
+    return "Possible project trust prompt · Review in Agents";
+  }
+  if (/sign in to continue|authentication required|please (?:log|sign) in|connect a provider/i.test(visible)) {
+    return "Possible sign-in prompt · Review in Agents";
+  }
+  return "Live · Open agents for approvals";
+}
+
 // One interactive PTY per selected CLI. No automatic launches or retries.
 export class AgentWorkspace {
   constructor(ctx, tools) {
@@ -577,7 +590,7 @@ export class AgentWorkspace {
         const emu = panel.view.emu;
         const rows = emu.altScreen ? emu.lines : emu.scrollback.slice(-160).concat(emu.lines);
         const output = rows.map(row=>row.chars.join("").trimEnd()).join("\n").trimEnd();
-        const status = panel.shellId ? "Live · Open agents for approvals" :
+        const status = panel.shellId ? taskHint(output.split("\n").slice(-emu.lines.length).join("\n")) :
           "Process exited · " + (packet.meta.code ?? "unknown status");
         this.ctx.onTaskOutput?.(panel.agent.tool, status, output || undefined);
       }

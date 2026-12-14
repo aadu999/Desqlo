@@ -48,7 +48,7 @@ ROLES = {
 LANES = {"codex": "host", "copilot": "relay", "antigravity": "viewer", "opencode": "autonomy"}
 
 
-SKILLS = ("desqlo-setup", "desqlo-mission-recovery")
+SKILLS = ("desqlo-setup", "desqlo-mission-recovery", "desqlo-ubuntu")
 
 
 def profiles():
