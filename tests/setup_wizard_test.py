@@ -33,6 +33,14 @@ class WizardTest(unittest.TestCase):
         record = {key:base64.b64encode(bytes([i])*32).decode() for i,key in enumerate(("device","operator"))}
         fingerprint = hashlib.sha256(bytes(32)).digest().hex(":")
         self.assertEqual(wizard.checked_browser(json.dumps(record), fingerprint),record)
+        payload = bytes([1]) + bytes(32) + bytes([1])*32
+        check = hashlib.sha256(payload).digest()[:8]
+        code = base64.urlsafe_b64encode(payload + check).decode().rstrip("=")
+        self.assertEqual(wizard.checked_browser(code, fingerprint), record)
+        self.assertEqual(wizard.comparison_code(record), check.hex(" ", 2))
+        for bad in (code[:-1], code + "=", code[:60] + "!" + code[61:], "B" + code[1:], code[:-2] + "AA"):
+            with self.assertRaises(ValueError):
+                wizard.checked_browser(bad, fingerprint)
         with self.assertRaises(ValueError):
             wizard.checked_browser(json.dumps(record),"different")
         with self.assertRaises(ValueError):

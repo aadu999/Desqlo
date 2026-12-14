@@ -11,7 +11,7 @@ const ORIGIN = new URL(BASE_URL).origin;
 const PASSWORD = process.env.DESQLO_E2E_PASSWORD;
 const FINGERPRINT = process.env.DESQLO_E2E_FINGERPRINT;
 const LABEL = process.env.DESQLO_E2E_DEVICE_LABEL || "e2e";
-const FILES_DIR = process.env.DESQLO_E2E_FILES_DIR;
+const FILES_DIR = path.normalize(process.env.DESQLO_E2E_FILES_DIR);
 
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 
@@ -437,6 +437,7 @@ test("Desqlo full stack: login, E2EE connect, shell, files, pinning, takeover", 
 
     await page2.getByRole("button", { name: "Disconnect" }).click();
     await expect(page2.getByRole("heading", { name: "Devices" })).toBeVisible();
+    await page2.close(); // Stop polling before the later cross-tab logout.
   });
 
   // ---- (10) fullscreen monitor-switcher HUD -------------------------------------------------

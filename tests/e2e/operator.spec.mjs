@@ -270,7 +270,13 @@ test("browser key and authenticator are both required and revocable", async ({pa
     await expect(badge).toContainText("View only");
     await disconnect.click();
     await card.getByRole("button",{name:"Operator key"}).click();
-    const record = JSON.parse(await page.getByLabel("Operator key record").inputValue());
+    const pairing = await page.getByLabel("Browser pairing code").inputValue();
+    expect(pairing).toMatch(/^[A-Za-z0-9_-]{98}$/);
+    const wizard = fileURLToPath(new URL("../../scripts",import.meta.url));
+    const [record, comparison] = JSON.parse(execFileSync("python3", ["-B","-c",
+      "import sys,json;sys.path.insert(0,sys.argv[1]);import setup_wizard as w;r=w.checked_browser(sys.stdin.read(),sys.argv[2]);print(json.dumps([r,w.comparison_code(r)]))",
+      wizard,await card.locator(".fp").getAttribute("title")],{input:pairing,encoding:"utf8"}));
+    await expect(page.getByRole("dialog")).toContainText(comparison);
     await page.getByRole("button",{name:"Done",exact:true}).click();
     const secret = randomBytes(20);
     writeFileSync(pin,JSON.stringify({...record,totp:secret.toString("base64")}),{mode:0o600});

@@ -81,15 +81,22 @@ def install(args):
             cmd.extend(["--no-default-features", "--features", "desqlo-agent/desktop"])
         sp.run(cmd, cwd=ROOT, check=True)
         src = ROOT / "target/release"
-    for exe in ("desqlo-server", "desqlo-agent"):
+    agent_name = "desqlo-agent-headless" if args.headless and (src / "desqlo-agent-headless").is_file() else "desqlo-agent"
+    for exe in ((agent_name,) if args.install_only else ("desqlo-server", agent_name)):
         if not os.access(src / exe, os.X_OK):
             raise SystemExit(f"Missing executable {src / exe}")
     if not args.headless and not json.loads(sp.check_output([src / "desqlo-agent", "inspect"]))["desktop"]:
         raise SystemExit("This agent has no desktop support. Choose --headless or a desktop build.")
+    options = ["--agent-only"] if args.install_only else []
     if MAC:
-        sp.run([sys.executable, ROOT / "scripts/install_macos.py", "--bin-dir", src], check=True)
+        sp.run([sys.executable, ROOT / "scripts/install_macos.py", "--bin-dir", src, *options], check=True)
     else:
-        sp.run(["sh", ROOT / "packaging/linux/install-desktop.sh", "--bin-dir", src], check=True)
+        installer = ROOT / "install-desktop.sh"
+        if not installer.is_file():
+            installer = ROOT / "packaging/linux/install-desktop.sh"
+        if agent_name.endswith("-headless"):
+            options.append("--headless")
+        sp.run(["sh", installer, "--bin-dir", src, *options], check=True)
 
 
 def main():

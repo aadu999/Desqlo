@@ -30,7 +30,7 @@ def icon(directory, role="Agent"):
     return directory / "Desqlo.icns"
 
 
-def build(app, role, binaries, image):
+def build(app, role, binaries, image, agent_only=False):
     contents = app / "Contents"
     resources = contents / "Resources"
     launcher = contents / "MacOS/Desqlo"
@@ -50,7 +50,10 @@ def build(app, role, binaries, image):
         for name in MODULES:
             shutil.copyfile(ROOT / "scripts" / (name + ".py"), resources / (name + ".py"))
         (resources / "bin").mkdir()
-        for name in ("desqlo-server", "desqlo-agent"):
+        for package in (ROOT / "scripts").glob("qrcode*"):
+            if package.is_dir() and (package.name == "qrcode" or package.name.endswith(".dist-info")):
+                shutil.copytree(package, resources / package.name)
+        for name in (("desqlo-agent",) if agent_only else ("desqlo-server", "desqlo-agent")):
             shutil.copy(binaries / name, resources / "bin" / name)
         script += 'cd "$(dirname "$0")/../Resources"\n'
         script += 'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"\n'
@@ -63,6 +66,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin-dir", type=Path, default=ROOT / ("bin" if (ROOT / "bin").is_dir() else "target/release"))
     parser.add_argument("--destination", type=Path, default=Path.home() / "Applications")
+    parser.add_argument("--agent-only", action="store_true", help="install only the Agent app and binary")
     args = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("Run on macOS.")
@@ -72,11 +76,11 @@ def main():
             parser.error("Use Python with Tk 8.6 or newer.")
     except ImportError:
         parser.error("Use Python with Tk installed.")
-    for name in ("desqlo-server", "desqlo-agent"):
+    for name in (("desqlo-agent",) if args.agent_only else ("desqlo-server", "desqlo-agent")):
         if not os.access(args.bin_dir / name, os.X_OK):
             parser.error(f"Missing {name}. Supply --bin-dir or build both binaries.")
     args.destination.mkdir(parents=True, exist_ok=True)
-    apps = {role: args.destination / f"Desqlo {role}.app" for role in ROLES}
+    apps = {role: args.destination / f"Desqlo {role}.app" for role in (("Agent",) if args.agent_only else ROLES)}
     for app in apps.values():
         if app.exists() or app.is_symlink():
             parser.error(f"Move the existing app before installing: {app}")
@@ -84,7 +88,7 @@ def main():
         stage = Path(tmp)
         for role, app in apps.items():
             image = icon(stage / role, role)
-            build(stage / app.name, role, args.bin_dir.resolve(), image)
+            build(stage / app.name, role, args.bin_dir.resolve(), image, args.agent_only)
         for app in apps.values():
             (stage / app.name).rename(app)
             print(app)

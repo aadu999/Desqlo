@@ -16,6 +16,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; }
 
+agent_only=0
 mode=install
 system=0
 prefix=""
@@ -30,6 +31,7 @@ while [ $# -gt 0 ]; do
         --bin-dir) bin_src=${2:?--bin-dir needs a directory}; shift ;;
         --bin-dir=*) bin_src=${1#*=} ;;
         --headless) headless=1 ;;
+        --agent-only) agent_only=1 ;;
         --no-binaries) binaries=0 ;;
         --uninstall) mode=uninstall ;;
         -h | --help) usage; exit 0 ;;
@@ -69,6 +71,11 @@ else
 fi
 
 desktop_files="one.desqlo.Agent.desktop one.desqlo.Console.desktop one.desqlo.Server.desktop"
+roles="agent server"
+if [ "$agent_only" = 1 ]; then
+    roles=agent
+    desktop_files=one.desqlo.Agent.desktop
+fi
 metainfo=one.desqlo.Agent.metainfo.xml
 icon_rel=$(cd "$src_icons" && find . -type f -name 'desqlo*.*' | sed 's|^\./||' | sort)
 
@@ -81,6 +88,10 @@ refresh_caches() {
     fi
 }
 
+if [ "$mode" = uninstall ] && [ "$agent_only" = 1 ]; then
+    echo "--agent-only is an install option" >&2
+    exit 2
+fi
 if [ "$mode" = uninstall ]; then
     for f in desqlo-agent desqlo-server aether-mcp desqlo-agent-launcher desqlo-agent-setup desqlo-server-setup desqlo-freehand desqlo-tools; do
         rm -f "$bindir/$f"
@@ -115,11 +126,11 @@ if [ "$binaries" = 1 ]; then
         install -m 0755 "$agent" "$bindir/desqlo-agent"
         installed=1
     fi
-    if [ -f "$bin_src/desqlo-server" ]; then
+    if [ "$agent_only" = 0 ] && [ -f "$bin_src/desqlo-server" ]; then
         install -m 0755 "$bin_src/desqlo-server" "$bindir/desqlo-server"
         installed=1
     fi
-    if [ -f "$bin_src/aether-mcp" ]; then
+    if [ "$agent_only" = 0 ] && [ -f "$bin_src/aether-mcp" ]; then
         install -m 0755 "$bin_src/aether-mcp" "$bindir/aether-mcp"
         installed=1
     fi
@@ -128,7 +139,7 @@ if [ "$binaries" = 1 ]; then
         exit 1
     fi
 fi
-for role in agent server; do
+for role in $roles; do
     ui="$bindir/../lib/desqlo-$role-ui"
     mkdir -p "$ui"
     for module in quickstart setup_wizard setup_ui workspaces freehand_task tool_setup; do

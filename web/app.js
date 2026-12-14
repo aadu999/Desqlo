@@ -6,7 +6,7 @@ import { askDesqlo, overview } from "./advisor.js";
 // Desqlo SPA entry point: login, devices dashboard, settings, and session workspace.
 
 import { ApiError, api } from "./api.js";
-import { base64ToBytes, fingerprintFromBase64, operatorPin } from "./crypto.js";
+import { base64ToBytes, fingerprintFromBase64, operatorPin, browserPairingCode } from "./crypto.js";
 import { DesktopPanel } from "./desktop.js";
 import { commandCenter, deviceFilters, icon } from "./fleet.js";
 import { FilesPanel } from "./files.js";
@@ -379,12 +379,28 @@ async function deviceCard(device) {
 async function showOperatorPin(device) {
   try {
     const pin = await operatorPin(base64ToBytes(getPin(device.id)));
+    const {code, comparison} = await browserPairingCode(pin);
+    const field = h("textarea", {readOnly:true, rows:4, class:"input mono",
+      "aria-label":"Browser pairing code", spellcheck:false, onclick:() => field.select()}, code);
+    const copy = h("button", {type:"button", class:"btn", onclick:async () => {
+      try {
+        await navigator.clipboard.writeText(code);
+        copy.textContent = "Copied";
+      } catch {
+        field.focus();
+        field.select();
+        copy.textContent = "Selected · use Copy";
+      }
+    }}, "Copy pairing code");
     await modal({
-      title: "Browser operator key",
-      body: h("div", {},
-        h("p", {}, "In Desqlo Agent on the destination, open Browser access and pair this public record. Compare both keys on the two screens."),
-        h("textarea", {readonly:true, rows:5, "aria-label":"Operator key record"}, JSON.stringify(pin)),
-        h("p", {class:"muted"}, "This browser keeps a signing key for this site. With authenticator pairing, use Unlock control for each new session. Revoke pairing on the destination.")),
+      title: "Pair this browser",
+      body: h("div", {class:"field"},
+        h("p", {}, "On " + device.label + ", stop sharing and open Desqlo Agent → Browser access. Paste this public code."),
+        field, copy,
+        h("p", {}, "Compare on both screens ", h("strong", {class:"mono"}, comparison)),
+        h("p", {class:"muted"}, "Scan the private QR on the computer with your authenticator. Start with MFA, then choose Unlock control here with a fresh code. Only this connection receives control."),
+        h("details", {}, h("summary", {}, "Legacy public JSON for older launchers"),
+          h("textarea", {readOnly:true, rows:5, "aria-label":"Operator key record"}, JSON.stringify(pin)))),
       actions: [{label:"Done", value:true, kind:"primary"}],
     });
   } catch {
@@ -447,7 +463,7 @@ async function connectDevice(device, configure = false, prompt = null, unlock = 
     const confirmed = await modal({
       title:"Unlock " + device.label,
       body:h("div",{class:"field"},
-        h("p",{},"Use the browser paired on this computer. Enter its six-digit authenticator code for up to 30 minutes of operator access, including shell and files."),field),
+        h("p",{},"Use the browser paired on this computer. Enter its six-digit authenticator code for up to 30 minutes of operator access, including desktop input, clipboard, shell and files where enabled. Disconnect to end control."),field),
       actions:[{label:"Cancel",value:false},{label:"Verify and connect",value:true,kind:"primary"}],
     });
     if (!confirmed) return;

@@ -96,6 +96,28 @@ def exercise(window):
             assert setup_wizard.quickstart.local_state("server") == "Running"
     finally:
         subprocess.Popen = original
+    # Only the public envelope crosses to the launcher. The QR seed stays local.
+    import base64, hashlib, importlib.util
+    import json
+    from unittest.mock import patch
+    device = secrets.token_bytes(32)
+    payload = bytes([1]) + device + secrets.token_bytes(32)
+    code = base64.urlsafe_b64encode(payload + hashlib.sha256(payload).digest()[:8]).decode().rstrip("=")
+    with patch.object(simpledialog, "askstring", return_value=code), patch.object(
+            subprocess, "check_output", return_value=hashlib.sha256(device).digest().hex(":")):
+        press("Browser access")
+    popup = next(w for w in walk(window) if isinstance(w, tk.Toplevel))
+    if importlib.util.find_spec("qrcode"):
+        assert any(isinstance(w, tk.Canvas) and len(w.find_all()) > 200 for w in walk(popup))
+    key, digits = [w for w in walk(popup) if isinstance(w, ttk.Entry)]
+    seed = base64.b32decode(key.get())
+    with patch.object(setup_wizard.time, "time", return_value=60):
+        digits.insert(0, setup_wizard.pairing_code(seed, 2))
+        press("Verify and pair")
+    record = Path.home() / ".local/share/desqlo/operator/browser.json"
+    assert base64.b64decode(json.loads(record.read_text())["totp"]) == seed
+    press("Browser access")
+    assert not record.exists()
     press("Stop server")
     wait_idle("server")
     assert not errors

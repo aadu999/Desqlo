@@ -56,7 +56,18 @@ def binary(name, directory):
 def checked_browser(text, fingerprint):
     if len(text) > 1024:
         raise ValueError("Paste only the public browser record.")
-    record = json.loads(text)
+    text = text.strip()
+    if text.startswith("{"):
+        record = json.loads(text)
+    else:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{98}", text):
+            raise ValueError("Copy the entire browser pairing code from Operator key.")
+        data = base64.urlsafe_b64decode(text + "==")
+        if (data[0] != 1 or base64.urlsafe_b64encode(data).decode().rstrip("=") != text or
+                not hmac.compare_digest(data[65:], hashlib.sha256(data[:65]).digest()[:8])):
+            raise ValueError("The browser pairing code is damaged or unsupported.")
+        record = {"device": base64.b64encode(data[1:33]).decode(),
+                  "operator": base64.b64encode(data[33:65]).decode()}
     if not isinstance(record, dict) or set(record) != {"device", "operator"}:
         raise ValueError("Expected device and operator public keys.")
     for key in record.values():
@@ -65,6 +76,11 @@ def checked_browser(text, fingerprint):
     if hashlib.sha256(base64.b64decode(record["device"])).digest().hex(":") != fingerprint:
         raise ValueError("The browser selected a different computer.")
     return record
+
+
+def comparison_code(record):
+    data = bytes([1]) + base64.b64decode(record["device"]) + base64.b64decode(record["operator"])
+    return hashlib.sha256(data).digest()[:8].hex(" ", 2)
 
 
 def pairing_code(seed, step):
@@ -106,6 +122,7 @@ def run(args):
     db = args.db or folder / "gateway.db"
     server = binary("desqlo-server", args.bin_dir)
     agent = binary("desqlo-agent", args.bin_dir)
+    agent_only = page_name == "Agent" and args.bin_dir and not server.is_file()
     children = {}
     gateway = ui.page("Server", "Your gateway", "Run a private console on this computer and pair devices with a single-use code.")
     host = ui.page("Agent", "Share this computer", "Connect to your gateway and choose what the owner can see. Remote control stays off.")
@@ -322,13 +339,13 @@ def run(args):
             return
         if quickstart.local_state("agent") != "Stopped":
             raise ValueError("Stop screen sharing before displaying the private setup key.")
-        raw = simpledialog.askstring("Pair browser", "Paste the public Operator key record from the dashboard.", parent=window)
+        raw = simpledialog.askstring("Pair browser", "Paste the browser pairing code from Operator key.", parent=window)
         if not raw:
             return
         fingerprint = subprocess.check_output([agent, "fingerprint"], text=True, timeout=10).strip()
         record = checked_browser(raw, fingerprint)
-        if not messagebox.askokcancel("Verify browser", "Compare this operator key with the browser.\n\n" +
-                record["operator"] + "\n\nThis browser plus a code grants shell, files and desktop control for 30 minutes per connection. Stop all other screen sharing before continuing.", parent=window):
+        if not messagebox.askokcancel("Verify browser", "Compare this value with the browser. Cancel if it differs.\n\n" +
+                comparison_code(record) + "\n\nThis browser plus a code grants shell, files and desktop control for 30 minutes per connection. Stop all other screen sharing before continuing.", parent=window):
             return
         seed = secrets.token_bytes(20)
         key = base64.b32encode(seed).decode()
@@ -337,14 +354,14 @@ def run(args):
         popup.transient(window)
         popup.grab_set()
         heading(popup, "Add a verification code")
-        hint(popup, "In your authenticator choose a time-based code. Keep this setup key private.")
+        hint(popup, "Scan with your authenticator or enter the key manually. Never share this QR or key.")
         try:
             import qrcode
         except ImportError:
-            pass
+            hint(popup, "QR unavailable. Use the manual key or install the Python qrcode package.")
         else:
             qr = qrcode.QRCode(border=4)
-            qr.add_data("otpauth://totp/Desqlo:Browser?secret=" + key + "&issuer=Desqlo&digits=6&period=30")
+            qr.add_data("otpauth://totp/Desqlo:Browser-" + fingerprint.replace(":", "")[:10] + "?secret=" + key + "&issuer=Desqlo&digits=6&period=30")
             qr.make(fit=True)
             matrix = qr.get_matrix()
             side = len(matrix) * 4
@@ -521,6 +538,11 @@ def run(args):
         tick()
     if page_name:
         window.title("Desqlo " + page_name)
+    if agent_only:
+        ui.nav["Server"].pack_forget()
+        window.unbind("<Control-Key-1>")
+        stops["server"].pack_forget()
+        indicators["server"].pack_forget()
     ui.show(page_name or "Server")
     poll_processes()
     try:

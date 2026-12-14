@@ -199,6 +199,18 @@ async function operatorKey(device, create) {
   }
 }
 
+// Public pairing envelope: version, two Ed25519 public keys, 64-bit check value.
+// The check value catches transcription errors. Host approval and signed proof authorize access.
+export async function browserPairingCode({device, operator}) {
+  const keys = [device, operator].map(base64ToBytes);
+  if (keys.some(key => key.length !== 32)) throw new Error("Invalid pairing key");
+  const data = new Uint8Array([1, ...keys[0], ...keys[1]]);
+  const check = new Uint8Array(await subtle.digest("SHA-256", data)).slice(0, 8);
+  const code = bytesToBase64(new Uint8Array([...data, ...check]))
+    .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  return {code, comparison: bytesToHex(check).match(/.{4}/g).join(" ")};
+}
+
 export async function operatorPin(device) {
   const pair = await operatorKey(device, true);
   const raw = await subtle.exportKey("raw", pair.publicKey);
