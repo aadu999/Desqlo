@@ -3,7 +3,7 @@ import { test, expect } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -35,13 +35,17 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
   let gateway, host;
   try {
     // Stand-in interactive CLIs with no credentials, network or model calls.
-    for (const name of ["codex","opencode"]) {
-      writeFileSync(join(home,name), [
-        "#!/bin/sh", "echo "+name+"-started [$*]",
+    const project = join(home,"project");
+    const extra = join(home,"extra");
+    mkdirSync(project);
+    mkdirSync(extra);
+    for (const name of ["codex","opencode","agy","claude","gemini"]) {
+      writeFileSync(join(name === "agy" ? extra : home,name), [
+        "#!/bin/sh", 'test -z "$DESQLO_OPERATOR_KEY_FILE" || exit 2', "echo "+name+"-started [$*]",
         'while IFS= read -r line; do echo "' + name + '-reply $line"; done',
       ].join("\n"),{mode:0o700});
     }
-    const env = {...process.env, HOME:home, DESQLO_AGENT_BIN_DIR:home, DESQLO_AGENT_WORKSPACE:home, DESQLO_HOST_PROFILE:"trusted-operator",
+    const env = {...process.env, HOME:home, DESQLO_DISCOVER_AGENTS:"encrypted", DESQLO_AGENT_BIN_DIR:home, DESQLO_AGENT_WORKSPACE:project, DESQLO_AGENT_BIN_DIRS:extra, DESQLO_AGENT_ALLOW:"codex,claude,antigravity,opencode", DESQLO_HOST_PROFILE:"trusted-operator",
       DESQLO_OPERATOR_KEY_FILE:pin, DESQLO_OPERATOR_UNTIL:String(Math.floor(Date.now()/1000)+300)};
     execFileSync(server,[...db,"init-admin"],{input:password+"\n"});
     const token = execFileSync(server,[...db,"add-device","--pair","Lab"]);
@@ -49,7 +53,7 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
     await expect.poll(()=>fetch(local).then(r=>r.ok).catch(()=>false)).toBe(true);
     const config = ["--config",join(home,"agent.json")];
     const enrollment = execFileSync(agent,[...config,"enroll","--server",local,"--token-stdin"],{input:token,env,encoding:"utf8"});
-    writeFileSync(join(home,"pyproject.toml"),"");
+    writeFileSync(join(project,"pyproject.toml"),"");
     writeFileSync(join(home,"uv"), [
       "#!/bin/sh", 'test "$5" = ruff || exit 1', 'touch "$HOME/ruff"', 'chmod 700 "$HOME/ruff"',
     ].join("\n"),{mode:0o700});
@@ -65,6 +69,7 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
     await page.getByRole("button",{name:"Sign in",exact:true}).click();
     const card = page.locator(".device-card.online");
     await expect(card).toBeVisible();
+    await expect(card.locator(".agent-inventory")).toHaveCount(0);
     expect(enrollment).toContain(await card.locator(".fp").getAttribute("title"));
     await card.getByRole("button",{name:"Connect"}).click();
     await page.getByRole("button",{name:"Fingerprints match — trust"}).click();
@@ -72,6 +77,10 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
     const disconnect = page.getByRole("button",{name:"Disconnect",exact:true});
     const reconnect = () => card.getByRole("button",{name:"Connect"}).click();
     await expect(badge).toContainText("View only");
+    await page.locator('[data-tab="aether"]').click();
+    await expect(page.getByLabel("Coding tools")).toContainText("Claude Code · Detected");
+    await expect(page.getByRole("button",{name:"Start task",exact:true})).toBeDisabled();
+    await expect(page.locator('[data-tab="agents"]')).toHaveCount(0);
     await disconnect.click();
     await card.getByRole("button",{name:"Operator key"}).click();
     const record = JSON.parse(await page.getByLabel("Operator key record").inputValue());
@@ -89,7 +98,9 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
     await page.getByLabel("Instructions",{exact:true}).fill("Inspect the fixture");
     await page.getByRole("button",{name:"Review on computer"}).click();
     await expect(page.getByRole("dialog").locator("textarea")).toHaveValue("Review test\n\nInspect the fixture");
-    await page.getByRole("button",{name:"Start Codex task"}).click();
+    await page.getByLabel("Review agent").selectOption("claude");
+    await page.getByRole("button",{name:"Start Claude Code task"}).click();
+    await expect(page.locator(".agent-workspace .term-screen:visible")).toContainText("claude-started");
     await expect(page.locator(".agent-workspace .term-screen:visible")).toContainText("Inspect the fixture");
     await disconnect.click();
     await card.getByRole("button",{name:"Configure",exact:true}).click();
@@ -106,6 +117,16 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
     await aether.click();
     await expect(activity).toContainText("Scan 2 complete");
     await expect(activity).toContainText("Checking installed tools");
+    const inventory = page.getByLabel("Coding tools");
+    await expect(inventory).toContainText("Antigravity · Authorized");
+    await expect(inventory).toContainText("Claude Code · Authorized");
+    await expect(inventory).toContainText("OpenCode · Authorized");
+    await expect(inventory).toContainText("Gemini · Detected");
+    const picker = page.getByLabel("Task agent");
+    await expect(picker.locator("option")).toHaveCount(4);
+    writeFileSync(join(home,"aider"),"#!/bin/sh\nexit 1",{mode:0o700});
+    await inventory.getByRole("button",{name:"Refresh agents"}).click();
+    await expect(inventory).toContainText("Aider · Detected");
     await page.getByRole("button",{name:"Start task",exact:true}).click();
     await page.getByRole("dialog").locator("textarea").fill("--version");
     await page.getByRole("button",{name:"Start Codex task"}).click();
@@ -136,6 +157,19 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
     await expect(activity).toContainText("Codex · terminal output received");
     await expect(page.getByLabel("Codex output")).toContainText("codex-started [-- --version]");
     await expect(page.getByLabel("Codex output")).not.toContainText("Inspect the fixture");
+    await picker.selectOption("antigravity");
+    await page.getByRole("button",{name:"Review handoff"}).click();
+    await expect(page.getByRole("dialog").locator("textarea")).toHaveValue(/codex-started/);
+    await page.getByRole("dialog").locator("textarea").fill("Verify independently");
+    await page.getByRole("button",{name:"Start Antigravity task"}).click();
+    await expect(page.locator(".agent-workspace .term-screen:visible")).toContainText("agy-started [--prompt-interactive=Verify independently]");
+    await aether.click();
+    await expect(page.getByLabel("Antigravity output")).toContainText("Verify independently");
+    await page.getByLabel("Task output",{exact:true}).selectOption("codex");
+    await expect(page.getByLabel("Codex output")).not.toContainText("Verify independently");
+    await page.getByRole("button",{name:"Open agents",exact:true}).click();
+    await page.getByRole("button",{name:"Close session",exact:true}).click();
+    await page.getByLabel("Coding agent").selectOption("codex");
     await environment.click();
     expect(existsSync(join(home,"ruff"))).toBe(true);
     await expect(setup.getByRole("checkbox",{name:"Ruff"})).toBeDisabled();

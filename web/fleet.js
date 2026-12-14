@@ -1,3 +1,4 @@
+import { labels } from "./catalog.js";
 import { experimentPanel } from "./experiments.js";
 import { h, formatRelative, toast } from "./ui.js";
 
@@ -179,10 +180,13 @@ export function deviceFilters(grid) {
       const card = document.getElementById("host-" + d.id);
       if (!card) continue;
       const status = select.value;
+      const tools = (d.capabilities || []).filter(c=>c.startsWith("agent-cli:"))
+        .map(c=>c.slice(10)).filter(key=>Object.hasOwn(labels,key))
+        .flatMap(key=>[key,labels[key],key === "antigravity" ? "agy" : ""]);
       const show = (status === "all" || (status === "alerts" && (d.alerts?.length || card.dataset.mismatch))
         || (status === "quarantined" && d.quarantined)
         || (status === "online" && d.online) || (status === "offline" && !d.online && !d.quarantined))
-        && [d.label,d.hostname,d.os,...(d.capabilities || []).filter(c=>c.startsWith("agent-cli:")).map(c=>c.slice(10))].some(v => v?.toLowerCase().includes(query));
+        && [d.label,d.hostname,d.os,...tools].some(v => v?.toLowerCase().includes(query));
       card.classList.toggle("hidden", !show);
       if (show) visible++;
     }

@@ -1,3 +1,4 @@
+import { labels } from "./catalog.js";
 // Shell tab: DOM renderer for the vt.js emulator plus the SHELL_* channel glue.
 
 import { Channel, Kind } from "./protocol.js";
@@ -484,7 +485,7 @@ export class AgentWorkspace {
     this.ctx = ctx;
     this.sessions = new Map();
     this.picker = h("select", {class:"input", "aria-label":"Coding agent"},
-      tools.map(tool => h("option", {value:tool}, tool)));
+      tools.map(tool => h("option", {value:tool}, labels[tool])));
     this.start = h("button", {class:"btn btn-sm btn-primary", onclick:()=>this.launch(false)}, "Start new");
     this.resume = h("button", {class:"btn btn-sm", onclick:()=>this.launch(true)}, "Resume latest");
     this.picker.onchange = () => this.update();
@@ -515,8 +516,8 @@ export class AgentWorkspace {
     if (!tool || !this.ctx.session.ready || this.sessions.has(tool)) return;
     const panel = new ShellPanel({...this.ctx, container:this.stage, agent:{tool, resume, prompt}});
     if (prompt) {
-      this.ctx.onActivity?.("Codex · starting task");
-      this.ctx.onTaskOutput?.("Starting…", "");
+      this.ctx.onActivity?.(labels[tool]+" · starting task");
+      this.ctx.onTaskOutput?.(tool, "Starting…", "");
       panel.taskStarting = true;
     }
     const input = h("input", {class:"input", "aria-label":"Message " + tool,
@@ -550,8 +551,8 @@ export class AgentWorkspace {
 
   close(tool) {
     if (this.sessions.get(tool)?.agent?.prompt) {
-      this.ctx.onActivity?.("Codex · session closed");
-      this.ctx.onTaskOutput?.("Session closed");
+      this.ctx.onActivity?.(labels[tool]+" · session closed");
+      this.ctx.onTaskOutput?.(tool, "Session closed");
     }
     this.sessions.get(tool)?.destroy();
     this.sessions.delete(tool);
@@ -563,11 +564,11 @@ export class AgentWorkspace {
     for (const panel of this.sessions.values()) {
       if (!panel.shellId || panel.shellId !== packet.meta?.shell_id) continue;
       if (panel.agent?.prompt) {
-        if (packet.kind === Kind.SHELL_EXIT) this.ctx.onActivity?.("Codex · process exited" +
+        if (packet.kind === Kind.SHELL_EXIT) this.ctx.onActivity?.(labels[panel.agent.tool]+" · process exited" +
           (packet.meta.code == null ? " · check terminal" : " · code " + packet.meta.code));
         else if (packet.kind === Kind.SHELL_DATA && panel.taskStarting) {
           panel.taskStarting = false;
-          this.ctx.onActivity?.("Codex · terminal output received · open Agents for approvals");
+          this.ctx.onActivity?.(labels[panel.agent.tool]+" · terminal output received · open Agents for approvals");
         }
       }
       panel.handlePacket(packet);
@@ -578,7 +579,7 @@ export class AgentWorkspace {
         const output = rows.map(row=>row.chars.join("").trimEnd()).join("\n").trimEnd();
         const status = panel.shellId ? "Live · Open agents for approvals" :
           "Process exited · " + (packet.meta.code ?? "unknown status");
-        this.ctx.onTaskOutput?.(status, output || undefined);
+        this.ctx.onTaskOutput?.(panel.agent.tool, status, output || undefined);
       }
       if (!panel.shellId) {
         for (const el of panel.root.querySelectorAll(".agent-compose input, [type=submit]")) el.disabled = true;

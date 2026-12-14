@@ -72,6 +72,12 @@ impl ShellManager {
             .openpty(pty_size(cols, rows))
             .context("opening PTY")?;
 
+        // Do not copy relay credentials, approval settings or pin paths into child environments.
+        for key in std::env::vars_os().map(|(key, _)| key) {
+            if key.to_string_lossy().starts_with("DESQLO_") {
+                cmd.env_remove(key);
+            }
+        }
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
         let child = pair.slave.spawn_command(cmd).context("spawning shell")?;

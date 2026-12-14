@@ -214,6 +214,8 @@ Encrypted SESSION_INFO includes `environment: true` only for a timed browser-key
 - Failures return an error. No automatic retries. See [setup and recovery](engineering-tools.md#provision-from-the-browser).
 
 
-## Interactive Codex tasks
+## Agent inventory and interactive tasks
 
-When SESSION_INFO includes `codex_tasks: true`, AGENT_OPEN for `tool: "codex"` with `resume: false` accepts an optional plain text `prompt` up to 8192 UTF-8 bytes. The host passes it as one positional argument after `--` to its configured executable. Local process arguments and model providers may see the prompt. The viewer asks for review on each launch. Interactive sessions do not update gateway queue status.
+Encrypted SESSION_INFO carries `inventory_enabled`, `detected_tools` (names or null), `agent_tools` (authorized launchers), and `task_tools` (prompt-capable subset). The legacy `codex_tasks` flag remains supported. Control kind 10, AGENT_INVENTORY, requests a fresh metadata scan with an empty object and no payload. Replies contain only `detected_tools`. Requests are limited to one per three seconds per session. Refresh cannot grant access.
+
+AGENT_OPEN accepts an optional plain text `prompt` up to 8192 UTF-8 bytes with `resume: false`. The host supplies fixed CLI-specific arguments. Local process arguments and model providers may see the prompt. The viewer asks for review on each launch. Interactive sessions do not update gateway queue status.

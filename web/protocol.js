@@ -53,6 +53,7 @@ export const Kind = Object.freeze({
   DIRECT_BARRIER: 7,
   DIRECT_HEARTBEAT: 8,
   OPERATOR_PROOF: 9,
+  AGENT_INVENTORY: 10,
   // Semantic (6)
   SEMANTIC_SNAPSHOT: 1,
   SEMANTIC_DELTA: 2,

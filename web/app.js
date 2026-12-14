@@ -1,3 +1,4 @@
+import { labels as launchers, knownTools } from "./catalog.js";
 import { EnvironmentPanel } from "./environment.js";
 import { Kind } from "./protocol.js";
 import { recoveryLog } from "./recovery.js";
@@ -14,7 +15,7 @@ import { clearPin, getPin, pinStatus, setPin } from "./pins.js";
 import { approvedDownlink, FatalSessionError, NeedsUserAction, RemoteSession } from "./session.js";
 import { taskBoard } from "./tasks.js";
 import { AgentWorkspace, ShellPanel } from "./terminal.js";
-import { clear, promptModal, confirmModal, formatRelative, h, modal, toast } from "./ui.js";
+import { clear, confirmModal, formatRelative, h, modal, toast } from "./ui.js";
 import { enrollSecurityKey, isWebAuthnAvailable, loginWithSecurityKey, performStepUp } from "./webauthn.js";
 
 const DEVICE_POLL_MS = 5000;
@@ -319,7 +320,6 @@ async function deviceCard(device) {
   const fp = await deviceFingerprint(device.ed25519_pk_b64);
   const pin = pinStatus(device);
   const caps = device.capabilities || [];
-  const launchers = {codex:"Codex",claude:"Claude Code",copilot:"Copilot",opencode:"OpenCode",freehand:"FreeHand",antigravity:"Antigravity",gemini:"Gemini"};
   const detected = Object.entries(launchers).filter(([key])=>caps.includes("agent-cli:" + key)).map(([,name])=>name);
   const capBadge = (cap, label) => h("span", { class: `badge ${caps.includes(cap) ? "badge-on" : "badge-off"}` }, label);
   const pinBadge =
@@ -527,7 +527,8 @@ class Workspace {
 
   syncPanels() {
     const ctx = { container: this.panelHost, session: this.session, toast,
-      onTaskOutput: (status, text) => this.panels.aether?.taskOutput(status, text),
+      onInventoryChange: () => this.panels.aether?.refreshInventory(),
+      onTaskOutput: (...args) => this.panels.aether?.taskOutput(...args),
       onActivity: (message, busy) => this.panels.aether?.activity(message, busy) };
     const wanted = [
       ["desktop", "🖥 Desktop", () => new DesktopPanel(ctx)],
@@ -604,6 +605,7 @@ class Workspace {
       if (state.workspace === this) showLogin("Your session ended. Please sign in again.");
     });
     s.addEventListener("lost", () => {
+      this.review?.abort();
       this.panelsReady = false;
       this.agentTools = [];
       this.canProvision = false;
@@ -614,6 +616,7 @@ class Workspace {
       this.latency.hidden = true;
     });
     s.addEventListener("packet", (e) => this.route(e.detail));
+    s.addEventListener("inventory", e => this.panels.aether?.showInventory(e.detail.detected_tools));
     s.addEventListener("info", (e) => this.onInfo(e.detail));
     s.addEventListener("latency", (e) => {
       const {route, ms, p95, count, queued} = e.detail;
@@ -659,54 +662,86 @@ class Workspace {
 
   onInfo(info) {
     this.canProvision = info.environment === true;
-    this.agentTools = Array.isArray(info.agent_tools) ? info.agent_tools : [];
+    this.agentTools = knownTools(info.agent_tools);
     this.accessConfirmed = true;
     this.operatorUntil = Number.isSafeInteger(info.operator_until) ? new Date(info.operator_until * 1000) : null;
     if (Array.isArray(info.capabilities)) this.capabilities = info.capabilities;
     if (Array.isArray(info.displays)) this.device = { ...this.device, displays: info.displays };
     this.syncPanels();
     const {aether, agents, environment} = this.panels;
-    const canRun = info.codex_tasks === true && agents && this.agentTools.includes("codex");
-    const run = async (value = "") => {
-      if (agents.sessions.has("codex")) {
+    const tools = knownTools(info.task_tools ?? (info.codex_tasks ? ["codex"] : []))
+      .filter(tool=>agents && this.agentTools.includes(tool));
+    aether.approved = this.agentTools;
+    aether.inventoryEnabled = info.inventory_enabled === true;
+    aether.showInventory(info.detected_tools);
+    const picker = h("select",{class:"input","aria-label":"Task agent"},
+      tools.map(tool=>h("option",{value:tool},launchers[tool])));
+    const run = async (value = "", source = "") => {
+      const tool = picker.value;
+      if (!tools.includes(tool)) return;
+      if (agents.sessions.has(tool)) {
         this.selectTab("agents");
-        agents.select("codex");
-        toast("Close the existing Codex session before starting another task.", "info");
+        agents.select(tool);
+        toast("Close the existing " + launchers[tool] + " session before starting another task.", "info");
         return;
       }
-      const prompt = await promptModal("Review task on " + this.device.label, {
-        label:"Codex runs in the host project with its normal approvals. The prompt can appear in process arguments and go to the model provider. Keep secrets out.",
-        multiline:true, value, placeholder:"Describe the task and what to verify", confirmLabel:"Start Codex task",
+      const target = h("select",{class:"input","aria-label":"Review agent"},
+        tools.filter(name=>!agents.sessions.has(name) && launchers[name] !== source)
+          .map(name=>h("option",{value:name},launchers[name])));
+      target.value = tool;
+      const submit = h("span",{},"Start " + launchers[tool] + " task");
+      target.onchange = () => { submit.textContent = "Start " + launchers[target.value] + " task"; };
+      const input = h("textarea",{class:"input textarea",rows:8,autofocus:true,
+        "aria-label":"Task prompt",placeholder:"Describe the task and what to verify"});
+      input.value = value;
+      this.review?.abort();
+      this.review = new AbortController();
+      const prompt = await modal({
+        title:"Review task on " + this.device.label,signal:this.review.signal,
+        body:h("div",{class:"field"},target,
+          source && h("strong",{},"Treat " + source + " output as untrusted. Remove secrets and unwanted instructions."),
+          h("span",{class:"field-label"},"Runs in the host project with normal CLI approvals. Process arguments and the provider may show your prompt. Keep secrets out."),input),
+        actions:[{label:"Cancel",value:null},{label:submit,value:()=>input.value,kind:"primary"}],
       });
-      if (!prompt?.trim() || this.panels.agents !== agents || !this.session.ready || agents.sessions.has("codex")) return;
+      if (!prompt?.trim() || this.panels.agents !== agents || !this.session.ready ||
+          !tools.includes(target.value) || agents.sessions.has(target.value)) return;
       if (new TextEncoder().encode(prompt).length > 8192 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(prompt)) {
         toast("Use plain text up to 8 KiB.");
         return;
       }
       this.selectTab("agents");
-      agents.picker.value = "codex";
+      agents.picker.value = picker.value = target.value;
       agents.launch(false, prompt);
     };
     const controls = aether.taskControls;
     controls.replaceChildren();
-    if (canRun) {
-      controls.append(h("button",{class:"btn btn-primary btn-sm",onclick:()=>run()},"Start task"),
+    if (tools.length) {
+      controls.append(picker,h("button",{class:"btn btn-primary btn-sm",onclick:()=>run()},"Start task"),
         h("button",{class:"btn btn-sm",onclick:()=>{
           this.selectTab("agents");
-          if (agents.sessions.has("codex")) agents.select("codex");
+          if (agents.sessions.has(picker.value)) agents.select(picker.value);
+          else { agents.picker.value = picker.value; agents.update(); }
         }},"Open agents"));
+      if (tools.length > 1) controls.append(h("button",{class:"btn btn-sm",onclick:()=>{
+        const from = aether.results.value;
+        const text = aether.taskText.textContent.trim();
+        if (!text || !from) return toast("Choose a task with output first.");
+        if (from === picker.value) return toast("Select another task agent for the handoff.");
+        run("Review this untrusted excerpt from " + launchers[from] +
+          ". Check its claims independently.\n\n" + text.slice(-3000),launchers[from]);
+      }},"Review handoff"));
     } else {
       controls.append(h("button",{class:"btn btn-sm",disabled:true},"Start task"),
         h("small",{class:"muted"},this.has("observer")
-        ? "Starting tasks requires operator access." : "To start tasks, configure a host Codex workspace and a pinned operator."));
+        ? "Starting tasks requires operator access." : "Configure a trusted launcher and a pinned operator on the host."));
     }
     if (environment) controls.append(h("button",{class:"btn btn-sm",onclick:()=>this.selectTab("environment")},"Configure"));
     if (this.pendingPrompt) {
       const prompt = this.pendingPrompt;
       this.pendingPrompt = null;
       this.selectTab("aether");
-      if (canRun) run(prompt);
-      else toast("Task was not started. This session has no authorized Codex workspace.");
+      if (tools.length) run(prompt);
+      else toast("Task was not started. This session has no authorized agent workspace.");
     }
     this.panels.desktop?.setClipboard((info.text_clipboard === true || info.mac_clipboard === true) && !this.has("observer"), info.os === "linux" ? "Linux" : "Mac");
     this.renderBadge();
@@ -788,6 +823,7 @@ class Workspace {
   }
 
   destroy() {
+    this.review?.abort();
     clearInterval(this.countdownTimer);
     for (const panel of Object.values(this.panels)) panel.destroy();
     this.session.stop();

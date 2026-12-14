@@ -21,7 +21,7 @@ fn read_pin(path: &Path, device: &[u8; 32]) -> Option<VerifyingKey> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
     }
     let file = options.open(path).ok()?;
     let meta = file.metadata().ok()?;
@@ -30,8 +30,10 @@ fn read_pin(path: &Path, device: &[u8; 32]) -> Option<VerifyingKey> {
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        if meta.permissions().mode() & 0o022 != 0 {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid has no preconditions.
+        let uid = unsafe { libc::geteuid() };
+        if (meta.uid() != 0 && meta.uid() != uid) || meta.mode() & 0o022 != 0 {
             return None;
         }
     }

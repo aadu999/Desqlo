@@ -48,6 +48,11 @@ def location(tool):
     # Ignore relative PATH entries such as the current project.
     dirs = [p for p in os.get_exec_path() if os.path.isabs(p)]
     dirs.append(str(Path.home() / ".local/bin"))
+    # Extra discovery directories must not widen package manager lookup.
+    if tool in (*CLIENTS, "gemini", "freehand"):
+        dirs.extend(str(Path.home() / suffix) for suffix in (".opencode/bin", ".bun/bin", ".npm-global/bin", ".cargo/bin"))
+        if sys.platform == "darwin":
+            dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS", "/Applications/Codex.app/Contents/Resources"])
     return shutil.which(name, path=os.pathsep.join(dirs))
 
 

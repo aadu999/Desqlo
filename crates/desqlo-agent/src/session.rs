@@ -782,6 +782,7 @@ type SharedVisualCaps =
 /// Per-session resources, released when the dispatcher task ends **or is aborted/dropped**.
 /// Nothing here blocks, so it is safe to drop on an async worker thread.
 struct SessionResources {
+    last_inventory: Option<Instant>,
     shells: ShellManager,
     input: Option<Arc<dyn InputBackend>>,
     streamer: Option<JoinHandle<()>>,
@@ -863,6 +864,7 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::Receiver<FramePa
     let input_focus = Arc::new(InputFocus::new());
     // Created before the first await so cleanup also runs if this task is aborted early.
     let mut res = SessionResources {
+        last_inventory: None,
         shells: ShellManager::new(shell_tx),
         input: desktop.as_ref().map(|d| d.input.clone()),
         streamer: None,
@@ -896,6 +898,18 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::Receiver<FramePa
         ))
     });
 
+    let show_inventory =
+        crate::discovery::shared() || ctx.workspace.is_some() || ctx.provision.is_some();
+    let detected = if show_inventory {
+        crate::discovery::session_inventory().await
+    } else {
+        serde_json::Value::Null
+    };
+    let approved = ctx
+        .workspace
+        .as_ref()
+        .map(workspace::Workspace::tools)
+        .unwrap_or_default();
     let offer = direct::offer(&ctx.sender, ctx.profile).await;
     ctx.sender
         .send_json(
@@ -909,8 +923,11 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::Receiver<FramePa
                     && ctx.profile.permits(Channel::Input, packet_kind::CLIPBOARD_TRANSFER),
                 "mac_clipboard": cfg!(all(target_os = "macos", feature = "desktop"))
                     && desktop.is_some() && ctx.deadline.is_some() && ctx.profile.permits(Channel::Input, packet_kind::CLIPBOARD_TRANSFER),
-                "codex_tasks": ctx.deadline.is_some() && ctx.workspace.as_ref().is_some_and(|w| w.tools().contains(&"codex")),
-                "agent_tools": ctx.workspace.as_ref().map(workspace::Workspace::tools),
+                "codex_tasks": approved.contains(&"codex"),
+                "task_tools": approved,
+                "agent_tools": approved,
+                "inventory_enabled": show_inventory,
+                "detected_tools": detected,
                 "operator_until": ctx.deadline.map(|deadline| deadline.unix_secs),
                 "os": local_os(),
                 "capabilities": caps,
@@ -974,7 +991,27 @@ async fn handle_packet(
     }
     match packet.channel {
         Channel::Control => {
-            if packet.kind == packet_kind::DIRECT_HEARTBEAT {
+            if packet.kind == packet_kind::AGENT_INVENTORY {
+                if packet.payload.is_empty()
+                    && packet.meta_json.len() <= 64
+                    && (crate::discovery::shared()
+                        || ctx.workspace.is_some()
+                        || ctx.provision.is_some())
+                    && res
+                        .last_inventory
+                        .is_none_or(|t| t.elapsed() >= Duration::from_secs(3))
+                {
+                    res.last_inventory = Some(Instant::now());
+                    let tools = crate::discovery::session_inventory().await;
+                    ctx.sender
+                        .send_json(
+                            Channel::Control,
+                            packet_kind::AGENT_INVENTORY,
+                            json!({"detected_tools":tools}),
+                        )
+                        .await;
+                }
+            } else if packet.kind == packet_kind::DIRECT_HEARTBEAT {
                 ctx.sender.heartbeat.send_replace(Instant::now());
             } else if packet.kind == packet_kind::KEEPALIVE_PING {
                 let pong = FramePacket {
@@ -1188,6 +1225,9 @@ async fn emit_visual_keyframe(
 
 async fn handle_shell(ctx: &SessionContext, shells: &mut ShellManager, packet: FramePacket) {
     let result = match packet.kind {
+        packet_kind::AGENT_OPEN if !packet.payload.is_empty() || packet.meta_json.len() > 32768 => {
+            return;
+        }
         packet_kind::AGENT_OPEN => match packet.parse_meta::<workspace::Open>() {
             Ok(m) => workspace::launch(ctx, shells, &m).map_err(|e| (m.shell_id, e)),
             Err(_) => return,

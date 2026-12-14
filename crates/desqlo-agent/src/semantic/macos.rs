@@ -44,12 +44,12 @@ impl SemanticObserver for MacObserver {
 
 fn window_info(dict: &CFDictionary<CFString, CFType>) -> Option<WindowInfo> {
     let number = |key: &str| {
-        dict.find(&CFString::new(key))?
+        dict.find(CFString::new(key))?
             .downcast::<CFNumber>()?
             .to_i64()
     };
     let label = |key: &str| {
-        dict.find(&CFString::new(key))?
+        dict.find(CFString::new(key))?
             .downcast::<CFString>()
             .map(|s| short(&s.to_string()))
     };
@@ -59,7 +59,7 @@ fn window_info(dict: &CFDictionary<CFString, CFType>) -> Option<WindowInfo> {
     let id = number("kCGWindowNumber")?;
     let pid = u32::try_from(number("kCGWindowOwnerPID")?).ok()?;
     let bounds = dict
-        .find(&CFString::new("kCGWindowBounds"))?
+        .find(CFString::new("kCGWindowBounds"))?
         .downcast::<CFDictionary>()?;
     let rect = CGRect::from_dict_representation(&bounds)?;
     if rect.size.width < 1. || rect.size.height < 1. {

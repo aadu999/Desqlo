@@ -240,13 +240,13 @@ def run(args):
         if "agent" in children:
             stop("agent")
             observe_btn.configure(text="Start view-only agent")
-            share_box.configure(state="normal")
+            share_box.configure(state="readonly")
             agent_status("Agent stopped.")
             return
-        env = dict(os.environ, DESQLO_HOST_PROFILE="observer", DESQLO_DISCOVER_AGENTS=str(int(share.get())))
+        env = dict(os.environ, DESQLO_HOST_PROFILE="observer", DESQLO_DISCOVER_AGENTS=sharing[share.get()])
         env.pop("DESQLO_OPERATOR_UNTIL", None)
         def stopped(text):
-            share_box.configure(state="normal")
+            share_box.configure(state="readonly")
             agent_status(text)
         launch("agent", [agent, "run"], env, stopped, observe_btn, "Start view-only agent", "Stop agent")
         share_box.configure(state="disabled")
@@ -261,11 +261,12 @@ def run(args):
     heading(host, "Agent discovery")
     actions = row(host, (7, 0))
     action(actions, "Detect local tools", inspect)
-    share = tk.BooleanVar()
-    share_box = ttk.Checkbutton(actions, text="Share launcher names", variable=share)
+    sharing = {"Local preview only": "0", "Encrypted Aether": "encrypted", "Dashboard and Aether": "1"}
+    share = tk.StringVar(value="Local preview only")
+    share_box = ttk.Combobox(actions, textvariable=share, state="readonly", values=list(sharing), width=23)
     share_box.pack(side="left")
     preview = notice(host)
-    preview("Local preview only. Sharing is optional.")
+    preview("Dashboard sharing makes tool names visible to the gateway. Neither mode allows launches.")
     def setup_freehand():
         import freehand_task
         freehand_task.setup(window)

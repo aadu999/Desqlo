@@ -346,7 +346,10 @@ pub fn build_app_router(state: AppState) -> Router {
 }
 
 async fn ws_agent_handler(State(state): State<AppState>, ws: WebSocketUpgrade) -> Response {
-    ws.on_upgrade(move |socket| handle_agent_socket(state, socket))
+    // Bound incoming encrypted batches as well as the pre-authentication handshake.
+    ws.max_frame_size(16 * 1024 * 1024)
+        .max_message_size(16 * 1024 * 1024)
+        .on_upgrade(move |socket| handle_agent_socket(state, socket))
 }
 
 async fn ws_viewer_handler(
@@ -1013,6 +1016,9 @@ fn asset_response(path: &str, mut bytes: Vec<u8>) -> Response {
         None => HeaderValue::from_static(policy),
     };
     headers.insert(header::CONTENT_SECURITY_POLICY, csp);
+    headers.insert("permissions-policy",HeaderValue::from_static(
+        "camera=(), microphone=(), geolocation=(), display-capture=(), clipboard-read=(self), clipboard-write=(self)"
+    ));
     if path == "index.html" {
         response
             .headers_mut()

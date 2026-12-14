@@ -17,7 +17,7 @@ test("command center search, keyboard controls and responsive layout", async ({ 
   ].map(([label,hostname,os,suite,passed,failed],i) => ({
     id:"sample-"+i, label, hostname, os, online:true, last_seen_at:now, access_revision:0,
     ed25519_pk_b64:Buffer.alloc(32,i+1).toString("base64"), capabilities:["agent-inventory:v1",...(i%2?["desktop","shell","files"]:["shell","files"]),
-      ...(i===0?["agent-cli:freehand","agent-cli:codex"]:i%2?["agent-cli:opencode","agent-cli:claude"]:["agent-cli:copilot"])],
+      ...(i===0?["agent-cli:freehand","agent-cli:codex","agent-cli:antigravity"]:i%2?["agent-cli:opencode","agent-cli:claude"]:["agent-cli:copilot"])],
     displays:i%2?[{}]:[], alerts:failed?[{failed:suite}]:[],
     test_runs:[{suite,passed,failed,skipped:0,finished_at:now-i*600}],
   }));
@@ -50,12 +50,20 @@ test("command center search, keyboard controls and responsive layout", async ({ 
   await page.goto("http://localhost:3099/");
   const cards = page.locator(".device-card:visible");
   await expect(cards).toHaveCount(6);
+  for (const reducedMotion of ["no-preference","reduce"]) {
+    await page.emulateMedia({reducedMotion});
+    await page.setViewportSize({width:1920,height:1080});
+    const grid = page.locator(".device-grid");
+    await expect(grid).toHaveCSS("animation-name",reducedMotion === "reduce" ? "none" : "dashboard-enter");
+    expect((await grid.boundingBox()).width).toBeGreaterThan(1800);
+    expect((await page.locator(".fleet-stats").boundingBox()).x).toEqual((await grid.boundingBox()).x);
+  }
   const compact = page.getByRole("button", {name:"Compact list"});
   await compact.click();
   await page.reload();
   await expect(compact).toHaveAttribute("aria-pressed","true");
   await expect(cards).toHaveCount(6);
-  for (const width of [1280, 980, 390, 320]) {
+  for (const width of [2560, 1920, 1280, 980, 390, 320]) {
     await page.setViewportSize({width,height:800});
     expect(await page.locator(".dashboard").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await expect(cards.first().getByText("✓ Verified")).toBeVisible();
@@ -88,6 +96,10 @@ test("command center search, keyboard controls and responsive layout", async ({ 
   await expect(page.getByRole("dialog").getByLabel("Delegate")).toHaveValue("");
   await page.keyboard.press("Escape");
   const search = page.getByRole("searchbox");
+  await search.fill("Claude Code");
+  await expect(cards).toHaveCount(3);
+  await search.fill("agy");
+  await expect(cards).toHaveCount(1);
   await search.fill("freehand");
   await expect(cards).toHaveCount(1);
   await expect(cards.first()).toContainText("FreeHand");

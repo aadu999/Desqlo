@@ -71,6 +71,8 @@ test("agentic view follows coding tools and descendants without matching system 
     {pid:7,parent:1,name:"SecurityAgent"},
     {pid:8,parent:9,name:"claude"},
     {pid:9,parent:8,name:"node"},
+    {pid:10,parent:1,name:"agy"},
+    {pid:11,parent:1,name:"Antigravity IDE"},
   ];
-  assert.deepEqual(agenticProcesses(rows).map(p=>p.pid), [2,4,5,6,8,9]);
+  assert.deepEqual(agenticProcesses(rows).map(p=>p.pid), [2,4,5,6,8,9,10,11]);
 });

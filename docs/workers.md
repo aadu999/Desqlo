@@ -4,13 +4,13 @@ Two independent controls are available. Discovery shows launcher names on enroll
 
 ## Find agent tools
 
-Set `DESQLO_DISCOVER_AGENTS=1` in the **host agent service** environment and restart the agent. The default is off. For a foreground session use
+For private session discovery choose **Encrypted Aether** in setup or set `DESQLO_DISCOVER_AGENTS=encrypted`. Authorized workspace or Configure operators also receive a session inventory. For dashboard visibility set `DESQLO_DISCOVER_AGENTS=1` in the **host agent service** environment and restart the agent. The default is off. For a foreground session use
 
 ```sh
 DESQLO_DISCOVER_AGENTS=1 desqlo-agent run
 ```
 
-The agent checks the first 64 absolute directories of its own PATH on connect and about once a minute. It checks executable file metadata for `codex`, `claude`, `copilot`, `opencode`, `freehand`, `antigravity` and `gemini`. It never launches them or reads credentials, process arguments or project files. A service account may see different launchers than the signed-in user. GUI-only installations, shell aliases, editor extensions and unknown tools may be absent.
+In dashboard mode the agent checks common per-user tool directories, configured agent bins and the first 64 absolute directories of its own PATH on connect and about once a minute. It checks executable file metadata for `codex`, `claude`, `copilot`, `opencode`, `freehand`, `agy` or `antigravity`, `cursor-agent`, `aider`, `ollama` and `gemini`. It never launches them or reads credentials, process arguments or project files. A service account may see different launchers than the signed-in user. GUI-only installations, shell aliases, editor extensions and unknown tools may be absent.
 
 The command center shows **Agent CLIs** on reporting online hosts. Search for a launcher such as `freehand` or `opencode`. A blank inventory line means inventory is unavailable or disabled. **None detected** means discovery ran without finding a matching executable. The relay and inventory readers see capability tags `agent-inventory:v1` and `agent-cli:<name>`, including via MCP discovery. These are untrusted presence hints. They give no version, model, licensing, login or process-state guarantee. A launcher name grants no execution rights.
 

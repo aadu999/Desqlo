@@ -47,10 +47,12 @@ export function toast(message, kind = "error", timeoutMs = 5000) {
  * Show a modal dialog. `actions` = [{label, value, kind}] — resolves with the clicked
  * action's value (or null on Escape / backdrop click when `dismissable`).
  */
-export function modal({ title, body, actions = [{ label: "OK", value: true, kind: "primary" }], dismissable = true, className = "" }) {
+export function modal({ title, body, actions = [{ label: "OK", value: true, kind: "primary" }], dismissable = true, className = "", signal }) {
   return new Promise((resolve) => {
     const previousFocus = document.activeElement;
+    const cancel = () => close(null);
     const close = (value) => {
+      signal?.removeEventListener("abort",cancel);
       backdrop.remove();
       document.removeEventListener("keydown", onKey, true);
       previousFocus?.focus?.();
@@ -78,6 +80,8 @@ export function modal({ title, body, actions = [{ label: "OK", value: true, kind
     });
     document.addEventListener("keydown", onKey, true);
     (document.fullscreenElement || document.body).append(backdrop);
+    if (signal?.aborted) return cancel();
+    signal?.addEventListener("abort",cancel,{once:true});
     const autofocus = dialog.querySelector("[autofocus]") || buttons[buttons.length - 1];
     autofocus?.focus();
   });

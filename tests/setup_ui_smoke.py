@@ -63,7 +63,11 @@ def exercise(window):
     assert not secret.get()
     assert any(w.cget("text").startswith("Compare on first connection") for w in widgets
                if isinstance(w, tk.Label))
+    sharing = next(w for w in widgets if isinstance(w, ttk.Combobox) and "Encrypted Aether" in w["values"])
+    assert sharing.get() == "Local preview only"
+    sharing.set("Encrypted Aether")
     press("Detect local tools")
+    assert sharing.get() == "Encrypted Aether"
     press("Stop server")
     press("Engineering tools")
     tree = next(w for w in walk(window) if isinstance(w, ttk.Treeview))

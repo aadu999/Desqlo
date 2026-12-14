@@ -39,9 +39,10 @@ export function inventoryChanges(previous, current) {
 }
 
 export class EnvironmentPanel {
-  constructor({container, session, onActivity}) {
+  constructor({container, session, onActivity, onInventoryChange}) {
     this.session = session;
     this.onActivity = onActivity;
+    this.onInventoryChange = onInventoryChange;
     this.root = h("div", {class:"panel environment"});
     container.append(this.root);
     this.selected = new Set();
@@ -90,7 +91,10 @@ export class EnvironmentPanel {
     this.approval = meta.approval;
     this.preview = meta.preview;
     const previous = this.tools;
-    if (meta.tools) this.tools = meta.tools;
+    if (meta.tools) {
+      this.tools = meta.tools;
+      this.onInventoryChange?.();
+    }
     if (meta.history) this.history = meta.history;
     this.message = meta.error || (meta.complete ? "Plan finished. Check host activity for verification steps."
       : meta.tools ? scanSummary(this.tools, ++this.scanCount) : "Plan ready for review · " + [...this.selected].join(", "));

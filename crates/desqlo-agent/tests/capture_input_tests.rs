@@ -193,7 +193,7 @@ fn test_config() -> AgentConfig {
 
 #[tokio::test]
 async fn test_headless_fallback_capabilities() {
-    let mut cfg = test_config();
+    let cfg = test_config();
     assert!(cfg.signing_key().is_ok());
     assert!(cfg.fingerprint().is_ok());
 
@@ -204,6 +204,7 @@ async fn test_headless_fallback_capabilities() {
 
     #[cfg(target_os = "linux")]
     {
+        let mut cfg = cfg;
         let before = cfg.clone();
         assert!(
             probe_desktop_backends_with(&headless, &mut cfg)

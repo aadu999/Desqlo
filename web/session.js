@@ -313,6 +313,8 @@ export class RemoteSession extends EventTarget {
         this.reportNetwork();
       } else if (packet.kind === Kind.DIRECT_BARRIER) {
         this.switchDownlink();
+      } else if (packet.kind === Kind.AGENT_INVENTORY && this.ready) {
+        this.emit("inventory", packet.meta);
       } else if (packet.kind === Kind.SESSION_INFO) {
         this.observer = packet.meta?.capabilities?.includes("observer") === true;
         const {direct, ...info} = packet.meta;

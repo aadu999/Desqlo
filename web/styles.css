@@ -525,11 +525,11 @@ body.mobile-fullscreen .desktop-stage.fullscreen {
   --border: #263140; --border-strong: #41505e; --radius: 16px; --radius-sm: 10px;
 }
 .dashboard {
-  --gutter: max(4vw, (100% - 1160px) / 2);
+  --gutter: clamp(16px, 2vw, 40px);
   padding: 0 var(--gutter) 64px;
   background: var(--bg);
 }
-.app-header:not(.in-workspace) { padding-inline: max(4vw, (100% - 1160px) / 2); height: 64px; background: var(--bg); border: 0; }
+.app-header:not(.in-workspace) { padding-inline: clamp(16px, 2vw, 40px); height: 64px; background: var(--bg); border: 0; }
 .app-header:not(.in-workspace) .user-chip { border-right: 1px solid var(--border-strong); padding-right: 20px; }
 .app-header:not(.in-workspace) .btn { padding: 0 8px; color: #ced7e2; }
 .dashboard h1 { font-size: clamp(24px, 3vw, 32px); letter-spacing: -.045em; }
@@ -818,3 +818,20 @@ body.mobile-fullscreen .desktop-stage.fullscreen {
 .host-activity .env-line { padding: .3rem 0; }
 .host-activity progress, .env-status progress { width: 5rem; margin-inline-end: .6rem; accent-color: currentColor; }
 .codex-output { margin: 0; max-height: 36vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, monospace; }
+
+
+/* Animate stable containers once, so polling never replays the entrance. */
+@keyframes dashboard-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dashboard .fleet-title { animation: dashboard-enter 220ms ease-out backwards; }
+  .dashboard .fleet-stats { animation: dashboard-enter 240ms 35ms ease-out backwards; }
+  .dashboard .device-grid { animation: dashboard-enter 260ms 65ms ease-out backwards; }
+  .dashboard .btn:enabled:active { transform: translateY(1px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dashboard *, .app-header:not(.in-workspace) * { transition: none; animation: none; }
+  .dashboard .device-card.online:hover { transform: none; }
+}

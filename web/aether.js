@@ -1,3 +1,4 @@
+import { labels, knownTools } from "./catalog.js";
 // Aether supervision tab: semantic environment inspection, control lease status,
 // immediate human takeover (`HUMAN_TAKEOVER`), and bounded host audit log.
 
@@ -9,7 +10,7 @@ const PROCESS_STATE = {R:"Running", S:"Sleeping", I:"Idle", T:"Stopped", U:"Wait
 const PAGE_SIZE = 50;
 
 // A display filter only. Names and parent PIDs never establish authority.
-const codingTool = /^(?:codex(?:-cli)?|claude(?:-code)?|opencode|copilot|github-copilot|gemini(?:-cli)?|freehand(?:-ai)?|antigravity|cursor(?:-agent)?|aether-mcp|desqlo-worker|ollama|aider)(?:\.exe)?$/i;
+const codingTool = /^(?:codex(?:-cli)?|claude(?:-code)?|opencode|copilot|github-copilot|gemini(?:-cli)?|freehand(?:-ai)?|agy|antigravity(?: ide)?|claude code|cursor(?:-agent)?|aether-mcp|desqlo-worker|ollama|aider)(?:\.exe)?$/i;
 export function agenticProcesses(rows) {
   const children = new Map();
   const included = new Set();
@@ -114,11 +115,14 @@ export class AetherPanel {
       this.processScroll,
       h("div",{class:"env-line"},this.processCount,h("div",{class:"env-line"},this.previous,this.next)));
 
+    this.inventory = h("section",{class:"aether-card","aria-label":"Coding tools"});
+    this.outputs = new Map();
+    this.results = h("select",{class:"input","aria-label":"Task output",onchange:()=>this.renderOutput()});
     this.taskControls = h("div", {class:"env-line"});
     this.taskStatus = h("span",{class:"muted small",role:"status"});
     this.taskText = h("pre",{class:"codex-output",tabindex:"0","aria-label":"Codex output"});
     this.taskCard = h("section",{class:"aether-card hidden"},
-      h("div",{class:"env-line"},h("h3",{class:"aether-card-title"},"Codex task"),this.taskStatus),
+      h("div",{class:"env-line"},h("h3",{class:"aether-card-title"},"Task output"),this.results,this.taskStatus),
       this.taskText);
     this.activityList = h("div", {class:"host-activity",role:"log","aria-label":"Host activity"});
     this.activityCard = h("section", {class:"aether-card hidden"},
@@ -130,6 +134,7 @@ export class AetherPanel {
       this.metaLine,
       this.taskCard,
       this.activityCard,
+      this.inventory,
       this.processCard,
       h(
         "div",
@@ -190,11 +195,61 @@ export class AetherPanel {
     }
   }
 
-  taskOutput(status, text) {
+  refreshInventory() {
+    if (!this.inventoryEnabled || !this.session.ready) return;
+    // Coalesce rapid Configure scans and manual refreshes within the host limit.
+    clearTimeout(this.queuedRefresh);
+    this.refreshButton.disabled = true;
+    this.refreshButton.textContent = "Checking…";
+    const delay = Math.max(0,(this.nextScan || 0) - performance.now());
+    this.queuedRefresh = setTimeout(()=>{
+      this.nextScan = performance.now() + 3200;
+      clearTimeout(this.refreshTimeout);
+      this.refreshTimeout = setTimeout(()=>this.showInventory(null),5500);
+      this.session.send(Channel.Control,Kind.AGENT_INVENTORY,{});
+    },delay);
+  }
+
+  showInventory(names) {
+    clearTimeout(this.refreshTimeout);
+    const refresh = this.refreshButton = h("button",{class:"btn btn-sm",
+      onclick:()=>this.refreshInventory()},"Refresh agents");
+    const header = h("div",{class:"env-line"},h("h3",{class:"aether-card-title"},"Coding tools"),
+      this.inventoryEnabled && refresh);
+    this.inventory.replaceChildren(header);
+    if (!this.inventoryEnabled) {
+      this.inventory.append(h("small",{class:"muted"},"Inventory is private. The host can enable encrypted discovery with DESQLO_DISCOVER_AGENTS=encrypted."));
+      return;
+    }
+    if (!Array.isArray(names)) {
+      this.inventory.append("Inventory unavailable. Try refreshing in a few seconds.");
+      return;
+    }
+    const detected = knownTools(names);
+    const rows = h("div",{class:"env-line"});
+    for (const name of knownTools([...detected,...this.approved])) {
+      const approved = this.approved.includes(name);
+      rows.append(h("span",{class:"badge"},labels[name] +
+        (approved ? " · Authorized" : " · Detected")));
+    }
+    this.inventory.append(rows,h("small",{class:"muted",role:"status"},detected.length +
+      " launchers detected · " + this.approved.length + " authorized. Reconnect after changing host permissions."));
+  }
+
+  taskOutput(tool, status, text) {
+    if (!this.outputs.has(tool)) this.results.append(h("option",{value:tool},labels[tool]));
+    this.outputs.set(tool,{status,text:text ?? this.outputs.get(tool)?.text ?? ""});
+    if (text === "") this.results.value = tool;
+    if (tool === this.results.value) this.renderOutput();
+  }
+
+  renderOutput() {
+    const tool = this.results.value;
+    const {status,text} = this.outputs.get(tool);
     this.taskCard.classList.remove("hidden");
     this.taskStatus.textContent = status;
-    if (text === undefined) return;
     const el = this.taskText;
+    el.setAttribute("aria-label",labels[tool] + " output");
     const follow = el.scrollHeight - el.scrollTop <= el.clientHeight + 8;
     el.textContent = text;
     this.followOutput = follow;
@@ -218,6 +273,13 @@ export class AetherPanel {
     this.taskCard.classList.add("hidden");
     this.taskText.textContent = this.taskStatus.textContent = "";
     this.activityList.replaceChildren();
+    clearTimeout(this.refreshTimeout);
+    clearTimeout(this.queuedRefresh);
+    this.nextScan = 0;
+    this.inventoryEnabled = false;
+    this.inventory.replaceChildren();
+    this.outputs.clear();
+    this.results.replaceChildren();
     this.taskControls.replaceChildren();
     this.activityCard.classList.add("hidden");
     this.processes = null;
@@ -508,6 +570,7 @@ export class AetherPanel {
 
   destroy() {
     clearInterval(this.poll);
-
+    clearTimeout(this.queuedRefresh);
+    clearTimeout(this.refreshTimeout);
   }
 }

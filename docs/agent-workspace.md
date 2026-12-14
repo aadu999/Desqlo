@@ -6,6 +6,10 @@ From an enrolled machine, select **Connect → Agents**. Choose a tool, then **S
 
 *The browser test uses local stand-ins for Codex and OpenCode.*
 
+## Start a reviewed task
+
+Select **Aether → Task agent → Start task** or choose **Review on computer** in a dashboard draft. Confirm the destination CLI in the review dialog. **Task output** keeps each tool’s latest terminal snapshot separately until the next task on that tool or disconnect. Use **Review handoff** to edit an excerpt before sharing it with another tool. [Review the risks and follow-up priorities](agent-security-review.md).
+
 ## Configure the host
 
 Use a dedicated development account or disposable VM. The agent runs these tools with the account's filesystem, credentials, environment and network permissions. The working directory sets the starting location only. Other operator features include an unrestricted shell. Keep sensitive host resources outside the environment.
@@ -25,11 +29,16 @@ desqlo-agent run --headless
 
 4. Reconnect using the pinned browser. If the tab is missing, check **Operator until**, directory permissions, executable names and the host version. [Fleet discovery](workers.md#find-agent-tools) is optional and independent. Discovery alone never enables the tab.
 
+For multiple trusted directories use `DESQLO_AGENT_BIN_DIRS` with the platform path separator, such as `/opt/tools/bin:/srv/cli/bin`. The single directory is searched first. Limit names with `DESQLO_AGENT_ALLOW=codex,claude,opencode,antigravity`. An empty list permits none. Omitting the list allows all supported launchers in the configured directories. The Antigravity launcher must be `agy`. On Unix keep launcher files and their direct parent directories owned by the agent account or root with group and other write permissions disabled.
+
+Interactive prompt and resume support varies by CLI version. Check [Antigravity](https://antigravity.google/docs/cli/conversations/), [Claude Code](https://code.claude.com/docs/en/cli-reference), [OpenCode](https://opencode.ai/docs/cli/), [Copilot](https://docs.github.com/en/copilot/reference/cli-command-reference) and [Gemini](https://geminicli.com/docs/cli/cli-reference/) before enabling a launcher.
+
 ## Conversation history
 
 | Host launcher | Resume latest |
 | --- | --- |
 | Codex | `codex resume --last` |
+| Antigravity | `agy --continue` |
 | Claude Code | `claude --continue` |
 | OpenCode | `opencode --continue` |
 | GitHub Copilot CLI | `copilot --continue` |

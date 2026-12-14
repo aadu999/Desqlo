@@ -61,6 +61,7 @@ It is built for a single owner managing their own machines. It is not a multi-te
 
 - **[Parallel AI analysis and independent review](docs/model-workflows.md)** lets you assign text tasks by role, monitor progress and wait for up to eight results before a separate reviewer starts.
 
+- **[Aether workflows](docs/agent-security-review.md)** show detected and authorized tools separately, with reviewed tasks, per-agent output and editable handoffs.
 - **[Agent Workspace](docs/agent-workspace.md)** lets a verified operator start coding CLIs in a configured project, send messages, switch between live terminals and resume saved conversations from the browser. Works on headless hosts.
 - **[Agent discovery and isolated checks](docs/workers.md)** lets you search enrolled PCs by detected CLI and route unattended offline checks to ready workers with a locally pinned image. Both are opt-in.
 
