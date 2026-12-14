@@ -446,12 +446,27 @@ async fn upsert_admin_enforces_single_owner() {
     let (_dir, db, _state) = fresh_state(false).await;
     let original = db.get_admin_by_username("admin").await.unwrap().unwrap();
 
-    // Re-initializing the same user only rotates the password.
+    let session = db
+        .create_session(&original.id, 600, Some(now_secs()))
+        .await
+        .unwrap();
+    assert!(
+        db.get_valid_session(&session.id, now_secs())
+            .await
+            .unwrap()
+            .is_some()
+    );
     cli::init_admin(&db, "admin", "rotated-password")
         .await
         .unwrap();
     let rotated = db.get_admin_by_username("admin").await.unwrap().unwrap();
     assert_eq!(rotated.id, original.id);
+    assert!(
+        db.get_valid_session(&session.id, now_secs())
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert_ne!(rotated.password_hash, original.password_hash);
 
     // A second, differently named admin is refused.

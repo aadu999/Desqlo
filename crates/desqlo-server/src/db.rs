@@ -350,6 +350,12 @@ impl Database {
         .fetch_one(&mut *tx)
         .await?;
 
+        // Rotating the owner password also invalidates prior browser logins.
+        // Device enrollment, passkeys and the agent's browser pin are separate.
+        sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+            .bind(&user.id)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(user)
     }
