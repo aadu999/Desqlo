@@ -89,11 +89,20 @@ def initialize(server, folder, prompt=None):
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
         prompt = prompt or getpass.getpass
-        password = prompt("Password: ")
-        if len(password) < 12 or any(c in password for c in "\r\n\0"):
-            raise SystemExit("Use at least 12 characters on one line.")
-        if password != prompt("Confirm password: "):
-            raise SystemExit("Passwords did not match.")
+        message = "Password: "
+        try:
+            while True:
+                password = prompt(message)
+                if len(password) < 12 or any(c in password for c in "\r\n\0"):
+                    message = "Use at least 12 characters on one line.\nPassword: "
+                elif password != prompt("Confirm password: "):
+                    message = "Passwords did not match. Try again.\nPassword: "
+                else:
+                    break
+        except getpass.GetPassWarning:
+            raise SystemExit("Cannot hide password input. Retry in an interactive terminal.") from None
+        except (EOFError, KeyboardInterrupt):
+            raise SystemExit("Setup cancelled. Run the installer again to resume.") from None
     # Publish only a successfully initialized DB. A concurrent first run cannot reset it.
     with tempfile.TemporaryDirectory(dir=folder) as temp:
         fresh = Path(temp) / "gateway.db"

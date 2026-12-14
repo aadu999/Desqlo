@@ -37,10 +37,37 @@ class QuickstartTest(unittest.TestCase):
         self.assertFalse(self.db.exists())
 
     def test_password_mismatch_leaves_no_database(self):
-        with patch.object(setup.getpass, "getpass", side_effect=["synthetic-password","different"]):
+        with patch.object(setup.getpass, "getpass", side_effect=["synthetic-password", "different", EOFError]):
             with self.assertRaises(SystemExit):
                 setup.initialize("server", self.folder)
         self.assertFalse(self.db.exists())
+
+    def test_retry_invalid_password_and_confirmation(self):
+        values = iter(["tiny", "invalid\npassword", "synthetic-password", "other",
+                       "synthetic-password", "synthetic-password"])
+        prompts = []
+
+        def ask(message):
+            prompts.append(message)
+            return next(values)
+
+        def init(argv, **kwargs):
+            self.assertEqual(kwargs["input"], b"synthetic-password\n")
+            sqlite3.connect(argv[2]).close()
+
+        with patch.object(setup.subprocess, "run", side_effect=init) as run:
+            self.assertEqual(setup.initialize("server", self.folder, ask), self.db)
+            run.assert_called_once()
+        self.assertIn("12 characters", prompts[1])
+        self.assertIn("one line", prompts[2])
+        self.assertIn("did not match", prompts[4])
+        self.assertNotIn("synthetic-password", "".join(prompts))
+
+    def test_cancel_or_unsafe_input_never_initializes(self):
+        for error in (KeyboardInterrupt, setup.getpass.GetPassWarning):
+            with patch.object(setup.getpass, "getpass", side_effect=error), self.assertRaises(SystemExit):
+                setup.initialize("server", self.folder)
+            self.assertFalse(self.db.exists())
 
     def test_stop_requests_are_scoped_to_one_launch(self):
         with patch.object(Path, "home", return_value=self.folder):

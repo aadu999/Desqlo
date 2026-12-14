@@ -13,6 +13,46 @@ target = api["target"]
 
 
 class ReleaseInstall(unittest.TestCase):
+    def test_pinned_prompt_update(self):
+        current = (Path(__file__).resolve().parents[1] / "scripts/quickstart.py").read_text()
+        original = current[:current.index('        message = "Password: "')] + r'''        password = prompt("Password: ")
+        if len(password) < 12 or any(c in password for c in "\r\n\0"):
+            raise SystemExit("Use at least 12 characters on one line.")
+        if password != prompt("Confirm password: "):
+            raise SystemExit("Passwords did not match.")
+''' + current[current.index("    # Publish only"):]
+        with tempfile.TemporaryDirectory() as temp:
+            helper = Path(temp) / "quickstart.py"
+            helper.write_text(original)
+            api["update_prompt"](helper)
+            self.assertEqual(helper.read_text(), current)
+            with self.assertRaises(ValueError):
+                api["update_prompt"](helper)
+
+    def test_resume_only_complete_matching_apps(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            apps = base / "Applications"
+            resume = api["resume_mac"]
+            self.assertFalse(resume(apps, base))
+            (apps / "Desqlo Command Center.app").mkdir(parents=True)
+            with self.assertRaises(ValueError):
+                resume(apps, base)
+            for role in ("Agent", "Server"):
+                folder = apps / f"Desqlo {role}.app/Contents/Resources/bin"
+                folder.mkdir(parents=True)
+                for name in ("desqlo-server", "desqlo-agent"):
+                    (base / name).write_text(name)
+                    (folder / name).write_text(name)
+            self.assertTrue(resume(apps, base))
+            (folder / name).write_text("different")
+            with self.assertRaises(ValueError):
+                resume(apps, base)
+            (folder / name).unlink()
+            (folder / name).symlink_to(base / name)
+            with self.assertRaises(ValueError):
+                resume(apps, base)
+
     def test_platforms(self):
         for machine, suffix in [("arm64", "aarch64"), ("x86_64", "x86_64")]:
             self.assertEqual(target("Darwin", machine, None, (), True, False), "macos-" + suffix)

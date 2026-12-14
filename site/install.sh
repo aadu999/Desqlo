@@ -79,12 +79,67 @@ def download(name, destination, expected):
     sp.run(["curl", "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
             "--retry", "3", "--connect-timeout", "15", "--max-time", "600", "-o", destination,
             f"{REPO}/releases/download/v{VERSION}/{name}"], check=True)
+    if checksum(destination) != expected:
+        raise ValueError("Checksum mismatch for " + name)
+
+
+def checksum(destination):
     with destination.open("rb") as stream:
         digest = hashlib.sha256()
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
-    if digest.hexdigest() != expected:
-        raise ValueError("Checksum mismatch for " + name)
+    return digest.hexdigest()
+
+
+# Remove this compatibility step when the pinned release includes prompt retries.
+def update_prompt(path):
+    if checksum(path) != "a3dd5fe2d4c3df6b54322b56e91484b7864eb33181091243c009655e11f75d45":
+        raise ValueError("Unexpected RC1 setup helper.")
+    source = path.read_text()
+    replacement = r"""        message = "Password: "
+        try:
+            while True:
+                password = prompt(message)
+                if len(password) < 12 or any(c in password for c in "\r\n\0"):
+                    message = "Use at least 12 characters on one line.\nPassword: "
+                elif password != prompt("Confirm password: "):
+                    message = "Passwords did not match. Try again.\nPassword: "
+                else:
+                    break
+        except getpass.GetPassWarning:
+            raise SystemExit("Cannot hide password input. Retry in an interactive terminal.") from None
+        except (EOFError, KeyboardInterrupt):
+            raise SystemExit("Setup cancelled. Run the installer again to resume.") from None
+"""
+    updated = source[:source.index("        password = prompt(")] + replacement + source[source.index("    # Publish only"):]
+    if hashlib.sha256(updated.encode()).hexdigest() != "f1ab5611f8322662e465658c03a56de732902d17eca4242dc72b69819156c129":
+        raise ValueError("Setup helper verification failed.")
+    path.write_text(updated)
+
+
+def resume_mac(apps, src):
+    # RC1 copies apps before asking for the password. Never overwrite them.
+    bundles = [apps / f"Desqlo {role}.app" for role in ("Agent", "Server", "Command Center")]
+    if not any(app.exists() or app.is_symlink() for app in bundles):
+        return False
+    def owned(path):
+        return not path.is_symlink() and path.stat().st_uid == os.getuid() and not path.stat().st_mode & 0o022
+
+    for path in [apps, *bundles]:
+        if not path.is_dir() or not owned(path):
+            raise ValueError("Partial or unsafe Mac installation. Check ~/Applications before retrying.")
+    for bundle in bundles[:2]:
+        folder = bundle
+        for component in ("Contents", "Resources", "bin"):
+            folder /= component
+            if not folder.is_dir() or not owned(folder):
+                raise ValueError("Incomplete or unsafe application folder.")
+        for name in ("desqlo-agent", "desqlo-server"):
+            binary = folder / name
+            if not binary.is_file() or not owned(binary) or checksum(binary) != checksum(src / name):
+                raise ValueError("Existing Mac apps differ from this release. No apps replaced.")
+    print("Resuming setup with matching Mac apps. No apps replaced.", flush=True)
+    return True
 
 
 def extract(archive, directory, root, single, headless):
@@ -149,6 +204,7 @@ def main(mode):
         binary = src / ("desqlo-agent-headless" if headless and not mac else "desqlo-agent")
         if not helper.is_file() or not binary.is_file() or (not single and not (src / "desqlo-server").is_file()):
             raise ValueError("Incomplete bundle.")
+        update_prompt(root / "scripts/quickstart.py")
         if not mac and not headless:
             packages = ["python3-tk", "python3-qrcode", "procps", "libxkbcommon0", "libdbus-1-3", "xclip"]
             if "24.04" in suffix:
@@ -162,7 +218,10 @@ def main(mode):
             label = input("Computer name [this hostname]: ").strip() or platform.node().split(".")[0]
             print("Keep this terminal open. Ctrl+C stops the pair. Open http://localhost:8090 after pairing.")
             # The supervisor handles Ctrl+C and waits for both children to drain.
-            supervisor = sp.Popen([*args, "--install", "--label=" + label])
+            # On resume run only the freshly verified binaries from the temporary bundle.
+            if not mac or not resume_mac(Path.home() / "Applications", src):
+                args.append("--install")
+            supervisor = sp.Popen([*args, "--label=" + label])
             try:
                 rc = supervisor.wait()
             except KeyboardInterrupt:
