@@ -484,26 +484,17 @@ desqlo-server serve
 desqlo-agent enroll --server https://dv.adarsh.one --token DESQLO_ENROLL_...
 ```
 
-### Quick tunnel (`trycloudflare.com`, for testing)
+### Quick tunnel with browser MFA for testing
 
-```bash
-cloudflared tunnel --url http://127.0.0.1:8090
-# prints e.g. https://random-words.trycloudflare.com
+For an installed macOS or Linux desktop pair (installer option 1), stop the pair and install cloudflared. Review [the helper](site/cloudflare-test.py) and run as the signed-in desktop user.
 
-DESQLO_RP_ID=random-words.trycloudflare.com \
-DESQLO_RP_ORIGIN=https://random-words.trycloudflare.com \
-desqlo-server serve
-
-desqlo-agent enroll --server https://random-words.trycloudflare.com --token DESQLO_ENROLL_...
+```sh
+curl -fsSL https://desqlo.pages.dev/cloudflare-test.py | python3 -I -B -
 ```
 
-Quick-tunnel hostnames change on every run. When the hostname changes:
+Type **SHARE** to expose the gateway. Enter **v** for view-only verification. Copy the browser pairing code after disconnecting, then **s** to stop capture before local QR setup. Enter **m** and unlock with a fresh code for full operator access as the agent user. OS permissions and host task policies apply. See the [illustrated guide](https://desqlo.pages.dev/docs/#quick-tunnel).
 
-- Restart the server with the new RP ID and origin.
-- Update `server_url` in each agent's config (or re-enroll).
-- Re-enroll your security keys. WebAuthn credentials are bound to the RP ID, so keys from the old hostname won't work.
-
-Use a named tunnel for anything long-lived.
+Use **r** to restart the gateway under this script without replacing the tunnel. **q** closes the test. Each new Quick Tunnel changes the hostname. Use a named tunnel for existing passkeys or persistent browser pairing. Never replace an active pairing just to try the script.
 
 ## YubiKey enrollment and step-up
 

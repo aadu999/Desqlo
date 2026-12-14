@@ -6,3 +6,6 @@
 /install.sh
   Content-Type: text/plain; charset=utf-8
   Cache-Control: no-cache
+/cloudflare-test.py
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: no-cache
