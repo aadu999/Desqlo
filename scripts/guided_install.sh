@@ -2,6 +2,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 if [ "$(id -u)" = 0 ]; then echo "Run without sudo." >&2; exit 2; fi
+case "${1:-}" in
+    "") exec sh site/install.sh ;;
+    --from-source) shift ;;
+    *) echo "Use sh scripts/guided_install.sh [--from-source]" >&2; exit 2 ;;
+esac
 platform=$(uname -s)
 printf '1  Pair this computer with a new local gateway\n2  Join an existing gateway in the Agent app\n3  Local pair without desktop capture\nChoose [1]: '
 read -r choice

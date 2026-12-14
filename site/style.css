@@ -78,3 +78,6 @@ nav,footer{height:72px;font-size:.8rem}
 code{font-size:.85rem}
 }
 @media(prefers-reduced-motion:reduce){i{animation:none}svg{transition:none}}
+
+.guide-links{display:flex;gap:1rem 2rem;flex-wrap:wrap;margin:0 0 1.6rem;color:var(--mint);font-size:.95rem}
+.guide-links a:hover{text-decoration:underline}

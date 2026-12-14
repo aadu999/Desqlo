@@ -35,7 +35,7 @@ class GuidedTest(unittest.TestCase):
 
     def launch(self, platform, answer):
         env = dict(os.environ, HOME=str(self.home), PLATFORM=platform, PATH=f"{self.bin}:/usr/bin:/bin")
-        return subprocess.run(["sh", self.guided], input=answer, text=True, env=env, capture_output=True)
+        return subprocess.run(["sh", self.guided, "--from-source"], input=answer, text=True, env=env, capture_output=True)
 
     def test_choices(self):
         for platform in ("Linux", "Darwin"):

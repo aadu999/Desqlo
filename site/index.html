@@ -10,7 +10,7 @@
 <script defer src="site.js"></script>
 </head>
 <body>
-<header><nav aria-label="Main"><a class="brand" href="./"><img src="favicon.svg" width="29" height="29" alt="">Desqlo</a><a href="#workflow">Features</a><a href="https://github.com/aadu999/Desqlo#readme">Docs</a><a class="repo" href="https://github.com/aadu999/Desqlo">GitHub ↗</a><a class="cta" href="#install">Install Desqlo</a></nav></header>
+<header><nav aria-label="Main"><a class="brand" href="./"><img src="favicon.svg" width="29" height="29" alt="">Desqlo</a><a href="#workflow">Features</a><a href="docs/">Docs</a><a class="repo" href="https://github.com/aadu999/Desqlo">GitHub ↗</a><a class="cta" href="#install">Install Desqlo</a></nav></header>
 <main>
 <section class="hero">
 <div><div class="tag">Self-hosted remote access</div>
@@ -57,11 +57,12 @@
 </section>
 <section id="install">
 <div class="tag">Install Desqlo</div><h2>Start with one computer.</h2>
-<p>Run in Terminal as your regular user. The installer asks before downloading and building the latest main branch. Review the <a href="install.sh">installer</a> and <a href="https://github.com/aadu999/Desqlo/blob/main/scripts/guided_install.sh">setup script</a> first.</p>
+<p>Run this as your regular user. The <a href="install.sh">installer</a> selects a prebuilt <a href="https://github.com/aadu999/Desqlo/releases/tag/v0.4.0-rc.1">0.4.0-rc.1</a> package for your OS and CPU, checks its SHA-256 and asks before installation. Already running a gateway? Choose <b>2</b> for Agent only.</p>
 <div class="command"><code>curl -fsSL https://raw.githubusercontent.com/aadu999/Desqlo/main/site/install.sh | sh</code><button id="copy">Copy</button></div>
 <div id="feedback" role="status"></div>
-<details open><summary>macOS</summary>Use Apple Command Line Tools. Install Homebrew or have stable Rust and Python 3.10+ with Tk 8.6 ready. Approve screen recording locally when needed.</details>
-<details><summary>Ubuntu, Debian and Raspberry Pi</summary>Use Ubuntu 22.04+ or Debian 12+ on a 64-bit machine. Ubuntu 22.04 desktop requires Xorg. Choose headless for a server without a display. Debian and Pi builds are experimental.</details>
+<div class="guide-links"><a href="docs/#install">Installation guide →</a><a href="docs/#join">Join a gateway →</a><a href="docs/#mfa">Pair a browser →</a></div>
+<details open><summary>macOS</summary>Intel and Apple silicon. Use Python 3.10+ with Tk 8.6 or install it through Homebrew. Approve screen recording locally when needed.</details>
+<details><summary>Ubuntu, Debian and Raspberry Pi</summary>Ubuntu 22.04 on x86-64 requires Xorg for desktop. Ubuntu 24.04 supports x86-64 and ARM64. Debian 12+ x86-64 and headless Raspberry Pi packages are experimental.</details>
 <details><summary>Phones, tablets and Windows</summary>Use your browser to open your gateway over HTTPS. The installer is for macOS and supported Linux hosts. Remote access requires a separately configured route to your gateway.</details>
 </section>
 </main>

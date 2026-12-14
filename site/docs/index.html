@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Desqlo handbook · Installation, pairing and Aether</title>
+<meta name="description" content="An illustrated guide to installing Desqlo, connecting an agent to an existing gateway, browser MFA, desktop controls, Aether tasks and recovery.">
+<link rel="icon" href="../favicon.svg">
+<link rel="stylesheet" href="docs.css">
+<script defer src="docs.js"></script>
+</head>
+<body>
+<a class="skip" href="#start">Skip to guide</a>
+<header><a class="brand" href="../"><img src="../favicon.svg" alt="" width="26" height="26">Desqlo</a><span>Handbook</span><a href="https://github.com/aadu999/Desqlo">GitHub ↗</a><a class="cta" href="#install">Install</a></header>
+<div class="layout">
+<aside>
+<button class="menu" aria-expanded="false" aria-controls="sections">Browse chapters <span>⌄</span></button>
+<nav id="sections" aria-label="Guide chapters">
+<label for="find">Find a topic</label><input id="find" type="search" placeholder="Search the guide">
+<p>Get started</p>
+<a href="#start">01 &nbsp; Choose a setup</a>
+<a href="#install">02 &nbsp; Install a release</a>
+<a href="#gateway">03 &nbsp; Set up a gateway</a>
+<a href="#join">04 &nbsp; Pair a computer</a>
+<a href="#mfa">05 &nbsp; Unlock a browser</a>
+<p>Use your fleet</p>
+<a href="#desktop">06 &nbsp; Desktop &amp; clipboard</a>
+<a href="#files">07 &nbsp; Files &amp; Shell</a>
+<a href="#aether">08 &nbsp; Aether &amp; tasks</a>
+<a href="#configure">09 &nbsp; Configure tools</a>
+<a href="#workspaces">10 &nbsp; Virtual desktops</a>
+<p>Operate</p>
+<a href="#remote">11 &nbsp; Remote connections</a>
+<a href="#health">12 &nbsp; Fleet health</a>
+<a href="#stop">13 &nbsp; Stop, update &amp; recover</a>
+<a href="#help">14 &nbsp; Troubleshooting</a>
+<div id="matches" role="status"></div>
+</nav>
+</aside>
+<main>
+<section id="start">
+<div class="kicker">Field guide &nbsp; / &nbsp; 0.4.0-rc.1</div>
+<h1>Connect your computers.</h1>
+<p class="intro">One gateway keeps your device list. An agent runs on each computer you want to reach. Open the gateway in your browser to see desktops, move files and review coding tasks.</p>
+<div class="paths"><a href="#gateway"><b>My first computer →</b><span>Install a gateway and agent together.</span></a><a href="#join"><b>I have a gateway →</b><span>Add an agent and keep your current fleet.</span></a></div>
+<figure><img src="img/command-center.png" alt="Command Center showing six online example hosts, a failed integration check and device cards"><figcaption>Command Center groups connected computers, tasks and alerts. Screens throughout this guide use sample data. Select an image to enlarge it.</figcaption></figure>
+<h3>What belongs on each machine?</h3>
+<table><thead><tr><th>Machine</th><th>Install</th><th>Why</th></tr></thead><tbody>
+<tr><td>First Mac or Ubuntu PC</td><td>Server + Agent</td><td>Run a gateway and connect its own desktop.</td></tr>
+<tr><td>Another computer</td><td>Agent only</td><td>Use your existing device list and account.</td></tr>
+<tr><td>Gateway without a desktop</td><td>Headless pair or standalone Server</td><td>Relay sessions without sharing a screen.</td></tr>
+<tr><td>Phone, tablet or viewing laptop</td><td>Browser only</td><td>Sign in to your gateway. This documentation site cannot connect to your devices.</td></tr>
+</tbody></table>
+<p>A virtual workspace already listed in your fleet has its own enrollment. Do not enroll it again to access it from a second browser. Sign in to the same gateway and verify the fingerprint.</p>
+</section>
+<section id="install"><div class="kicker">02 / Installation</div>
+<h2>Install the right release</h2>
+<p>Open Terminal on the machine you want to add. Use your normal account with curl installed. Review the <a href="../install.sh">installer</a> before running downloaded code. This command selects a prebuilt release candidate. It checks the release checksum list against a pinned SHA-256, then verifies the selected archive before extraction.</p>
+<pre><code>curl -fsSL https://raw.githubusercontent.com/aadu999/Desqlo/main/site/install.sh | sh</code></pre>
+<p>Choose a mode, check the proposed platform and confirm the download. Press Enter at the first question to cancel.</p>
+<ol><li><b>New gateway and local agent</b> starts a desktop observer on this machine.</li><li><b>Agent only</b> opens the pairing form for your existing gateway. Use this when adding a second PC.</li><li><b>Headless pair</b> starts both processes without capturing a display.</li><li><b>Headless agent only</b> asks for a trusted HTTPS origin and a one-use enrollment code. Keep the process open.</li></ol>
+<table><thead><tr><th>Host</th><th>Selection and prerequisites</th></tr></thead><tbody>
+<tr><td>Mac</td><td>Apple silicon or Intel. Python 3.10+ with Tk 8.6. If needed, approve the Homebrew Python and Tk install. Keep Python installed for Finder launchers.</td></tr>
+<tr><td>Ubuntu 22.04, x86-64</td><td>Xorg build. At login select your account, then the gear menu and <b>Ubuntu on Xorg</b>. Use headless mode if you cannot switch.</td></tr>
+<tr><td>Ubuntu 24.04+, x86-64 or ARM64</td><td>24.04 desktop build with X11 and Wayland backends. A Wayland session may require portal approval. Later versions need local compatibility checks.</td></tr>
+<tr><td>Debian 12+ and Pi OS</td><td>Experimental. Debian x86-64 uses the 22.04 Xorg build. ARM64 and ARMv7 use headless Pi builds. Native ARM64 Ubuntu 24.04 is a separate choice.</td></tr>
+</tbody></table>
+<p>Linux requires Python 3.10+ and may request sudo for APT runtime packages. The release installer needs neither Cargo nor Git. An unsupported platform or invalid checksum stops installation. For source builds or manual release verification, see the <a href="https://github.com/aadu999/Desqlo#verify-a-release">repository guide</a>.</p>
+</section>
+<section id="gateway"><div class="kicker">03 / First computer</div><h2>Set up the gateway</h2>
+<ol><li>Choose <b>1</b> for a desktop or <b>3</b> without a display. Enter a recognizable name, such as Studio Mac.</li><li>Set a local admin password of at least 12 characters at the hidden prompts. Save it privately. The installer passes a one-time pairing token directly to the local agent.</li><li>Wait for <b>Observer started</b>. Keep the terminal open. Visit <a href="http://localhost:8090/">http://localhost:8090</a> on that computer. Sign in as <b>admin</b> and register a security key in Settings.</li><li>Check that the named device is online. Select <b>Connect</b> and compare every group of the fingerprint with the host output. Trust it only on a match. Confirm the session reads <b>View only</b>.</li></ol>
+<figure><img loading="lazy" src="img/ui-login.png" alt="Sign in to your fleet with an account and password"><figcaption>The gateway login protects your fleet. The authenticator for desktop control is a separate check on the destination computer.</figcaption></figure>
+<p>Prefer a graphical startup? After stopping the terminal pair, open <b>Desqlo Server → Start server</b> and <b>Desqlo Agent → Start view-only agent</b>. Use the original port. Both apps reuse the saved pair.</p>
+<figure><img loading="lazy" src="img/server.png" alt="Server launcher showing port, Start server and Create pairing code"><figcaption>Server runs the gateway. Command Center opens it in your browser.</figcaption></figure>
+<div class="note">Localhost always means this computer. To connect a second machine, first configure a <a href="#remote">stable HTTPS gateway</a>. The public Desqlo landing page is separate.</div>
+</section>
+<section id="join"><div class="kicker">04 / Existing gateway</div><h2>Pair another computer</h2>
+<p>Keep your original server running. On the new PC run the <a href="#install">installer</a> and choose <b>2</b>. The download is a platform bundle, but this mode installs only the agent and its tools. No second server, dashboard database or admin account is created.</p>
+<ol><li>On the original server select <b>Create pairing code</b> with a unique device name. For a managed server, run the following under its service account with the correct database path.</li></ol>
+<pre><code>desqlo-server --db /path/to/gateway.db add-device --pair "Studio PC"</code></pre>
+<ol start="2"><li>Transfer the code privately. It expires in five minutes and works once. Never send it to support or publish it in a screenshot.</li><li>On the new computer enter the exact gateway URL, for example <code>https://access.example.org</code>. Paste the token in <b>Pairing token</b>, select <b>Pair this computer</b> and review the destination.</li><li>Start the view-only agent from the signed-in desktop. Compare its saved fingerprint with the browser prompt. If the code expired, create another on the same gateway.</li></ol>
+<figure><img loading="lazy" src="img/agent.png" alt="Desqlo Agent pairing fields and agent discovery options"><figcaption>Use the existing gateway’s address. An agent-only PC does not need a Server launcher.</figcaption></figure>
+<p>On an already enrolled machine, skip enrollment and start the agent. A different computer on the same network still needs its own token. A new browser instead needs <a href="#mfa">browser pairing</a> for control.</p>
+</section>
+<section id="mfa"><div class="kicker">05 / Browser access</div><h2>Unlock one browser connection</h2>
+<p>Device enrollment connects an agent to the gateway. Browser pairing authorizes a browser key on that agent. An authenticator supplies a fresh code when you want operator control.</p>
+<figure><img loading="lazy" src="img/card.png" alt="Verified Studio Mac device card with Operator key and Unlock control"><figcaption>Operator key appears after you verify the host fingerprint. Unlock control appears when the agent advertises MFA.</figcaption></figure>
+<h3>Pair once on the destination</h3>
+<ol><li>Connect view-only, compare the fingerprint and disconnect. On the device card select <b>Operator key → Copy pairing code</b>.</li><li>On the destination stop screen sharing, including other remote viewers. If using a supervised pair, stop both processes and restart the server separately. Open <b>Desqlo Agent → Browser access</b>. Paste the full code.</li><li>Compare all four groups on both screens before accepting. Cancel on a mismatch. The Base64URL string contains two public keys and a check value. It contains no authenticator seed or private signing key.</li></ol>
+<figure><img loading="lazy" src="img/browser.png" alt="Pair this browser dialog with a single copy button and four comparison groups"><figcaption>Example only. Copy your own code. A legacy JSON option is available for older launchers.</figcaption></figure>
+<ol start="4"><li>On the destination, open your authenticator’s <b>Add account</b> or <b>Scan QR</b> option. In Microsoft Authenticator choose <b>Other account</b>. In Apple Passwords add a verification code. Scan the private QR locally, or enter the manual setup key as a time-based code.</li><li>Enter the current six digits in the launcher and select <b>Verify and pair</b>. Wait for the next code. Select <b>Start with MFA</b>.</li></ol>
+<figure><img loading="lazy" src="img/authenticator.png" alt="Example local authenticator setup with the secret and QR intentionally concealed"><figcaption>The QR contains a private secret. This illustration hides it. Never scan a pairing QR from a public guide.</figcaption></figure>
+<h3>Unlock when you need control</h3>
+<p>Use the same browser profile and gateway hostname. Select <b>Unlock control</b>, enter a fresh six-digit code and select <b>Verify and connect</b>. Check for <b>Operator until</b>. Ordinary Connect stays view-only.</p>
+<figure><img loading="lazy" src="img/unlock.png" alt="Browser dialog requesting six digits before operator access"><figcaption>The pairing code is used once during setup. The shorter six-digit code is for each unlock.</figcaption></figure>
+<div class="note"><b>What control grants.</b> This connection can use the enabled desktop, clipboard, Shell and Files with the agent account’s permissions. An operator can access sensitive files. Grant it only to trusted owners. OS authorization and configured tool policies still apply.</div>
+<p>Control ends on disconnect, revocation or after 30 minutes. A different tab does not inherit an active grant. The key belongs to the browser profile and site, so another tab on the same origin can request a new session with a fresh code. Keep a stable HTTPS hostname.</p>
+<p>To revoke, select <b>Browser access</b> on the host and confirm. One browser record is stored per host user. Revoke before replacing it. Clearing browser storage, switching profiles or changing the origin requires pairing again. Check for processes started during the old session.</p>
+</section>
+<section id="desktop"><div class="kicker">06 / Desktop</div><h2>Control the desktop and copy text</h2>
+<p>After unlocking, select <b>Desktop</b>, choose the correct display and click inside the picture to give it keyboard focus. Move the pointer and type into an empty text editor first. The browser may keep OS shortcuts for itself.</p>
+<figure><img loading="lazy" src="img/ui-desktop.png" alt="Remote desktop canvas with display controls and an example screen"><figcaption>Choose a display and use fit or zoom to read small text. Desktop requires an unlocked graphical session.</figcaption></figure>
+<h3>Two-way clipboard</h3>
+<table><thead><tr><th>Direction</th><th>Action</th></tr></thead><tbody>
+<tr><td>Viewer to host</td><td>Copy locally. Focus the remote text field and use ⌘V on a Mac viewer or Ctrl+V elsewhere. This replaces the host clipboard.</td></tr>
+<tr><td>Host to viewer</td><td>Select remote text in Desktop. Press ⌘C or Ctrl+C. Paste into a local editor to check the result.</td></tr>
+<tr><td>Already copied on the host</td><td>Choose <b>Get Mac text</b> or <b>Get Linux text</b>. Keep the viewer focused until the transfer finishes.</td></tr>
+</tbody></table>
+<p>Transfers are user initiated and support plain text up to 64 KiB per gesture. For multiline input choose <b>Paste text</b> and check line breaks before sending. If the browser blocks clipboard access, use the manual prompt. Use Files for images and documents.</p>
+<h3>Local permissions</h3>
+<p>On macOS, approve the agent in System Settings → Privacy &amp; Security → Screen &amp; System Audio Recording for viewing, and Accessibility for input. Restart the affected app if prompted. On Linux, sign into the desktop, approve the portal on Wayland and check that <code>xclip</code> or <code>wl-clipboard</code> is present. Locking the host can pause capture.</p>
+</section>
+<section id="files"><div class="kicker">07 / Operator tools</div><h2>Manage files and use Shell</h2>
+<p><b>Files</b> starts in the host account’s home directory. Check the computer name and path before uploading. Open a directory, use Upload or drag in a file, then wait for the completed transfer. Select a file to download it. Rename, delete and create-folder actions apply on the remote computer.</p>
+<figure><img loading="lazy" src="img/ui-files.png" alt="Remote Files panel with path, folder list and transfer actions"><figcaption>Use a temporary folder and a small test file for your first transfer.</figcaption></figure>
+<p><b>Shell</b> opens a terminal on the host. Run <code>pwd</code> and <code>whoami</code> to check location and user. Use Shell’s own Copy and Paste controls. Ctrl+C can interrupt a process in the terminal. Exit cleanly before disconnecting. Detached jobs may continue.</p>
+<figure><img loading="lazy" src="img/ui-shell.png" alt="Desqlo terminal and shell controls"><figcaption>Use a dedicated development account. Shell is not restricted to the project directory.</figcaption></figure>
+</section>
+<section id="aether"><div class="kicker">08 / Coding tools</div><h2>Run a task in Aether</h2>
+<p>Aether shows activity for the selected computer. The default <b>Agentic</b> process filter focuses on recognized coding tools. Switch to <b>All processes</b> to inspect other programs available to this session. Clear the search filter if the list is empty.</p>
+<h3>Connect the tool to a project</h3>
+<ol><li>Install and sign into the CLI under the agent account. Supported interactive launchers include Codex, Claude Code, OpenCode, Antigravity (<code>agy</code>), Copilot and Gemini. A GUI installation alone may not provide a CLI.</li><li>In Agent choose <b>Detect local tools</b>. Choose <b>Encrypted Aether</b> to share names in the session, or <b>Dashboard and Aether</b> to also share them with inventory readers. Use <b>Refresh agents</b> after an install.</li><li>Discovery does not authorize launching. For reviewed starts the owner must configure an approved project and launcher directory on the host. See the example below.</li></ol>
+<details><summary>Host configuration for reviewed tasks</summary>
+<p>First <a href="#mfa">pair the browser</a> in the local launcher. Stop the GUI agent. In a terminal as that same user, replace the example paths with absolute, existing directories. Keep the trusted launcher directory outside the project and prevent group or other writes. Use your installed binary path.</p>
+<pre><code>AGENT="$HOME/.local/bin/desqlo-agent"
+# On a Mac use this path instead
+# AGENT="$HOME/Applications/Desqlo Agent.app/Contents/Resources/bin/desqlo-agent"
+export DESQLO_HOST_PROFILE=paired-mfa
+export DESQLO_OPERATOR_KEY_FILE="$HOME/.local/share/desqlo/operator/browser.json"
+export DESQLO_AGENT_WORKSPACE="$HOME/projects/example"
+export DESQLO_AGENT_BIN_DIR="$HOME/.local/bin"
+export DESQLO_AGENT_ALLOW=codex,claude,opencode,antigravity
+export DESQLO_DISCOVER_AGENTS=encrypted
+"$AGENT" run</code></pre>
+<p>Use <code>DESQLO_AGENT_BIN_DIRS</code> for several colon-separated trusted directories. Include only intended tools. A project folder sets the starting location, not a security boundary. The provider may receive prompts and project contents. Retain normal CLI trust prompts and command approvals.</p></details>
+<h3>From draft to result</h3>
+<ol><li>Unlock the correct host. In <b>Aether</b> choose the task agent and <b>Start task</b>. Alternatively choose <b>New task</b> on the dashboard, specify the computer and use <b>Review on computer</b>.</li><li>Review the project, CLI and prompt. For a first test, ask the CLI to summarize the README without changing any files. Confirm the start. A saved draft alone does not execute anything.</li><li>Watch <b>Task output</b> and the matching terminal in <b>Agents</b>. Answer any provider prompts there. If the CLI requests project trust, inspect the project before accepting.</li><li>Check the final output and any changed files. Review excerpts before handing work to another tool. Save important results before starting a new task on that tool or disconnecting.</li></ol>
+<figure><img loading="lazy" src="img/new-task.png" alt="Task creation dialog with destination and instructions"><figcaption>Pick the destination before reviewing a task. A queued worker job and an interactive host task have different execution paths.</figcaption></figure>
+<figure><img loading="lazy" src="img/agent-workspace.png" alt="Agents terminal showing sample concurrent coding sessions"><figcaption>Use Start new or Resume latest. The CLI chooses the previous conversation, so verify its project and history.</figcaption></figure>
+<figure><img loading="lazy" src="img/review-task.png" alt="Example task reviewer with decision options"><figcaption>Review the destination, instructions and approval conditions before delegation.</figcaption></figure>
+<p>For unattended workers, test isolation, role budgets, handoff and approval gates, continue to <a href="https://github.com/aadu999/Desqlo/blob/main/docs/workers.md">worker setup</a> and <a href="https://github.com/aadu999/Desqlo/blob/main/docs/model-workflows.md">model workflows</a>.</p>
+</section>
+<section id="configure"><div class="kicker">09 / Engineering tools</div><h2>Scan and install tools</h2>
+<p>On the computer, use <b>Agent → Engineering tools</b> for a local inventory. For remote Configure, the host must enable the setup helper. This is independent of signing into a coding provider.</p>
+<figure><img loading="lazy" src="img/engineering-tools.png" alt="Local engineering tool catalog with status and review controls"><figcaption>Check which tools are present, which need a package manager and which require manual setup.</figcaption></figure>
+<details><summary>Enable a limited remote catalog</summary><p>In the paired MFA terminal example above, set these before starting the process. The helper must be an absolute trusted path. Omit the allowlist for scan-only access.</p>
+<pre><code>export DESQLO_TOOL_SETUP="$HOME/.local/bin/desqlo-tools"
+# On macOS
+# export DESQLO_TOOL_SETUP="$HOME/Applications/Desqlo Agent.app/Contents/Resources/tool_setup.py"
+export DESQLO_TOOL_ALLOW=ruff,prettier</code></pre><p>Only allow packages you intend to install. Review the package manager, destination and permissions. This allowlist governs the catalog. It does not constrain a general operator shell.</p></details>
+<ol><li>Unlock the session and open <b>Configure</b>. Select <b>Rescan</b>. Check the status and Aether activity before retrying.</li><li>Select an allowed package. Choose <b>Review plan</b> and inspect the proposed changes. If the list is read-only, check the host allowlist and prerequisites.</li><li>Choose <b>Apply changes</b> once. Follow progress, wait for the result and rescan. Reconnect to refresh the snapshot of approved executables. A separate provider sign-in may still be necessary.</li></ol>
+<figure><img loading="lazy" src="img/web-environment.png" alt="Remote engineering environment catalog with Rescan and Review plan"><figcaption>The host inventory is authoritative. A detected executable can still be unavailable for launch.</figcaption></figure>
+</section>
+<section id="workspaces"><div class="kicker">10 / Linux</div><h2>Create an independent desktop</h2>
+<p>A Linux virtual desktop is a separate display with its own enrollment. It can stay active after the setup window closes. It does not mirror or unlock a locked physical desktop.</p>
+<ol><li>Use a desktop-enabled Linux build with Xvfb, xauth, D-Bus and Xfce installed. Keep the machine awake.</li><li>In <b>Workspaces</b>, enter a short lowercase name such as <code>build-lab</code>, choose a resolution and optionally a startup tool.</li><li>Create a fresh enrollment code on your original gateway. Enter the gateway address and token. Pair, start the workspace and verify its distinct fingerprint from Command Center.</li><li>Save work before <b>Stop workspace</b>. Its files persist. Use separate OS accounts or VMs to isolate untrusted work.</li></ol>
+<figure><img loading="lazy" src="img/workspaces.png" alt="Workspaces form with name, resolution, startup tool and enrollment fields"><figcaption>Each workspace needs a new code. Additional servers are unnecessary.</figcaption></figure>
+</section>
+<section id="remote"><div class="kicker">11 / Networking</div><h2>Use a stable HTTPS gateway</h2>
+<p>The initial gateway listens on 127.0.0.1:8090. Use a separate hostname you control for remote sessions. A Cloudflare Pages project hosts the public website only. A tunnel or TLS reverse proxy must route the gateway’s HTTP and WebSocket traffic.</p>
+<ol><li>Stop the local pair. Back up the private database and record the original origin. Choose a stable hostname and plan to register a security key for it. Passkeys and browser storage are origin-specific.</li><li>Start the gateway with its existing database, the exact public origin and the bare hostname as the relying-party ID. Replace both example values. This example uses the Linux per-user install.</li></ol>
+<pre><code>DESQLO_RP_ID=access.example.org \
+DESQLO_RP_ORIGIN=https://access.example.org \
+DESQLO_REQUIRE_STEPUP=true \
+"$HOME/.local/bin/desqlo-server" \
+  --db "$HOME/.local/share/desqlo/quickstart/gateway.db" \
+  serve --listen 127.0.0.1:8090</code></pre>
+<p>On a Mac the bundled executable is <code>~/Applications/Desqlo Server.app/Contents/Resources/bin/desqlo-server</code>. Keep the executable path quoted if it contains spaces.</p>
+<ol start="3"><li>Route only the gateway hostname through your tunnel to the loopback listener. Keep the public documentation on its separate origin. Verify the certificate and sign in via HTTPS.</li><li>Start the local agent separately and join additional agents using the stable origin. Verify fingerprints again. Replacing a temporary tunnel hostname can break enrollments and require new browser pairing.</li></ol>
+<p>Read the <a href="https://github.com/aadu999/Desqlo#cloudflare-tunnel">tunnel configuration example</a> before exposing a gateway. A URL alone does not grant access.</p>
+<figure><img loading="lazy" src="img/network.png" alt="Network diagnostics showing round-trip latency and upload queue"><figcaption>Use diagnostics to distinguish an unavailable host from a slow connection.</figcaption></figure>
+</section>
+<section id="health"><div class="kicker">12 / Operations</div><h2>Watch fleet health</h2>
+<p>Command Center lists devices and their last known status. Search by label or hostname, filter offline hosts, or use Compact list for a larger fleet. A device can be online without an available display.</p>
+<figure><img loading="lazy" src="img/compact.png" alt="Compact list of six hosts with status and actions"><figcaption>Check the correct OS, computer name and verified fingerprint before connecting.</figcaption></figure>
+<details><summary>Using a phone or tablet</summary><p>Open the HTTPS gateway in a browser. Sign in and check the device name. Expand the device card and connect. Use the same browser profile for MFA. Rotate the phone for a wider desktop and use the on-screen keyboard when needed.</p>
+<figure><img loading="lazy" src="img/command-center-phone.png" alt="Phone layout for Command Center, with device search and status cards"><figcaption>On small screens the summary sits above the device list.</figcaption></figure></details>
+<p>Open active alerts to see the affected host and suite. Review incident history and compare test runs against the same revision. Capture the expected result before assigning recovery work. A healthy connection alone does not prove the underlying test passed.</p>
+<figure><img loading="lazy" src="img/incidents.png" alt="An integration failure and its prior occurrences in incident history"><figcaption>Investigate recurring failures against the specific machine and revision.</figcaption></figure>
+<p>With workers configured, review queued tasks and pending approvals in Tasks. Check remaining allowances before delegation. Use the recovery log to record the action taken and verify a later passing run before closing an incident.</p>
+<figure><img loading="lazy" src="img/supervision.png" alt="Tasks panel showing remaining allowance and delayed work"><figcaption>Model tasks require a configured worker or provider. A saved task can wait without an executor.</figcaption></figure>
+</section>
+<section id="stop"><div class="kicker">13 / Maintenance</div><h2>Stop, update and recover</h2>
+<p>Use the fixed <b>Stop agent</b> and <b>Stop server</b> controls on the local machine. Stopping an agent disconnects viewers. Stopping a gateway interrupts its entire fleet. Individually launched processes can stop separately. A supervised pair asks to stop both. Ctrl+C in the original terminal also ends a foreground process.</p>
+<figure><img loading="lazy" src="img/access.png" alt="Launcher with separate Stop server and Stop agent controls above session access"><figcaption>Stopped controls are disabled. The agent-only launcher omits the Server section.</figcaption></figure>
+<p>For a managed Linux service use the desktop service actions or <code>systemctl --user stop desqlo-agent.service</code> and <code>sudo systemctl stop desqlo-server.service</code> as appropriate. On a Mac, <b>Stop login agent</b> ends the managed agent until next login. Older processes may require the original terminal.</p>
+<h3>Protect your data before upgrading</h3>
+<table><thead><tr><th>Data</th><th>Default location</th></tr></thead><tbody>
+<tr><td>Personal database and pairing marker</td><td><code>~/.local/share/desqlo/quickstart/</code></td></tr>
+<tr><td>Linux identity</td><td><code>~/.config/desqlo-agent/config.json</code> or the configured XDG directory</td></tr>
+<tr><td>Mac identity</td><td><code>~/Library/Application Support/desqlo-agent/config.json</code></td></tr>
+<tr><td>Local MFA record and replay protection</td><td><code>~/.local/share/desqlo/operator/</code></td></tr>
+</tbody></table>
+<p>Stop the processes first. Preserve the entire private directories, including SQLite sidecars, in protected storage. Never share device configuration, browser records with a secret, or authenticator screenshots. Keep a working previous package. On macOS move the old apps aside before reinstalling. Reuse the same account and port. Check the device fingerprint and sign-in after upgrading.</p>
+<p>To restart a combined install without downloading again, use the installed Server and Agent apps separately. For a headless terminal start the server with the desired origin, then run the installed agent with <code>run --headless</code> under the original user. For a lost browser revoke locally, verify the host and pair again.</p>
+</section>
+<section id="help"><div class="kicker">14 / Troubleshooting</div><h2>When something looks wrong</h2>
+<details><summary>Device missing or offline</summary><p>Check which gateway the browser opened. Confirm the agent is running, using the correct origin, and can reach it over WebSockets. Verify that the device is not quarantined. Do not force enrollment over an existing identity.</p></details>
+<details><summary>Operator key or Unlock control is missing</summary><p>Verify the fingerprint and disconnect. Operator key requires a matching saved pin. Unlock control also requires a running agent started with MFA and a compatible gateway. Check that you returned to the same hostname and browser profile.</p></details>
+<details><summary>Code rejected or browser still view-only</summary><p>Check the comparison groups, clock synchronization and authenticator entry. Use a new code after pairing. Wait at least ten seconds between attempts. Choose Unlock control instead of Connect. If needed, revoke the old pairing locally first.</p></details>
+<details><summary>No QR or a blank desktop</summary><p>The QR appears during local Browser access setup after checking the public code. The manual key works offline. For missing video check screen recording permission, display availability, login state and the selected build. A headless agent provides no video.</p></details>
+<details><summary>Mouse, keyboard or clipboard does nothing</summary><p>Look for Operator until. Check macOS Accessibility or the desktop portal, then click the remote canvas. Try Paste text with a short harmless string. Use Shell’s own controls inside a terminal.</p></details>
+<details><summary>No agents, Configure or task results</summary><p>Check the process filter, discovery scope, approved executable directory, helper path and session permissions. A draft requires a review and start. Inspect the CLI for a login, trust or approval prompt. Do not repeatedly launch duplicate tasks.</p></details>
+<details><summary>Checksum mismatch or unsupported release</summary><p>Stop. Confirm the selected OS, CPU and published candidate. Retry from the official installer after checking connectivity. Never disable checksum verification or substitute a binary from another platform.</p></details>
+<p>Still stuck? See the <a href="https://github.com/aadu999/Desqlo/blob/main/docs/aether-guard.md">security model</a> or <a href="https://github.com/aadu999/Desqlo/issues">report an issue</a>. Include the version, OS, mode and redacted error. Exclude keys, login details, private hostnames and session data.</p>
+<a href="#start">Back to the beginning ↑</a></section>
+</main></div>
+<dialog id="photo"><button aria-label="Close image">Close ×</button><img alt=""><p></p></dialog>
+</body></html>

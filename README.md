@@ -6,13 +6,13 @@ Desqlo is a self-hosted remote access & agentic computing platform written in Ru
 
 ## Guided installation
 
-On macOS or Ubuntu 22.04+ use a regular terminal. Debian 12+ and 64-bit Raspberry Pi OS builds are experimental. [Review the script](site/install.sh) before executing code from main.
+The installer selects a prebuilt [0.4.0-rc.1 release](https://github.com/aadu999/Desqlo/releases/tag/v0.4.0-rc.1) by OS, CPU and desktop mode, then verifies its SHA-256. On macOS or Ubuntu 22.04+ use a regular terminal. Debian 12+ and Raspberry Pi OS builds are experimental. [Review the script](site/install.sh) before executing code from main.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/aadu999/Desqlo/main/site/install.sh | sh
 ```
 
-Choose a local view-only pair, join an existing gateway, or run headless. [Prerequisites, stop controls and restart](docs/guided-install.md) · [Host the landing page](docs/landing-page.md)
+**Already have a server?** Choose 2 for Agent only or 4 for a headless agent. Choose 1 or 3 for a new local pair. [Illustrated handbook](https://desqlo.pages.dev/docs/) · [Prerequisites, stop controls and restart](docs/guided-install.md) · [Host the landing page](docs/landing-page.md)
 
 ## Local setup
 
