@@ -10,7 +10,7 @@ Press Enter at the first prompt to cancel. The script determines the platform, a
 
 | Host | Requirements |
 | --- | --- |
-| macOS | Intel or Apple silicon. Python 3.10+ with Tk 8.6, optionally installed via Homebrew. Existing Desqlo apps in ~/Applications must be moved aside before reinstalling. Keep Python installed. |
+| macOS | Intel or Apple silicon. Python 3.10+ with Tk 8.6, optionally installed via Homebrew. Use option 5 to upgrade only the Server launcher. Keep Python installed. |
 | Ubuntu 22.04+ | curl, Python 3.10+, APT and sudo. Use Xorg on 22.04 or choose headless. See [Ubuntu notes](ubuntu.md). |
 | Debian 12+ or Raspberry Pi OS | Experimental. Use Xorg on Debian x86-64. Select headless on ARM64 or ARMv7 Pi OS. |
 | Phone, tablet, Windows | Open an existing gateway in a browser. These devices do not use this host installer. |
@@ -22,11 +22,15 @@ Press Enter at the first prompt to cancel. The script determines the platform, a
 3. **Headless pair** uses the local pairing flow without desktop capture. Use this for SSH sessions or a machine without a monitor.
 4. **Headless agent only** joins an existing HTTPS gateway and starts an observer without desktop capture.
 
-For a local pair keep the terminal open. Sign in as admin at [localhost](http://localhost:8090), register a security key and compare the device fingerprint with the terminal. Check the device is online. Remote access from a second device requires a separately configured HTTPS route and matching gateway origin. The installer creates no public tunnel, remote operator grant or login service.
+5. **Upgrade Server controls only** installs the [native panel](../native/server-panel/README.md) on a per-user desktop installation. Existing device identities and the Agent stay in place.
 
-## Stop and restart
+Desktop modes 1 and 5 offer local access, Quick Tunnel or named Cloudflare Tunnel. When needed, approve installation of a verified user-local cloudflared. Confirm **Start tunnel** in Server, then open Agent separately and start view-only. Use **Advanced setup** for issuing a pairing code. For a headless pair leave the installer terminal open. [Illustrated steps](https://desqlo.pages.dev/docs/#server-panel)
 
-On combined installations, open Agent or Server. Both have **Stop server** and **Stop agent** at the top. Processes started individually from the launchers stop independently. When the status reads **Paired**, either button asks before stopping both. Ctrl+C in the supervisor terminal also stops both. Stopping preserves the account, database and pairing.
+## Stop, restart and password reset
+
+**Stop tunnel** blocks forwarding and closes active streams. Quick mode keeps its connector alive to reserve the temporary URL. **Restart tunnel** resumes sharing at the same URL. Ending the test, closing Server or losing the connector releases a Quick URL. Use a named tunnel for persistence across reboots. Provide the hostname and tunnel UUID with local credentials in `~/.cloudflared/<UUID>.json` and configure DNS beforehand.
+
+To recover the admin account, stop the personal gateway, choose **Reset admin password** on that computer and confirm the new password twice. This signs out all sessions and preserves enrollment, passkeys and MFA pairing. Restart sharing and unlock again. The panel controls only processes it launches. Leave an existing Quick Tunnel under its original supervisor if retaining that URL is essential.
 
 To restart a desktop pair, start Server and Agent separately in the installed apps. Headless users can run the installed server against the existing database and start the agent with `run --headless`. See [maintenance](https://desqlo.pages.dev/docs/#stop). For an explicit developer build, use the [manual source guide](ubuntu.md#first-installation-from-current-main).
 

@@ -14,6 +14,8 @@ curl -fsSL https://raw.githubusercontent.com/aadu999/Desqlo/main/site/install.sh
 
 **Already have a server?** Choose 2 for Agent only or 4 for a headless agent. Choose 1 or 3 for a new local pair. [Illustrated handbook](https://desqlo.pages.dev/docs/) · [Prerequisites, stop controls and restart](docs/guided-install.md) · [Host the landing page](docs/landing-page.md)
 
+**Desktop controls** — Choose 1 for a fresh desktop pair or 5 to add the [native Server panel](https://desqlo.pages.dev/docs/#server-panel) to a per-user installation. Select local, Quick Tunnel or named Cloudflare access. Start the Agent separately. Stop the personal gateway before using **Reset admin password**. A named hostname keeps browser pairing across connector exits.
+
 ## Local setup
 
 On Linux or macOS, run this from a trusted checkout with Python 3, Rust and a C toolchain. See [build prerequisites](#prerequisites) for platform packages.

@@ -84,3 +84,47 @@ class ReleaseInstall(unittest.TestCase):
             self.assertFalse((base / "test/bin/desqlo-server").exists())
             self.assertTrue((base / "test/bin/desqlo-agent").exists())
             self.assertFalse((base / "escape").exists())
+
+    def test_panel_options_and_enrollment_handoff(self):
+        from unittest.mock import patch
+        with patch("builtins.input", return_value=""):
+            self.assertEqual(api["panel_options"](), ["--local"])
+        with patch("builtins.input", return_value="2"):
+            self.assertEqual(api["panel_options"](), ["--quick"])
+        uuid = "de11aaaa-5555-4444-aaaa-bbbbbbbbbbbb"
+        with tempfile.TemporaryDirectory() as temp, patch.object(Path, "home", return_value=Path(temp)):
+            base = Path(temp)
+            cred = base / ".cloudflared" / (uuid + ".json")
+            cred.parent.mkdir()
+            cred.write_text("{}")
+            cred.chmod(0o600)
+            with patch("builtins.input", side_effect=["3", "Desk.example.org", uuid]):
+                self.assertEqual(api["panel_options"](), ["--named", "desk.example.org", uuid])
+            for host in ("https://example.org", "desk.trycloudflare.com", "desk.example.org\n  bad"):
+                with patch("builtins.input", side_effect=["3", host, uuid]), self.assertRaises(ValueError):
+                    api["panel_options"]()
+            helper = base / "setup.py"
+            helper.write_bytes((Path(__file__).resolve().parents[1] / "scripts/ubuntu_setup.py").read_bytes())
+            api["handoff"](helper)
+            code = helper.read_text()
+            compile(code, helper, "exec")
+            self.assertIn("Enrollment changed", code)
+            self.assertNotIn("host = launch(", code)
+            with self.assertRaises(ValueError):
+                api["handoff"](helper)
+
+    def test_linux_panel_upgrade_keeps_gateway(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as temp, patch.object(Path, "home", return_value=Path(temp)):
+            base = Path(temp)
+            binary = base / ".local/bin/desqlo-server"
+            binary.parent.mkdir(parents=True)
+            binary.write_text("gateway")
+            setup = binary.with_name("desqlo-server-setup")
+            setup.write_text("old")
+            panel = base / "panel"
+            panel.write_text("new")
+            self.assertEqual(api["install_panel"](panel, False), [setup])
+            self.assertEqual(setup.read_text(), "new")
+            self.assertEqual(setup.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(binary.read_text(), "gateway")

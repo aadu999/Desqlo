@@ -9,13 +9,16 @@ bootstrap() {
     echo "2  Agent only — join an existing gateway (desktop)"
     echo "3  New gateway and local agent (headless)"
     echo "4  Agent only — join an existing gateway (headless)"
-    printf 'Choose 1–4, or Enter to cancel: '
+    echo "5  Upgrade Server controls only · existing desktop installation"
+    printf 'Choose 1–5, or Enter to cancel: '
     read -r mode
-    case "$mode" in 1|2|3|4) ;; '') return 0 ;; *) echo "Invalid selection." >&2; return 2 ;; esac
+    case "$mode" in 1|2|3|4|5) ;; '') return 0 ;; *) echo "Invalid selection." >&2; return 2 ;; esac
     py=python3
     case "$(uname -s)" in
         Darwin)
-            if ! "$py" -I -c 'import tkinter,sys;sys.exit(sys.version_info < (3,10) or tkinter.TkVersion < 8.6)' 2>/dev/null; then
+            if [ "$mode" = 5 ] && "$py" -I -c 'import sys;sys.exit(sys.version_info < (3,10))' 2>/dev/null; then
+                :
+            elif ! "$py" -I -c 'import tkinter,sys;sys.exit(sys.version_info < (3,10) or tkinter.TkVersion < 8.6)' 2>/dev/null; then
                 if ! command -v brew >/dev/null; then
                     echo "Install Python 3.10+ with Tk 8.6, then retry." >&2; return 2
                 fi
@@ -73,12 +76,12 @@ def target(system, machine, distro, version, desktop, wayland):
     raise ValueError("No compatible binary. Raspberry Pi OS requires headless mode. No source build attempted.")
 
 
-def download(name, destination, expected):
+def download(name, destination, expected, base=f"{REPO}/releases/download/v{VERSION}"):
     if not re.fullmatch("[0-9a-f]{64}", expected):
         raise ValueError("This candidate is awaiting release verification. Retry once published.")
     sp.run(["curl", "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
             "--retry", "3", "--connect-timeout", "15", "--max-time", "600", "-o", destination,
-            f"{REPO}/releases/download/v{VERSION}/{name}"], check=True)
+            f"{base}/{name}"], check=True)
     if checksum(destination) != expected:
         raise ValueError("Checksum mismatch for " + name)
 
@@ -164,6 +167,134 @@ def extract(archive, directory, root, single, headless):
             dest.chmod(0o700 if item.mode & 0o111 else 0o600)
 
 
+PANEL_VERSION = "panel-0.1.0-rc.1"
+PANELS = {
+    "aarch64-unknown-linux-gnu": "052447f41720c22179b6e699dafda6b4c6c498b48a19f8495769a49157813a79",
+    "x86_64-unknown-linux-gnu": "d3c66a45e48d390682a2f11aa55e8b77414674a2728bbcaee53e22e91336f1d2",
+    "aarch64-apple-darwin": "8dfeaacaf19e2d3c14a747398b0f013036f06cb7aa1454f2a422e8eb0cfc2a24",
+    "x86_64-apple-darwin": "9349c4a8b68804ffe96727218586f718d766dc6717c8ed396b4567b72a99a63a",
+}
+CLOUDFLARED = {
+    "cloudflared-darwin-amd64.tgz": "09d1bf18ac1659e14d008e4111be2e312b0227173ace39f96219c8e1fa3bf5a7",
+    "cloudflared-darwin-arm64.tgz": "898c3fbb9660b56c1badc03e9cb978e9c503c206dc9ce611126da681de726d60",
+    "cloudflared-linux-amd64": "55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef",
+    "cloudflared-linux-arm64": "113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373",
+}
+
+
+def atomic_install(src, dest):
+    if dest.is_symlink() or dest.parent.is_symlink():
+        raise ValueError("Refusing a linked program destination.")
+    with tempfile.TemporaryDirectory(dir=dest.parent) as stage:
+        tmp = Path(stage) / "program"
+        shutil.copyfile(src, tmp)
+        tmp.chmod(0o700)
+        os.replace(tmp, dest)
+
+
+def connector(folder, mac, cpu):
+    managed = Path.home() / ".local/share/desqlo/connectors/cloudflared"
+    if managed.is_file() or shutil.which("cloudflared"):
+        return
+    if input("Install the verified Cloudflare connector for your account? [y/N] ").lower() not in ("y", "yes"):
+        raise ValueError("Install cloudflared or choose local access.")
+    arch = "amd64" if cpu == "x86_64" else "arm64"
+    name = f"cloudflared-darwin-{arch}.tgz" if mac else f"cloudflared-linux-{arch}"
+    source = folder / name
+    download(name, source, CLOUDFLARED[name], "https://github.com/cloudflare/cloudflared/releases/download/2026.12.0")
+    if mac:
+        with tarfile.open(source, "r:gz") as items:
+            binary, = [m for m in items if m.isfile() and PurePosixPath(m.name).name == "cloudflared"]
+            source = folder / "cloudflared"
+            with items.extractfile(binary) as data, source.open("xb") as out:
+                shutil.copyfileobj(data, out)
+    managed.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    atomic_install(source, managed)
+
+
+def panel_options():
+    print("1  Local only (default)")
+    print("2  Cloudflare Quick Tunnel · temporary URL, for testing")
+    print("3  Cloudflare named tunnel · keep browser pairing across reconnects")
+    choice = input("Gateway access [1]: ").strip() or "1"
+    if choice == "1":
+        return ["--local"]
+    if choice == "2":
+        return ["--quick"]
+    if choice != "3":
+        raise ValueError("Choose 1, 2 or 3.")
+    host = input("Public hostname without https://: ").strip().lower()
+    uuid = input("Locally managed tunnel UUID (never a token): ").strip().lower()
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    if len(host) > 253 or not re.fullmatch(fr"{label}(?:\.{label})+", host) or host.endswith(".trycloudflare.com"):
+        raise ValueError("Use a stable DNS hostname you control.")
+    if not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", uuid):
+        raise ValueError("Expected a tunnel UUID.")
+    cred = Path.home() / ".cloudflared" / (uuid + ".json")
+    if not cred.is_file() or cred.is_symlink() or cred.stat().st_uid != os.getuid() or cred.stat().st_mode & 0o077:
+        raise ValueError("Expected a private local tunnel credential in ~/.cloudflared with mode 600.")
+    return ["--named", host, uuid]
+
+
+def install_panel(panel, mac):
+    if not mac:
+        dest = Path.home() / ".local/bin/desqlo-server-setup"
+        if not (dest.parent / "desqlo-server").is_file() or not dest.is_file():
+            raise ValueError("Install a per-user desktop pair first.")
+        atomic_install(panel, dest)
+        return [dest]
+    app = Path.home() / "Applications/Desqlo Server.app"
+    if app.is_symlink() or not (app / "Contents/Resources/bin/desqlo-server").is_file():
+        raise ValueError("Install a per-user desktop pair first.")
+    # Stage and verify the Server bundle separately. Never re-sign the Agent.
+    with tempfile.TemporaryDirectory(dir=app.parent) as work:
+        stage = Path(work) / app.name
+        shutil.copytree(app, stage, symlinks=True)
+        launch = stage / "Contents/MacOS/Desqlo"
+        advanced = stage / "Contents/Resources/start-wizard.sh"
+        if launch.is_symlink() or launch.parent.is_symlink() or (stage / "Contents").is_symlink():
+            raise ValueError("Unexpected Server app layout.")
+        if advanced.is_symlink() or advanced.parent.is_symlink():
+            raise ValueError("Unexpected setup helper location.")
+        if not advanced.is_file():
+            if not launch.read_bytes().startswith(b"#!/bin/sh"):
+                raise ValueError("Unrecognized Mac launcher. Keep the existing app.")
+            launch.rename(advanced)
+        atomic_install(panel, launch)
+        sp.run(["/usr/bin/codesign", "--force", "--sign", "-", stage], check=True)
+        sp.run(["/usr/bin/codesign", "--verify", "--strict", stage], check=True)
+        original = Path(work) / "original.app"
+        app.rename(original)
+        try:
+            stage.rename(app)
+        except BaseException:
+            original.rename(app)
+            raise
+    return ["/usr/bin/open", "-n", app, "--args"]
+
+
+def handoff(helper):
+    # RC1 starts the supervised pair forever. For native desktop setup, return
+    # after verifying enrollment so the panel can take the server lock.
+    if checksum(helper) != "a7e368c50fa45d7a59d80879a860b817b7e58ef5ddd12666412655cf025a938a":
+        raise ValueError("Unexpected RC1 enrollment helper.")
+    code = helper.read_text()
+    start = code.index("        host = launch(")
+    end = code.index('\n\nif __name__', start)
+    helper.write_text(code[:start] + '        print("Enrollment verified. Opening Server.")\n' + code[end:])
+
+
+def open_panel(panel, mac, options):
+    launch = install_panel(panel, mac)
+    if options and options[0] != "--local":
+        print("Confirm Start tunnel in Desqlo Server. Use a named tunnel for permanent pairing.")
+    print("Open Desqlo Agent to start view-only or paired MFA access. Remote control stays off until authorized.")
+    if mac:
+        sp.run([*launch, *options] if options else launch[:-1], check=True)
+    else:
+        sp.Popen([*launch, *options], start_new_session=True, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+
+
 def main(mode):
     single, headless = mode in ("2", "4"), mode in ("3", "4")
     system = platform.system()
@@ -181,13 +312,32 @@ def main(mode):
     if not mac and not headless and not (display or wayland):
         raise ValueError("Open a desktop terminal or choose headless mode.")
     name = f"desqlo-{VERSION}-{suffix}"
-    print("Selected", name, "·", "agent only" if single else "server and agent")
+    desktop = mode in ("1", "5")
+    options = panel_options() if desktop else []
+    if mode == "5":
+        name = "Server controls"
+    print("Selected", name, "·", "launcher only" if mode == "5" else "agent only" if single else "server and agent")
     print("Existing identities are preserved. Installation replaces matching Linux application files.")
-    print("Linux uses APT for runtime dependencies. No tunnel or automatic remote control.")
+    print("Linux uses APT for runtime dependencies. Public sharing requires local confirmation.")
     if input("Download and install? [y/N] ").lower() not in ("y", "yes"):
         return
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
+        if desktop:
+            cpu = "x86_64" if machine == "x86_64" else "aarch64"
+            asset = cpu + ("-apple-darwin" if mac else "-unknown-linux-gnu")
+            panel = folder / asset
+            download(asset, panel, PANELS[asset], f"{REPO}/releases/download/{PANEL_VERSION}")
+            if options[0] != "--local":
+                connector(folder, mac, cpu)
+            if not mac:
+                gtk = "libgtk-3-0t64" if "24.04" in suffix else "libgtk-3-0"
+                if sp.run(["dpkg-query", "-W", gtk], stdout=sp.DEVNULL, stderr=sp.DEVNULL).returncode:
+                    sp.run(["sudo", "apt-get", "update"], check=True)
+                    sp.run(["sudo", "apt-get", "install", "-y", "--no-remove", gtk], check=True)
+            if mode == "5":
+                open_panel(panel, mac, [] if options == ["--local"] else options)
+                return
         sums = folder / "SHA256SUMS"
         download("SHA256SUMS", sums, MANIFEST)
         filename = name + ".tar.gz"
@@ -216,7 +366,10 @@ def main(mode):
             args.append("--headless")
         if not single:
             label = input("Computer name [this hostname]: ").strip() or platform.node().split(".")[0]
-            print("Keep this terminal open. Ctrl+C stops the pair. Open http://localhost:8090 after pairing.")
+            if desktop:
+                handoff(helper)
+            else:
+                print("Keep this terminal open. Ctrl+C stops the pair. Open http://localhost:8090 after pairing.")
             # The supervisor handles Ctrl+C and waits for both children to drain.
             # On resume run only the freshly verified binaries from the temporary bundle.
             if not mac or not resume_mac(Path.home() / "Applications", src):
@@ -228,6 +381,8 @@ def main(mode):
                 rc = supervisor.wait()
             if rc:
                 sys.exit(rc)
+            if desktop:
+                open_panel(panel, mac, options)
             return
         sp.run([*args, "--install-only"], check=True)
     app = Path.home() / "Applications/Desqlo Agent.app"
