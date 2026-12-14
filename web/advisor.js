@@ -3,6 +3,24 @@ import { workflows } from "./mission.js";
 import { api } from "./api.js";
 import { h } from "./ui.js";
 
+export function providerPicker(info, changed=()=>{}) {
+  const choices=info.providers?.length ? info.providers : [{origin:info.origin,model:info.model}];
+  const select=h("select",{class:"input","aria-label":"AI provider"},
+    choices.map((item,index)=>h("option",{value:String(index)},item.model+" · "+item.origin)));
+  select.onchange=()=>{
+    const {origin,model}=choices[select.selectedIndex];
+    Object.assign(info,{origin,model});
+    changed();
+  };
+  return select;
+}
+
+export function providerSetup() {
+  return h("section",{class:"field"},h("h3",{},"AI providers"),
+    h("p",{},"On the gateway computer, open Desqlo Server → AI providers. Choose OpenAI, Anthropic, Gemini, NVIDIA or Groq and enter your model ID and API key there."),
+    h("small",{class:"muted"},"Reopen Ask Desqlo to detect saved models. Keys stay on the gateway. For another OpenAI-compatible service, configure DESQLO_AI_ORIGIN, DESQLO_AI_MODEL and DESQLO_AI_KEY_FILE on the server."));
+}
+
 const priority = "What needs my attention first, and why?";
 const challenge = "What could prove this diagnosis wrong? Pick one discriminating check.";
 const capacity = "Which work looks blocked or stalled? Suggest one next step.";
@@ -48,7 +66,8 @@ export async function askDesqlo(stepUp, snapshot, draft, labels=null) {
   try {
     const info=await api.advisor();
     if (!info.enabled) {
-      status.textContent="AI is off. Configure DESQLO_AI_ORIGIN, DESQLO_AI_MODEL and DESQLO_AI_KEY_FILE on the gateway. No data sent.";
+      status.textContent="AI is off. No data sent.";
+      controls.before(providerSetup());
       return;
     }
     const budget = remaining => info.model+" · "+info.origin+" · "+remaining+(remaining===1?" request":" requests")+" left today (UTC)";
@@ -65,6 +84,8 @@ export async function askDesqlo(stepUp, snapshot, draft, labels=null) {
       controls.querySelector("[data-followup]")?.remove();
       answer.replaceChildren();
     }
+    const picker=providerPicker(info,()=>{status.textContent=budget(info.remaining);invalidate();});
+    controls.before(h("label",{class:"field"},"AI provider",picker));
     question.oninput=evidence.oninput=invalidate;
     const send=h("button",{class:"btn task-primary",disabled:!info.remaining,onclick:async()=>{
       const payload={plan:planning.checked,origin:info.origin,model:info.model,question:question.value,evidence:evidence.value};
@@ -74,7 +95,7 @@ export async function askDesqlo(stepUp, snapshot, draft, labels=null) {
         return;
       }
       send.disabled=true;
-      planning.disabled=true;
+      planning.disabled=picker.disabled=true;
       controls.querySelector("[data-followup]")?.remove();
       answer.textContent="Checking authorization…";
       try {
@@ -115,7 +136,7 @@ export async function askDesqlo(stepUp, snapshot, draft, labels=null) {
       } catch(err) {
         answer.textContent=err.message+" Check usage before retrying.";
       } finally {
-        planning.disabled=false;
+        planning.disabled=picker.disabled=false;
         send.disabled=!info.remaining;
         if(dialog.open) answer.scrollIntoView({block:"nearest"});
       }

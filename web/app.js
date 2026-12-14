@@ -1,8 +1,9 @@
+import { AllocationPanel } from "./allocation.js";
 import { labels as launchers, knownTools } from "./catalog.js";
 import { EnvironmentPanel } from "./environment.js";
 import { Kind } from "./protocol.js";
 import { recoveryLog } from "./recovery.js";
-import { askDesqlo, overview } from "./advisor.js";
+import { askDesqlo, overview, providerSetup } from "./advisor.js";
 // Desqlo SPA entry point: login, devices dashboard, settings, and session workspace.
 
 import { ApiError, api } from "./api.js";
@@ -185,7 +186,20 @@ function showDashboard() {
     (device, prompt) => connectDevice(device, false, prompt));
   let fleet = [];
   const center = commandCenter(filters.reset, tasks.investigate, data=>askDesqlo(ensureStepUp,data,tasks.fromAdvice),incident=>recoveryLog(ensureStepUp,tasks,incident));
-  center.root.querySelector(".fleet-actions").prepend(tasks.root);
+  center.root.querySelector(".fleet-actions").prepend(tasks.root,
+    h("button",{class:"btn btn-sm btn-ghost",onclick:async()=>{
+      const eligible=fleet.filter(d=>d.online && !d.quarantined && pinStatus(d)==="match" &&
+        (d.capabilities?.includes("operator-mfa:v1") || d.capabilities?.includes("shell")));
+      const picker=h("select",{class:"input","aria-label":"Primary computer"},
+        eligible.map(d=>h("option",{value:d.id},d.label+" · "+d.id.slice(0,8))));
+      const proceed=await modal({title:"Task manager",body:h("div",{class:"field"},
+        h("p",{},"Split tasks across authorized agents and computers. Unlock a primary computer first, then add verified computers inside the workspace."),
+        eligible.length ? picker : h("strong",{},"No verified operator computers online. Pair a browser and start the host with MFA to enable tasks."),
+        h("small",{class:"muted"},"Each host needs an approved task workspace. AI suggestions are optional.")),
+        actions:eligible.length ? [{label:"Cancel",value:false},{label:"Open task manager",value:true,kind:"primary"}] : [{label:"Close",value:false}]});
+      const device=eligible.find(d=>d.id===picker.value);
+      if (proceed && device && grid.isConnected) connectDevice(device,"allocation");
+    }},"Task manager"));
   center.root.querySelector(".section-head").append(contours(),
     h("button",{class:"btn",onclick:()=>askDesqlo(ensureStepUp,overview(fleet,tasks.inventory()),tasks.fromAdvice,fleet.map(d=>d.label))},icon("spark"),"Ask Desqlo"),tasks.create);
   clear(appRoot).append(
@@ -439,7 +453,9 @@ async function ensureStepUp() {
   await performStepUp();
 }
 
-async function connectDevice(device, configure = false, prompt = null, unlock = false) {
+async function connectDevice(device, configure = false, prompt = null, unlock = false, manager = null) {
+  const owner = state.workspace;
+  if (manager && (owner?.panels.allocation !== manager || pinStatus(device)!=="match")) return;
   const status = pinStatus(device);
   if (status === "mismatch") return resetPin(device);
   let pinned = getPin(device.id);
@@ -461,7 +477,7 @@ async function connectDevice(device, configure = false, prompt = null, unlock = 
     const field = h("input",{class:"input",type:"password",inputmode:"numeric",maxlength:6,
       autocomplete:"one-time-code",autofocus:true,"aria-label":"Authenticator code"});
     const confirmed = await modal({
-      title:"Unlock " + device.label,
+      title:"Unlock " + device.label, signal:manager?.abortSignal(),
       body:h("div",{class:"field"},
         h("p",{},"Use the browser paired on this computer. Enter its six-digit authenticator code for up to 30 minutes of operator access, including desktop input, clipboard, shell and files where enabled. Disconnect to end control."),field),
       actions:[{label:"Cancel",value:false},{label:"Verify and connect",value:true,kind:"primary"}],
@@ -471,9 +487,16 @@ async function connectDevice(device, configure = false, prompt = null, unlock = 
     field.value = "";
     if (!/^\d{6}$/.test(totp)) return toast("Enter six digits from your authenticator.");
   }
+  if (manager) {
+    if (owner?.panels.allocation !== manager || state.workspace !== owner || manager.destroyed) return;
+    return manager.attach(device, new RemoteSession({
+      deviceId:device.id, pinnedPublicKey:base64ToBytes(pinned), totp,
+      beforeConnect:()=>owner.beforeConnect(),
+    }));
+  }
   const directUrl = approvedDownlink(device, await deviceFingerprint(pinned));
   leaveViews();
-  state.workspace = new Workspace(device, pinned, directUrl, configure === true, prompt, totp);
+  state.workspace = new Workspace(device, pinned, directUrl, configure, prompt, totp);
 }
 
 // ---------------------------------------------------------------- workspace
@@ -561,21 +584,28 @@ class Workspace {
   }
 
   syncPanels() {
-    const ctx = { container: this.panelHost, session: this.session, toast,
+    const ctx = { container: this.panelHost, session: this.session, toast, ensureStepUp,
       onInventoryChange: () => this.panels.aether?.refreshInventory(),
-      onTaskOutput: (...args) => this.panels.aether?.taskOutput(...args),
+      onTaskOutput: (...args) => {
+        this.panels.aether?.taskOutput(...args);
+        this.panels.allocation?.output(this.device.id,...args);
+      },
       onActivity: (message, busy) => this.panels.aether?.activity(message, busy) };
     const wanted = [
       ["desktop", "🖥 Desktop", () => new DesktopPanel(ctx)],
       ["shell", "⌨ Shell", () => new ShellPanel(ctx)],
       ["environment", "Environment", () => new EnvironmentPanel({...ctx, onActivity:(message,busy=false)=>ctx.onActivity(message,busy)})],
       ["agents", "Agents", () => new AgentWorkspace(ctx, this.agentTools)],
+      ["allocation", "Task manager", () => new AllocationPanel(ctx,this.device,
+        (device,manager)=>connectDevice(device,false,null,device.capabilities?.includes("operator-mfa:v1"),manager),
+        ()=>this.selectTab("agents"))],
       ["files", "📁 Files", () => new FilesPanel(ctx)],
       ["aether", "🤖 Aether", () => new AetherPanel(ctx)],
     ];
     const tabs = [];
     for (const [name, label, create] of wanted) {
       const enabled = name === "environment" ? this.canProvision && this.has("shell") && !this.has("observer")
+        : name === "allocation" ? this.accessConfirmed && this.has("shell") && !this.has("observer")
         : name === "agents"
         ? this.has("shell") && !this.has("observer") && this.agentTools?.length
         : name === "aether" || this.has(name);
@@ -599,8 +629,10 @@ class Workspace {
     this.tabBar.replaceChildren(...tabs);
     if (!this.activeTab && this.configure) {
       if (this.accessConfirmed) {
-        this.selectTab(this.panels.environment ? "environment" : "aether");
-        if (!this.panels.environment) toast("Environment unavailable. Check the host setup path, browser pin and operator deadline.");
+        const requested=this.configure==="allocation" ? "allocation" : "environment";
+        this.selectTab(this.panels[requested] ? requested : "aether");
+        if (!this.panels[requested] && requested==="allocation") toast("Task manager requires operator access.");
+        if (requested==="environment" && !this.panels.environment) toast("Environment unavailable. Check the host setup path, browser pin and operator deadline.");
       }
     } else if (!this.activeTab) this.selectTab(this.has("desktop") ? "desktop" : this.has("shell") ? "shell" : "aether");
     this.panels.aether.takeoverBtn.disabled = this.has("observer");
@@ -710,6 +742,7 @@ class Workspace {
     const {aether, agents, environment} = this.panels;
     const tools = knownTools(info.task_tools ?? (info.codex_tasks ? ["codex"] : []))
       .filter(tool=>agents && this.agentTools.includes(tool));
+    this.panels.allocation?.primary(agents,tools,this.operatorUntil?.getTime());
     aether.approved = this.agentTools;
     aether.inventoryEnabled = info.inventory_enabled === true;
     aether.showInventory(info.detected_tools);
@@ -774,6 +807,7 @@ class Workspace {
         h("small",{class:"muted"},this.has("observer")
         ? "Starting tasks requires operator access." : "Configure a trusted launcher and a pinned operator on the host."));
     }
+    if (this.panels.allocation) controls.append(h("button",{class:"btn btn-sm",onclick:()=>this.selectTab("allocation")},"Split work"));
     if (environment) controls.append(h("button",{class:"btn btn-sm",onclick:()=>this.selectTab("environment")},"Configure"));
     if (this.pendingPrompt) {
       const prompt = this.pendingPrompt;
@@ -946,6 +980,11 @@ async function openSettings() {
           : h("p", { class: "form-error" }, "WebAuthn is unavailable (requires HTTPS or localhost)."),
       ),
     );
+    const providers=providerSetup();
+    content.append(providers);
+    api.advisor().then(info=>{
+      if(info.enabled) providers.append(h("strong",{},"Available models"),...(info.providers||[info]).map(p=>h("small",{},p.origin+" · "+p.model)));
+    }).catch(()=>providers.append("Could not read provider status."));
   };
   render();
   await modal({ title: "Settings", body: content, actions: [{ label: "Close", value: true }], className: "modal-wide" });

@@ -44,9 +44,30 @@ Select a passing comparison from a different host and commit for the same suite,
 
 The table describes a selected pair under deterministic assumptions. Equal counts cannot prove identical tests. Clock skew, flaky tests, shared infrastructure, changed test selection or fabricated reports can undermine conclusions. No task automatically executes, closes or certifies a fix.
 
+## Split work between computers
+
+1. Pair and verify each computer separately in the same browser. Configure a project and allowed coding tools on each host. See [host task setup](../README.md#macos).
+2. Unlock one host, then open **Task manager** or **Aether → Split work**. Choose **Add computer** to connect another verified online host. Enter that computer’s own authenticator code if prompted.
+3. Enter one instruction per line and choose **Split and assign**. For a single goal, **Suggest with AI** shows the destination and goal before sending one request. The gateway shares only the goal and planning policy. Hostnames, terminal results and desktop contents stay out of this request.
+4. Review each editable part and its computer and agent. Desqlo spreads work across computers first. Each idle agent accepts one part. For example, use Codex on your Mac to review tests, Claude on Ubuntu to inspect documentation and OpenCode on your Mac to review accessibility. Assign disjoint files or independent worktrees for parallel edits.
+5. Choose **Review assignments** and verify the exact prompts before running. A batch allows up to 12 tasks. Each CLI keeps its own normal approval prompts. Open a terminal to respond. A process exit alone does not establish a successful result.
+6. **Close task** releases that agent for reuse. Disconnecting a secondary computer clears its terminals. Disconnecting the primary computer ends the group. This is a live session. For durable queued jobs, use [registered workers](model-workflows.md).
+
 ## Gateway setup
 
-AI is disabled by default. Configure these environment variables for the server process and restart it. The provider must accept OpenAI-compatible chat completions at `/v1/chat/completions`. Use a dedicated, limited inference key in an absolute file readable only by the gateway account (mode 0600). Keep secrets outside the checkout.
+AI starts disabled. In the local **Desqlo Server → AI providers** window, select a provider, paste a model ID supported by your account and enter a limited API key. Save one profile per provider. Reopen **Settings** or **Ask Desqlo** on the dashboard to see the available models. No account probing or provider requests occur during discovery.
+
+The gateway checks `~/.local/share/desqlo/providers` under its own account. The directory must be private (0700). Each profile has a model ID in `<Provider>.model` and an API key in `<Provider>.key` (0600). All gateways running under this account share profiles. Remove a profile locally and revoke the key at its issuer if needed. The browser receives the origin and model only.
+
+| Profile | API |
+| --- | --- |
+| OpenAI | [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) |
+| Anthropic | [Messages](https://platform.claude.com/docs/en/api/messages/create) |
+| Gemini | [OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai) |
+| NVIDIA | [NIM chat completions](https://docs.api.nvidia.com/nim/reference/llm-apis) |
+| Groq | [OpenAI compatibility](https://console.groq.com/docs/openai) |
+
+For a custom OpenAI-compatible endpoint serving `/v1/chat/completions`, configure the server process and restart it. Use a dedicated, limited inference key in an absolute file readable only by the gateway account (mode 0600). Keep secrets outside the checkout.
 
 ```sh
 export DESQLO_AI_ORIGIN=https://api.openai.com
@@ -55,7 +76,7 @@ export DESQLO_AI_KEY_FILE=/private/desqlo/inference.key
 export DESQLO_AI_DAILY_CALLS=10
 ```
 
-Choose a model supported by your account that accepts `max_tokens`. A local service may use HTTP on 127.0.0.1 or [::1] with an explicit port. A nonempty key file is still required. The client disables proxies and redirects. The browser cannot choose a different origin or model.
+Choose a text model supported by your account. OpenAI uses `max_completion_tokens`. Other profiles use `max_tokens`. A local service may use HTTP on 127.0.0.1 or [::1] with an explicit port. A nonempty key file is still required. The client disables proxies and redirects. Requests must match a configured origin and model pair.
 
 The SQLite allowance counts attempts per UTC day across the gateway database, including failures. Default 10, configurable from 1 to 1000. One request runs at a time per process, with a 45-second provider timeout, 600 output token request limit and 256 KiB response limit. Question and evidence limits are 600 and 6000 UTF-8 bytes. Token usage is shown when reported. Set monetary limits at the provider too.
 

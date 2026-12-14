@@ -835,3 +835,22 @@ body.mobile-fullscreen .desktop-stage.fullscreen {
   .dashboard *, .app-header:not(.in-workspace) * { transition: none; animation: none; }
   .dashboard .device-card.online:hover { transform: none; }
 }
+
+/* Parallel host tasks */
+.allocation { overflow:auto; display:block; padding:clamp(12px,3vw,36px); }
+.allocation-main { max-width:1160px; margin:auto; display:grid; gap:14px; min-width:0; grid-template-columns:minmax(0,1fr); }
+.allocation-main :is(h2,h3,p) { margin:0; overflow-wrap:anywhere; }
+.allocation-main h3 { margin-top:12px; }
+.allocation-bar,.allocation-pool { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.allocation-bar { justify-content:space-between; }
+.allocation-host,.allocation-job { border:1px solid var(--border); border-radius:12px; background:var(--bg); padding:14px; display:grid; gap:8px; overflow-wrap:anywhere; }
+.allocation-host { flex:1 1 210px; }
+.allocation-host small,.allocation-job .allocation-bar strong:last-child { color:var(--accent); }
+.allocation-rows { display:grid; gap:12px; min-width:0; grid-template-columns:minmax(0,1fr); }
+.allocation-part { display:grid; grid-template-columns: minmax(0,1fr) minmax(0,38%) auto; align-items:center; gap:10px; }
+.allocation-main .input { width:100%; min-width:0; }
+.allocation-main textarea { resize:vertical; line-height:1.5; }
+.allocation-main pre,.allocation-review pre { white-space:pre-wrap; overflow:auto; overflow-wrap:anywhere; max-height:14rem; margin:0; padding:10px; background:var(--bg-elev); border-radius:8px; }
+.allocation-review { width:min(94vw,740px); }
+.allocation-remote .agent-workspace { height:60vh; }
+@media(max-width:720px) { .allocation-part { grid-template-columns:minmax(0,1fr); } .allocation-job {grid-template-columns:minmax(0,1fr);} }

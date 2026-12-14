@@ -20,6 +20,38 @@ ROOT = Path(__file__).resolve().parents[1]
 TOKEN = re.compile(r"DESQLO_ENROLL_[a-f0-9]{48}")
 
 
+AI_PROVIDERS = ("OpenAI", "Anthropic", "Gemini", "NVIDIA", "Groq")
+
+
+def provider_files(provider):
+    if provider not in AI_PROVIDERS:
+        raise ValueError("Choose a supported provider.")
+    folder = Path.home() / ".local/share/desqlo/providers"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    quickstart.private(folder)
+    return folder / (provider + ".model"), folder / (provider + ".key")
+
+
+def save_provider(provider, model, key):
+    import tempfile
+    model_path, key_path = provider_files(provider)
+    if not re.fullmatch(r"[!-~]{1,128}", model):
+        raise ValueError("Enter a provider model ID without spaces.")
+    if not key:
+        if not key_path.is_file():
+            raise ValueError("Enter an API key for this provider.")
+        quickstart.private(key_path)
+    elif not re.fullmatch(r"[!-~]{1,4096}", key):
+        raise ValueError("Check the API key format.")
+    with tempfile.TemporaryDirectory(dir=model_path.parent) as folder:
+        for path, value in [(key_path, key), (model_path, model)]:
+            if value:
+                temp = Path(folder) / path.name
+                temp.write_text(value, encoding="ascii")
+                temp.chmod(0o600)
+                os.replace(temp, path)
+
+
 def origin(text):
     text = text.strip().rstrip("/")
     url = urlsplit(text)
@@ -298,6 +330,46 @@ def run(args):
         status("Local only · http://localhost:8090")
         port.bind("<KeyRelease>", lambda e:status("Local only · http://localhost:" + port.get().strip()))
         hint(gateway, "This starts a separate user gateway. Closing setup stops it. For an existing system service, open Command Center instead.")
+    def providers():
+        popup = tk.Toplevel(window, bg=BG, padx=20, pady=16)
+        popup.title("AI providers")
+        popup.transient(window)
+        heading(popup, "AI providers")
+        hint(popup, "Choose a provider and its exact model ID. The gateway saves the key in a private local file. All gateways under this user share these settings.")
+        choice = ttk.Combobox(row(popup), values=AI_PROVIDERS, state="readonly", width=32)
+        choice.pack(side="left")
+        choice.current(0)
+        model = field(row(popup), "Model ID", width=44)
+        secret = field(row(popup), "API key", secret=True, width=44)
+        status_line = notice(popup)
+
+        def load(*_):
+            model.delete(0, "end")
+            secret.delete(0, "end")
+            saved, key = provider_files(choice.get())
+            if saved.is_file() and not saved.is_symlink() and saved.stat().st_size <= 128:
+                model.insert(0, saved.read_text())
+            status_line("Key saved · leave blank to keep it" if key.is_file() else "No key saved")
+
+        def save():
+            save_provider(choice.get(), model.get().strip(), secret.get().strip())
+            load()
+            status_line("Saved locally · reopen Ask Desqlo to select this model")
+
+        def forget():
+            if messagebox.askokcancel("Remove provider", "Remove the saved model and local API key for " + choice.get() + "?", parent=popup):
+                for path in provider_files(choice.get()):
+                    path.unlink(missing_ok=True)
+                load()
+
+        choice.bind("<<ComboboxSelected>>", load)
+        buttons = row(popup)
+        action(buttons, "Save provider", save, True)
+        action(buttons, "Remove provider", forget)
+        action(buttons, "Done", popup.destroy)
+        load()
+
+    action(row(gateway), "AI providers", providers)
     heading(gateway, "Pair a device")
     hint(gateway, "Create one code for each computer or workspace. Only someone you trust should see it.")
     name = field(row(gateway, (2, 14)), "Device name")
