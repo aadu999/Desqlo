@@ -168,6 +168,34 @@ DESQLO_REQUIRE_STEPUP=true \
 <p>On a Mac the bundled executable is <code>~/Applications/Desqlo Server.app/Contents/Resources/bin/desqlo-server</code>. Keep the executable path quoted if it contains spaces.</p>
 <ol start="3"><li>Route only the gateway hostname through your tunnel to the loopback listener. Keep the public documentation on its separate origin. Verify the certificate and sign in via HTTPS.</li><li>Start the local agent separately and join additional agents using the stable origin. Verify fingerprints again. Replacing a temporary tunnel hostname can break enrollments and require new browser pairing.</li></ol>
 <p>Read the <a href="https://github.com/aadu999/Desqlo#cloudflare-tunnel">tunnel configuration example</a> before exposing a gateway. A URL alone does not grant access.</p>
+<h3 id="cloud">Run Desqlo without Cloudflare</h3>
+<p>Put one Desqlo Server on a public Linux VM. Point a dedicated DNS record such as <code>access.example.org</code> at the VM. Each Mac or Ubuntu PC needs only the agent. Both the browser and the agents connect out to the same HTTPS endpoint. No inbound port or tunnel client is needed at home.</p>
+<pre><code>Browser ── HTTPS / WSS ──┐
+                         ├─ Caddy :443 ── 127.0.0.1:8090 ── Desqlo Server
+Agents  ── HTTPS / WSS ──┘                                  │
+                                                        SQLite</code></pre>
+<p>For a small pilot, start with Ubuntu 24.04 x86-64, 2 vCPUs, 2 GB RAM and 20 GB persistent SSD near your users. These are planning estimates. Measure concurrent streams and outbound traffic. A sustained 5 Mbit/s stream costs about 2.25 GB of outgoing data per hour before overhead. Start with one gateway process because connected agents and viewers share live in-memory state.</p>
+<ol><li>Allow public TCP 80 and 443 for Caddy. Restrict administrative access to your management network. Keep port 8090 on loopback. Use a dedicated VM and protect it like an administrator computer because it serves the browser application.</li>
+<li>For a new gateway, download the <a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0-rc.1/desqlo-server_0.4.0.rc.1-1.ubuntu24.04_amd64.deb">Ubuntu 24.04 AMD64 server package</a> and <a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0-rc.1/SHA256SUMS">checksums</a> into an empty directory. Stop if verification fails. Initialize the owner password in a private terminal.</li></ol>
+<pre><code>sha256sum --check --ignore-missing SHA256SUMS &amp;&amp; sudo apt install ./desqlo-server_0.4.0.rc.1-1.ubuntu24.04_amd64.deb
+sudo -u desqlo desqlo-server --db /var/lib/desqlo/desqlo.db init-admin</code></pre>
+<p>Set these values in <code>/etc/default/desqlo-server</code>. Replace the example domain everywhere.</p>
+<pre><code>DESQLO_RP_ID=access.example.org
+DESQLO_RP_ORIGIN=https://access.example.org
+DESQLO_REQUIRE_STEPUP=true</code></pre>
+<p>Install <a href="https://caddyserver.com/docs/install">Caddy</a>. Put this block in <code>/etc/caddy/Caddyfile</code>. Caddy handles <a href="https://caddyserver.com/docs/automatic-https">HTTPS</a> and <a href="https://caddyserver.com/docs/caddyfile/directives/reverse_proxy">WebSocket upgrades</a>.</p>
+<pre><code>access.example.org {
+    reverse_proxy 127.0.0.1:8090
+}</code></pre>
+<pre><code>sudo systemctl enable --now desqlo-server
+sudo systemctl restart desqlo-server
+sudo caddy validate --config /etc/caddy/Caddyfile &amp;&amp; sudo systemctl reload caddy
+curl -sS -o /dev/null -w '%{http_code}\n' https://access.example.org/api/devices</code></pre>
+<p>Expect 401 without a login. Verify the HTTPS certificate, sign in and register a security key to activate gateway step-up. Create one private enrollment token per PC on the server.</p>
+<pre><code>sudo -u desqlo desqlo-server --db /var/lib/desqlo/desqlo.db add-device --pair office-mac</code></pre>
+<p>Choose <a href="#join">Agent only</a> on the PC and enter the HTTPS address and token. Compare fingerprints. Follow <a href="#mfa">browser pairing</a> for control. The authenticator QR stays on the PC. Gateway login and device unlock are separate.</p>
+<p>For an existing workspace, schedule downtime, stop the old gateway and back up SQLite privately before migration. Preserve the database and service ownership. Skip new owner initialization. Keep the old gateway stopped, verify devices on the new endpoint and test restoring a backup. Changing hostnames requires updating agent URLs and may require fresh passkeys and browser pairing.</p>
+<p>To keep the entire gateway at home, use a separate reverse tunnel. A future Desqlo connector would need an authenticated outbound connection, a domain mapped to each gateway, TLS, revocation and traffic limits. The current agent relays Desqlo sessions only.</p>
 <figure><img loading="lazy" src="img/network.png" alt="Network diagnostics showing round-trip latency and upload queue"><figcaption>Use diagnostics to distinguish an unavailable host from a slow connection.</figcaption></figure>
 </section>
 <section id="health"><div class="kicker">12 / Operations</div><h2>Watch fleet health</h2>

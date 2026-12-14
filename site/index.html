@@ -10,13 +10,13 @@
 <script defer src="site.js"></script>
 </head>
 <body>
-<header><nav aria-label="Main"><a class="brand" href="./"><img src="favicon.svg" width="29" height="29" alt="">Desqlo</a><a href="#workflow">Features</a><a href="docs/">Docs</a><a class="repo" href="https://github.com/aadu999/Desqlo">GitHub ↗</a><a class="cta" href="#install">Install Desqlo</a></nav></header>
+<header><nav aria-label="Main"><a class="brand" href="./"><img src="favicon.svg" width="29" height="29" alt="">Desqlo</a><a href="#workflow">Features</a><a href="docs/">Docs</a><a class="repo" href="https://github.com/aadu999/Desqlo/releases">Releases ↗</a><a class="cta" href="#install">Install Desqlo</a></nav></header>
 <main>
 <section class="hero">
 <div><div class="tag">Self-hosted remote access</div>
 <h1>Your computers.<br>One <em>browser.</em></h1>
 <p>Open your desktop, run a coding task and check the result from anywhere. Your own gateway connects the machines.</p>
-<div class="actions"><a class="cta" href="#install">Get started <span>↓</span></a><a href="https://github.com/aadu999/Desqlo">View source ↗</a></div>
+<div class="actions"><a class="cta" href="#install">Get started <span>↓</span></a><a href="#downloads">Downloads ↓</a></div>
 </div>
 <div class="demo" aria-label="Interactive sample session">
 <div class="toolbar"><img src="favicon.svg" width="20" alt="">Command center<small>Interactive demo</small></div>
@@ -61,6 +61,20 @@
 <div class="command"><code>curl -fsSL https://raw.githubusercontent.com/aadu999/Desqlo/main/site/install.sh | sh</code><button id="copy">Copy</button></div>
 <div id="feedback" role="status"></div>
 <div class="guide-links"><a href="docs/#install">Installation guide →</a><a href="docs/#join">Join a gateway →</a><a href="docs/#mfa">Pair a browser →</a></div>
+<div id="downloads">
+<h3>Download v0.4.0-rc.1</h3>
+<p>This prerelease includes browser pairing and authenticator unlock. Choose a compressed archive below or open <a href="https://github.com/aadu999/Desqlo/releases">all releases</a> for stable builds and individual Debian packages.</p>
+<div class="guide-links">
+<a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0-rc.1/desqlo-0.4.0-rc.1-macos-aarch64.tar.gz">Mac · Apple silicon ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0-rc.1/desqlo-0.4.0-rc.1-macos-x86_64.tar.gz">Mac · Intel ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0-rc.1/desqlo-0.4.0-rc.1-linux-x86_64-ubuntu-22.04.tar.gz">Ubuntu 22.04 x86-64 ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0-rc.1/desqlo-0.4.0-rc.1-linux-x86_64-ubuntu-24.04.tar.gz">Ubuntu 24.04 x86-64 ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0-rc.1/desqlo-0.4.0-rc.1-linux-aarch64-ubuntu-24.04-arm.tar.gz">Ubuntu 24.04 ARM64 ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0-rc.1/desqlo-0.4.0-rc.1-linux-aarch64-rpi-arm64.tar.gz">Raspberry Pi ARM64 ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0-rc.1/desqlo-0.4.0-rc.1-linux-armv7-rpi-armv7.tar.gz">Raspberry Pi ARMv7 ↓</a>
+</div>
+<div class="guide-links"><a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0-rc.1/SHA256SUMS">SHA-256 checksums ↗</a><a href="docs/#cloud">Host your own gateway →</a><a href="https://github.com/aadu999/Desqlo">Source code ↗</a></div>
+</div>
 <details open><summary>macOS</summary>Intel and Apple silicon. Use Python 3.10+ with Tk 8.6 or install it through Homebrew. Approve screen recording locally when needed.</details>
 <details><summary>Ubuntu, Debian and Raspberry Pi</summary>Ubuntu 22.04 on x86-64 requires Xorg for desktop. Ubuntu 24.04 supports x86-64 and ARM64. Debian 12+ x86-64 and headless Raspberry Pi packages are experimental.</details>
 <details><summary>Phones, tablets and Windows</summary>Use your browser to open your gateway over HTTPS. The installer is for macOS and supported Linux hosts. Remote access requires a separately configured route to your gateway.</details>
