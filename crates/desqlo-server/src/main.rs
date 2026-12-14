@@ -30,6 +30,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             init_admin(&db, &username, &pw).await?;
             println!("Initialized admin user '{username}'.");
         }
+        Commands::ResetAdmin => {
+            let owner = db.get_primary_admin().await?.ok_or("no owner to reset")?;
+            let password = read_password_from_stdin(&owner.username)?;
+            if password.chars().count() < 12 || password.contains(['\r', '\n', '\0']) {
+                return Err("use at least 12 characters on one line".into());
+            }
+            init_admin(&db, &owner.username, &password).await?;
+            println!("Password rotated. Sign in again.");
+        }
         Commands::AddDevice { label, pair } => {
             let token = if pair {
                 let label = label.trim();

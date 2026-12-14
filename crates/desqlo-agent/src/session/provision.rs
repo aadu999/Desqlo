@@ -63,10 +63,8 @@ async fn run(
     sender: &SessionSender,
     deadline: OperatorDeadline,
 ) -> Result<()> {
-    let mut cmd = tokio::process::Command::new("python3");
-    cmd.arg("-I")
-        .arg(path)
-        .arg("--web-session")
+    let mut cmd = tokio::process::Command::new(path);
+    cmd.arg("--web-session")
         .env("DESQLO_SETUP_PROGRESS", "1")
         .current_dir("/")
         .stdin(Stdio::piped())

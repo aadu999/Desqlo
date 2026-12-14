@@ -26,6 +26,8 @@ pub enum Commands {
         #[arg(long)]
         password: Option<String>,
     },
+    /// Reset the existing local owner using a password supplied on stdin.
+    ResetAdmin,
     /// Create a single-use enrollment token for a new desktop agent.
     AddDevice {
         /// Human-readable label for the device (e.g. "workstation", "macbook").
