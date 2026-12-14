@@ -6,7 +6,7 @@ Desqlo is a self-hosted remote access & agentic computing platform written in Ru
 
 ## Guided installation
 
-The installer selects a prebuilt [0.4.0-rc.1 release](https://github.com/aadu999/Desqlo/releases/tag/v0.4.0-rc.1) by OS, CPU and desktop mode, then verifies its SHA-256. On macOS or Ubuntu 22.04+ use a regular terminal. Debian 12+ and Raspberry Pi OS builds are experimental. [Review the script](site/install.sh) before executing code from main.
+The installer selects a prebuilt [0.4.0-rc.2 release](https://github.com/aadu999/Desqlo/releases/tag/desktop-0.4.0-rc.2) by OS, CPU and desktop mode, then verifies its SHA-256. On macOS or Ubuntu 22.04+ use a regular terminal. Debian 12+ and Raspberry Pi OS builds are experimental. [Review the script](site/install.sh) before executing code from main.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/aadu999/Desqlo/main/site/install.sh | sh
@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/aadu999/Desqlo/main/site/install.sh
 
 **Already have a server?** Choose 2 for Agent only or 4 for a headless agent. Choose 1 or 3 for a new local pair. [Illustrated handbook](https://desqlo.pages.dev/docs/) · [Prerequisites, stop controls and restart](docs/guided-install.md) · [Host the landing page](docs/landing-page.md)
 
-**Desktop controls** — Choose 1 for a fresh desktop pair or 5 to add the [native Server panel](https://desqlo.pages.dev/docs/#server-panel) to a per-user installation. Select local, Quick Tunnel or named Cloudflare access. Start the Agent separately. Stop the personal gateway before using **Reset admin password**. A named hostname keeps browser pairing across connector exits.
+**Desktop controls** — Choose 1 for a fresh desktop pair or 5 to upgrade the [native desktop apps](https://desqlo.pages.dev/docs/#server-panel) to a per-user installation. Select local, Quick Tunnel or named Cloudflare access. Start the Agent separately. Stop the personal gateway before using **Reset admin password**. A named hostname keeps browser pairing across connector exits.
 
 ## Local setup
 
@@ -148,43 +148,13 @@ What the server *can* see: device metadata (label, hostname, OS, monitors, capab
 
 ## Graphical setup and pairing
 
-Use a [verified release archive](#verify-a-release) containing the wizard, or build both binaries from the same checkout. Install Python 3 with Tk and the optional `qrcode` package. On Ubuntu or Debian use `sudo apt install python3-tk python3-qrcode`. Open a terminal in the extracted folder and run
+Use the [guided installer](#guided-installation). Both apps are native Rust programs with AppKit or GTK 3 controls.
 
-```sh
-python3 scripts/setup_wizard.py
-```
+- **Server** manages the gateway, dashboard, Cloudflare, admin password and AI provider settings. Stop desktop sharing before using **Devices → Create pairing code**.
+- **Agent** handles enrollment and sharing. Compare the fingerprint in the browser, disconnect, then copy **Operator key**. Stop sharing before entering the code under **Browser MFA**. Compare the groups, scan the private QR locally and verify the six digits. Choose **Start with MFA**. In the same browser use **Unlock control** with a fresh code.
+- Use **Tools** for local scans and reviewed installs. **FreeHand** configures a launcher for separately reviewed tasks. Use separate accounts or VMs for isolation.
 
-On macOS, run `python3 scripts/install_macos.py` with Python and Tk 8.6 or newer. The installer copies the binaries, icons and setup scripts into **Desqlo Server**, **Desqlo Agent** and **Desqlo Command Center** in `~/Applications`. It uses the release's `bin/` or a checkout's `target/release/`. Use `--bin-dir PATH` to select another build. Keep the Python installation in place. Move existing Desqlo apps aside before reinstalling.
-
-Open Server or Agent in Finder for the corresponding setup page. Command Center opens `http://localhost:8090` in your browser. For a different port, use the Command Center button inside Server. For desktop sharing, grant Desqlo Agent Screen & System Audio Recording and Accessibility in System Settings → Privacy & Security, then reopen the app. The installer does not start sharing or install a login service.
-
-Drag the top bar to move the borderless window. Use Ctrl+1 for Server, Ctrl+2 for Agent and Ctrl+3 for Linux Workspaces. Add `--native-frame` for system window controls.
-
-1. **Server** starts the local console at `http://localhost:8090`. Set an admin password, sign in and register a security key. For an existing gateway run the wizard on the gateway machine with `--db /path/to/gateway.db` as the database owner. This mode only issues codes for the existing database.
-2. Enter a device name and create a pairing code. Keep the screen private. Each code grants one enrollment for five minutes. Generating a replacement or closing the window leaves the previous code valid until used or expired.
-3. On the destination, open **Agent**. Verify the gateway address independently. Use a trusted HTTPS origin for another machine. The local gateway only accepts loopback connections. Focus the token field, scan with a keyboard-style QR reader or paste the token privately, then confirm enrollment. The QR contains only the token. Anyone with it can race to enroll. Never send it to an online decoder or a chat.
-4. Compare the displayed fingerprint on first connection. **Detect local tools** previews supported launchers locally. Select the reporting checkbox before starting the agent to share those names. The agent refreshes discovery about once per minute. [Discovery limitations](docs/workers.md#find-agent-tools) apply.
-5. **Start view-only agent** shares the screen when capture is available. Close the window to stop the processes it launched. Existing services are independent. Stop any previous agent instance before using this mode.
-
-![Server setup and device pairing](docs/images/setup-server.png)
-
-![The host wizard with local launcher discovery and sharing turned off](docs/images/setup.png)
-
-Use `--bin-dir /trusted/bin` to choose the binary directory. By default the wizard checks the bundle, the checkout's release build, the quickstart install and PATH. Without the QR package, the private text token still works. For CLI automation use `desqlo-server add-device --pair LABEL` and supply the token on a private pipe to `desqlo-agent enroll --server https://gateway.example.org --token-stdin`. Run `desqlo-agent inspect` for a local JSON preview of build support and detected tools. It does not test capture permission.
-
-### Set up engineering tools and FreeHand
-
-**From the browser** select **Configure → Environment** on a verified machine. [Enable timed web provisioning](docs/engineering-tools.md#provision-from-the-browser) on the host first. Scan for missing tools, review a profile and apply the host-approved plan. Installation history stays on that machine.
-
-![Environment manager with sample tool recommendations](docs/images/web-environment.png)
-
-Open **Agent → Engineering tools**. Select a project for local recommendations, select a missing tool and choose **Review install**. The list includes Microsoft TokenEconomizer plugins for detected compatible clients. Use **Agent → Set up FreeHand** in a separate disposable VM to save its launcher and project folder for reviewed tasks.
-
-| Local scan and installer | FreeHand task settings |
-| --- | --- |
-| ![Engineering tools with a sample inventory](docs/images/engineering-tools.png) | ![FreeHand setup with sample paths](docs/images/freehand-setup.png) |
-
-[Supported tools, installation scope and verification](docs/engineering-tools.md)
+See the [illustrated guide](https://desqlo.pages.dev/docs/) for access controls and recovery.
 
 ### Persistent Linux workspaces
 
@@ -221,49 +191,9 @@ Tagged releases on [GitHub Releases](https://github.com/aadu999/Desqlo/releases)
 
 ### Ubuntu app launcher
 
-Press **Super** and search for **Desqlo** after installing. The Ubuntu 24.04 desktop agent and server packages together provide three entries. For Ubuntu 24.04 on Intel or AMD, download the matching v0.3.0 packages from [Releases](https://github.com/aadu999/Desqlo/releases/tag/v0.3.0), verify them, then run this from the download directory.
+The one-line installer creates **Desqlo Server** and **Desqlo Agent** in the app menu. Option 2 installs Agent alone. Use Ubuntu on Xorg for Ubuntu 22.04 x86-64. Ubuntu 24.04 also supports Wayland and ARM64.
 
-```bash
-sudo apt install python3-tk ./desqlo-agent_0.3.0-1.ubuntu24.04_amd64.deb ./desqlo-server_0.3.0-1.ubuntu24.04_amd64.deb
-```
-
-| Launcher | Package | Opens |
-| --- | --- | --- |
-| **Desqlo Agent** | Desktop agent | Graphical enrollment, engineering tools, FreeHand and view-only access |
-| **Desqlo Server** | Server | User-session gateway settings and pairing codes |
-| **Desqlo Command Center** | Desktop agent | Enrolled gateway in your browser, defaulting to `http://localhost:8090` |
-
-The server window starts a personal gateway using the quickstart database. Closing it stops the gateway it started. For an existing managed service, use **Command Center** and keep administering the service separately. If the agent service is already running, use the Agent icon's **Agent Service Status** action. Right-click for enrollment, logs and restart options.
-
-When upgrading from an older per-user archive, rerun its replacement's `install-desktop.sh` as your desktop user. A stale per-user desktop entry can take priority over a new system package. If the app grid has not refreshed, sign out and back in. Launch directly with `desqlo-agent-setup`, `desqlo-server-setup` or `desqlo-agent-launcher --console`. Building binaries with Cargo or running quickstart alone does not register entries. After a release build from source run `./packaging/linux/install-desktop.sh`.
-
-**Linux desktop clipboard and processes.** Install `xclip` on X11 or `wl-clipboard` on Wayland. The agent needs access to the graphical session and its display environment. On Debian and Ubuntu use `sudo apt install xclip wl-clipboard procps`. On other distributions install the corresponding packages providing `/usr/bin/xclip`, `/usr/bin/wl-copy`, `/usr/bin/wl-paste` and procps `ps`. Wayland clipboard access depends on compositor support. Use **Paste text** when native clipboard access is unavailable. Desktop shortcuts map to Ctrl+C and Ctrl+V on Linux. In command-line applications these shortcuts may interrupt a process or invoke another action. Use the Shell tab's own controls for terminals.
-
-**Agent (headless hosts):** `sudo apt install ./desqlo-agent-headless_*.deb`. It provides the same `desqlo-agent` command without PipeWire/desktop dependencies, and conflicts with `desqlo-agent`.
-
-**Tarball (per-user install):** Install Python 3 with Tk first. Extract the matching archive and run the installer without sudo. The archive installer includes graphical setup even when the agent only supports headless sessions.
-
-```bash
-tar xzf desqlo-<version>-linux-x86_64-ubuntu-24.04.tar.gz
-cd desqlo-<version>-linux-x86_64-ubuntu-24.04
-./install-desktop.sh              # ~/.local/bin + icons, menu entries; --system for /usr/local
-./install-desktop.sh --headless   # use the headless agent build
-./install-desktop.sh --uninstall
-```
-
-**Server:**
-
-```bash
-sudo apt install ./desqlo-server_*.deb      # creates the 'desqlo' system user and /var/lib/desqlo
-sudo systemctl edit desqlo-server           # set DESQLO_RP_ID / DESQLO_RP_ORIGIN (see below)
-sudo -u desqlo desqlo-server --db /var/lib/desqlo/desqlo.db init-admin
-sudo systemctl enable --now desqlo-server
-sudo -u desqlo desqlo-server --db /var/lib/desqlo/desqlo.db add-device laptop
-```
-
-The packaged unit (`/usr/lib/systemd/system/desqlo-server.service`) listens on `127.0.0.1:8090`, runs as the `desqlo` user with systemd sandboxing, and also reads `KEY=value` lines from `/etc/default/desqlo-server`. The tarball has the same unit in `share/desqlo/systemd/`.
-
-Packaging sources are in `packaging/linux/`. `make-dist.sh --build --deb` builds the same artifacts locally (requires `cargo install cargo-deb`; pass `--target <triple> --headless-only` for Raspberry Pi cross-builds), and `render-icons.sh` regenerates the PNG icons from the SVGs.
+For an offline installation verify the release archive, extract it in an empty directory, and run `sh install.sh 1` for both apps, `2` for Agent only or `5` for an upgrade. Create the admin in **Account** and enroll with **Devices** and **Enroll**. The online installer automates those steps.
 
 ## Install on Raspberry Pi
 
@@ -432,25 +362,13 @@ For an installed agent on PATH omit the environment variable. Choose 1280x720, 1
 
 **macOS desktop permissions**
 
-In the Finder launcher, use **Agent → Check Mac permissions**. Under *System Settings → Privacy & Security*, enable **Screen & System Audio Recording** and **Accessibility** for the Desqlo app you actually launched. Quit and reopen it after changing permissions. A terminal run uses the terminal’s identity. A standalone LaunchAgent can use the agent executable’s identity. If a locally signed build replaces an older copy, macOS may still list the previous identity. Check the installed app path before granting access again.
+In the Finder launcher, use **Agent → Permissions**. Under *System Settings → Privacy & Security*, enable **Screen & System Audio Recording** and **Accessibility** for the Desqlo app you actually launched. Quit and reopen it after changing permissions. A terminal run uses the terminal’s identity. A standalone LaunchAgent can use the agent executable’s identity. If a locally signed build replaces an older copy, macOS may still list the previous identity. Check the installed app path before granting access again.
 
 The desktop backend requires both permissions. Background retries check silently. If the browser shows Shell and Files but Desktop is missing, check these permissions first. If the badge says **View only**, disconnect and choose **Unlock control** with a fresh authenticator code. The code used to set up the authenticator cannot be reused.
 
 **Task and Configure controls on the Mac**
 
-MFA unlocks capabilities configured on the host. To opt into reviewed tasks, start the launcher with a project directory, trusted executable directories outside that project and a list of allowed tools. For example, if Codex is installed in `~/.local/bin` and the project is `~/Projects/example`, quit any previous launcher and run
-
-```sh
-app="$HOME/Applications/Desqlo Agent.app"
-open -n --env "DESQLO_AGENT_WORKSPACE=$HOME/Projects/example" \
-  --env "DESQLO_AGENT_BIN_DIR=$HOME/.local/bin" \
-  --env "DESQLO_AGENT_ALLOW=codex" \
-  --env "DESQLO_TOOL_SETUP=$app/Contents/Resources/tool_setup.py" "$app"
-```
-
-Choose **Start with MFA** and unlock from the paired browser. The example enables tool inventory and a Codex task workspace for this launch. Select **Encrypted Aether** for private tool discovery. Additional trusted directories can be supplied through `DESQLO_AGENT_BIN_DIRS` as a colon-separated list. The Configure panel only offers installs explicitly allowed through `DESQLO_TOOL_ALLOW`. Keep the launcher open during the session.
-
-**Headless Linux hosts:** use the `--no-default-features` build or `run --headless`. `systemd --user` services only run while you are logged in unless lingering is enabled (`loginctl enable-linger $USER`).
+In Agent → Session, enter the absolute project folder, trusted tool directories and comma-separated lists of agents and installs. Start with MFA. Leave lists empty to disable task launches and installs.
 
 ## Cloudflare Tunnel
 
@@ -488,15 +406,7 @@ desqlo-agent enroll --server https://dv.adarsh.one --token DESQLO_ENROLL_...
 
 ### Quick tunnel with browser MFA for testing
 
-For an installed macOS or Linux desktop pair (installer option 1), stop the pair and install cloudflared. Review [the helper](site/cloudflare-test.py) and run as the signed-in desktop user.
-
-```sh
-curl -fsSL https://desqlo.pages.dev/cloudflare-test.py | python3 -I -B -
-```
-
-Type **SHARE** to expose the gateway. Enter **v** for view-only verification. Copy the browser pairing code after disconnecting, then **s** to stop capture before local QR setup. Enter **m** and unlock with a fresh code for full operator access as the agent user. OS permissions and host task policies apply. See the [illustrated guide](https://desqlo.pages.dev/docs/#quick-tunnel).
-
-Use **r** to restart the gateway under this script without replacing the tunnel. **q** closes the test. Each new Quick Tunnel changes the hostname. Use a named tunnel for existing passkeys or persistent browser pairing. Never replace an active pairing just to try the script.
+Choose local installer option 1 and Quick Tunnel. In Server → Cloudflare, leave both fields blank and confirm Start tunnel. [Pair the browser](https://desqlo.pages.dev/docs/#mfa) at that exact URL. Stop tunnel pauses forwarding while the connector lives. End test or quitting releases the URL. Use a named tunnel for persistent access.
 
 ## YubiKey enrollment and step-up
 

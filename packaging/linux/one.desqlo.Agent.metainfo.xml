@@ -37,7 +37,7 @@
   </keywords>
   <provides>
     <binary>desqlo-agent</binary>
-    <binary>desqlo-agent-launcher</binary>
+    <binary>desqlo-agent-setup</binary>
   </provides>
   <requires>
     <internet>always</internet>

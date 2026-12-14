@@ -67,25 +67,14 @@ WebSocket so it can be reached from a browser (desktop view and control, shell, 
 end-to-end encrypted. Includes a desktop launcher for enrollment and service control."""
 section = "net"
 priority = "optional"
-depends = "$auto, python3-tk"
+depends = "$auto, libgtk-3-0"
 recommends = "xdg-desktop-portal, xdg-utils, libnotify-bin, procps, xclip, wl-clipboard"
-suggests = "zenity, python3-qrcode"
+suggests = "zenity"
 assets = [
-    ["../../packaging/linux/desqlo-setup", "usr/bin/desqlo-agent-setup", "755"],
-    ["../../scripts/quickstart.py", "usr/lib/desqlo-agent-ui/", "644"],
-    ["../../scripts/setup_wizard.py", "usr/lib/desqlo-agent-ui/", "644"],
-    ["../../scripts/setup_ui.py", "usr/lib/desqlo-agent-ui/", "644"],
-    ["../../scripts/workspaces.py", "usr/lib/desqlo-agent-ui/", "644"],
-    ["../../scripts/freehand_task.py", "usr/lib/desqlo-agent-ui/", "644"],
-    ["../../scripts/tool_setup.py", "usr/lib/desqlo-agent-ui/", "644"],
-    ["../../scripts/virtual-desktop.sh", "usr/lib/desqlo-agent-ui/", "755"],
-    ["../../packaging/linux/icons/hicolor/**/desqlo-console.*", "usr/share/icons/hicolor/", "644"],
+    ["../../target/native/desqlo-desktop", "usr/bin/desqlo-agent-setup", "755"],
+    ["../../scripts/virtual-desktop.sh", "usr/bin/desqlo-virtual-desktop", "755"],
     ["target/release/desqlo-agent", "usr/bin/", "755"],
-    ["../../scripts/tool_setup.py", "usr/bin/desqlo-tools", "755"],
-    ["../../scripts/freehand_task.py", "usr/bin/desqlo-freehand", "755"],
-    ["../../packaging/linux/desqlo-agent-launcher", "usr/bin/", "755"],
     ["../../packaging/linux/one.desqlo.Agent.desktop", "usr/share/applications/", "644"],
-    ["../../packaging/linux/one.desqlo.Console.desktop", "usr/share/applications/", "644"],
     ["../../packaging/linux/one.desqlo.Agent.metainfo.xml", "usr/share/metainfo/", "644"],
     ["../../packaging/linux/icons/hicolor/**/desqlo.*", "usr/share/icons/hicolor/", "644"],
     ["../../README.md", "usr/share/doc/desqlo-agent/README.md", "644"],

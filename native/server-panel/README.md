@@ -1,32 +1,17 @@
-# Native Server panel
+# Desqlo desktop
 
-Rust supervises the Rust gateway and Cloudflare connector. The local widgets use AppKit on macOS and GTK 3 on Linux. The panel has no web management endpoint. Python runs on demand for the RC1-compatible offline password reset and advanced setup. The Agent has its own independent launcher.
+One Rust controller implements the Server and Agent roles. AppKit and GTK 3 render the controls defined in forms.h. The installer selects the role through the Mac bundle name or Linux executable name. No local management port is exposed. Use a private test HOME for all checks.
 
-## Build
-
-Use Rust 1.90 or later, a C toolchain and the system UI SDK. Run from the repository root.
+Run from the repository with a current stable Rust toolchain. Install the Apple SDK or Linux GCC, pkg-config and libgtk-3-dev. Set TARGETS to the desired Rust triples, separated by spaces. On Linux cross compilation also requires matching GCC and libraries.
 
 ```sh
-# macOS with Xcode command line tools
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
+cargo fmt --manifest-path native/server-panel/Cargo.toml --check
+cargo test --locked --manifest-path native/server-panel/Cargo.toml
 native/server-panel/build.sh
-
-# Ubuntu with libgtk-3-dev, pkg-config and build-essential
-ARCHS="$(uname -m)" native/server-panel/build.sh
+cargo build --locked -p desqlo-server
+CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" python3 native/server-panel/verify.py target/debug/desqlo-server
 ```
 
-The output directory is `target/panel`. Each prebuilt artifact is named for its Rust target. For Linux ARM64 use a native host or install the target Rust standard library, cross GCC, libc headers and target GTK 3 runtime. The Linux binaries require glibc 2.34 or later. The toolchain signs Mac panel executables locally. The installer checks SHA-256 before staging and ad-hoc signing only the Server app.
+The last command is an engineering fixture. It uses a temporary database, a simulated connector and an isolated loopback port. Neither application ships a Python runtime or script.
 
-## Verification
-
-```sh
-python3 native/server-panel/verify.py /absolute/path/to/desqlo-server
-```
-
-This builds Rust tests and uses a temporary home, synthetic password and session, an isolated loopback port and a stub cloudflared. It checks password rotation, sign-out, rejection of invalid hosts, open stream shutdown, pause, resume and both restart paths. Check the platform widgets separately on the matching desktop. Run the repository integration gates before publishing the four platform binaries and SHA256SUMS. Update the installer pins only for an immutable release.
-
-## Ownership and pairing
-
-The panel checks the per-user quickstart database and launcher lock. It signals only its own children. A gateway launched by a different supervisor must be managed there. The loopback route closes established streams and rejects new connections while Quick sharing is paused. The connector stays alive. Restarting a named connector uses a generated single-host ingress and the owner’s existing private credential file. An unexpected connector exit can invalidate a Quick URL. Never copy a browser key or MFA seed to another origin.
-
-Reset requires the server stopped. The installed gateway hashes the new password in a temporary private database. A transaction updates the existing sole owner and invalidates all sessions without modifying passkeys or device records. Keep filesystem access restricted to the owning account.
+Use packaging/native/bundle.sh with an engine directory, platform ID and output directory. Check the new archives before updating the SHA-256 pins in site/install.sh. See [the installation guide](../../docs/guided-install.md).

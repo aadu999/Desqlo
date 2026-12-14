@@ -1,30 +1,89 @@
 use super::*;
-use std::ffi::{CStr, CString, c_char};
-type Action = (i32, String, String);
+use std::ffi::{CStr, CString, c_char, c_void};
+type Action = (i32, Vec<String>);
+enum Event {
+    Status([String; 3]),
+    Qr(String, String, bool),
+}
 struct Bridge {
     send: mpsc::Sender<Action>,
-    receive: mpsc::Receiver<[String; 3]>,
+    receive: mpsc::Receiver<Event>,
 }
-
-// All widget calls and callbacks run on the main thread. The worker owns
-// subprocesses and never receives a native pointer.
 unsafe extern "C" {
-    fn show_panel(data: *mut std::ffi::c_void, host: *const c_char, id: *const c_char);
+    fn show_panel(
+        ctx: *mut c_void,
+        agent: i32,
+        host: *const c_char,
+        id: *const c_char,
+        port: *const c_char,
+    );
     fn update_panel(status: *const c_char, url: *const c_char, detail: *const c_char);
+    fn show_qr(
+        value: *const c_char,
+        description: *const c_char,
+        pixels: *const u8,
+        size: i32,
+        verify: i32,
+    );
+}
+fn string(s: &str) -> CString {
+    CString::new(s).unwrap_or_default()
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn perform(data: *mut Bridge, action: i32, a: *const c_char, b: *const c_char) {
-    let text = |p| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
-    let _ = unsafe { &*data }.send.send((action, text(a), text(b)));
+unsafe extern "C" fn perform(data: *mut Bridge, n: i32, values: *const *const c_char) {
+    let f = unsafe { std::slice::from_raw_parts(values, 5) }
+        .iter()
+        .map(|p| unsafe { CStr::from_ptr(*p) }.to_string_lossy().into_owned())
+        .collect();
+    let _ = unsafe { &*data }.send.send((n, f));
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn refresh(data: *mut Bridge) {
-    for state in unsafe { &*data }.receive.try_iter() {
-        let [status, url, message] = state.map(|s| CString::new(s).unwrap_or_default());
-        unsafe { update_panel(status.as_ptr(), url.as_ptr(), message.as_ptr()) };
+    for event in unsafe { &*data }.receive.try_iter() {
+        match event {
+            Event::Status([s, u, d]) => unsafe {
+                update_panel(
+                    string(&s).as_ptr(),
+                    string(&u).as_ptr(),
+                    string(&d).as_ptr(),
+                )
+            },
+            Event::Qr(value, desc, verify) => {
+                let Ok(code) = qrcode::QrCode::new(value.as_bytes()) else {
+                    continue;
+                };
+                let size = code.width() + 8;
+                let mut pixels = vec![255u8; size * size];
+                for y in 0..code.width() {
+                    for x in 0..code.width() {
+                        if code[(x, y)] == qrcode::Color::Dark {
+                            pixels[(y + 4) * size + x + 4] = 0;
+                        }
+                    }
+                }
+                unsafe {
+                    show_qr(
+                        string(&value).as_ptr(),
+                        string(&desc).as_ptr(),
+                        pixels.as_ptr(),
+                        size as i32,
+                        verify as i32,
+                    );
+                }
+            }
+        }
     }
 }
-pub fn run(mut panel: Panel) {
+pub fn run(panel: Panel) {
+    let agent = panel
+        .exe
+        .file_name()
+        .is_some_and(|v| v == "desqlo-agent-setup")
+        || panel
+            .exe
+            .ancestors()
+            .any(|p| p.file_name().is_some_and(|v| v == "Desqlo Agent.app"))
+        || env::args().any(|a| a == "--agent" || a == "--setup");
     let path = panel.folder.join("named-tunnel");
     let cfg = if private(&path, false) {
         fs::read_to_string(path).unwrap_or_default()
@@ -34,73 +93,124 @@ pub fn run(mut panel: Panel) {
     let args: Vec<_> = env::args().skip(1).collect();
     let cfg = match args.as_slice() {
         [mode] if mode == "--quick" => String::new(),
-        [mode, host, id] if mode == "--named" && named(host, id) => format!("{host}\n{id}"),
+        [mode, h, id] if mode == "--named" && named(h, id) => format!("{h}\n{id}"),
         _ => cfg,
     };
-    let mut lines = cfg.lines();
+    let mut fields = cfg.lines();
     let (host, id) = (
-        lines.next().unwrap_or_default(),
-        lines.next().unwrap_or_default(),
+        fields.next().unwrap_or_default(),
+        fields.next().unwrap_or_default(),
     );
     let (host, id) = if named(host, id) {
         (host, id)
     } else {
         ("", "")
     };
+    let port = panel.port.to_string();
     let (send, rx) = mpsc::channel::<Action>();
     let (tx, receive) = mpsc::channel();
     let mut bridge = Bridge { send, receive };
-    if args == ["--local"] {
-        let _ = bridge.send.send((1, String::new(), String::new()));
+    if args == ["--local"] && !agent {
+        let _ = bridge
+            .send
+            .send((1, vec![port.clone(), String::new(), String::new()]));
     }
-    if args
-        .first()
-        .is_some_and(|m| m == "--quick" || m == "--named")
-    {
-        panel.message="Select Start tunnel to confirm HTTPS sharing. Open Agent separately to share the desktop.".into();
-    }
-    let host = CString::new(host).unwrap();
-    let id = CString::new(id).unwrap();
     let worker = thread::spawn(move || {
-        let mut last = panel.snapshot();
-        let _ = tx.send(last.clone());
+        let mut app = desktop::App::new(panel, agent);
+        if agent {
+            app.panel.message =
+                "Use View only for your first connection. Stop sharing before pairing a browser."
+                    .into();
+        } else if args
+            .first()
+            .is_some_and(|m| m == "--quick" || m == "--named")
+        {
+            app.panel.message =
+                "Open Cloudflare and select Start tunnel to confirm public sharing.".into();
+        }
+        let mut last = app.snapshot();
+        let _ = tx.send(Event::Status(last.clone()));
         loop {
-            panel.tick();
-            let state = panel.snapshot();
-            if last != state {
-                last = state.clone();
-                let _ = tx.send(state);
+            app.tick();
+            let state = app.snapshot();
+            if state != last {
+                last = state;
+                let _ = tx.send(Event::Status(last.clone()));
             }
-            match rx.recv_timeout(Duration::from_millis(if panel.tunnel.is_some() {
+            match rx.recv_timeout(Duration::from_millis(if app.panel.tunnel.is_some() {
                 15
             } else {
                 350
             })) {
-                Ok((n, a, b)) => {
-                    if n == 0 {
-                        break;
-                    }
-                    let _ = tx.send([last[0].clone(), last[1].clone(), "Working…".into()]);
-                    panel.message = match panel.action(n, &a, &b) {
-                        Ok(msg) => msg.into(),
-                        Err(e) => e,
+                Ok((0, _)) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Ok((n, values)) => {
+                    let _ = tx.send(Event::Status([
+                        last[0].clone(),
+                        last[1].clone(),
+                        "Working…".into(),
+                    ]));
+                    let outcome = app.act(n, &values);
+                    let name = match n {
+                        1 => "Start gateway",
+                        2 => "Stop gateway",
+                        3 => "Start tunnel",
+                        4 => "Stop tunnel",
+                        5 => "Restart tunnel",
+                        6 => "End test",
+                        7 => "Reset password",
+                        8 => "Dashboard",
+                        9 => "Create account",
+                        10 => "Issue pairing code",
+                        11..=13 => "Provider settings",
+                        20 => "Enroll agent",
+                        21 => "Fingerprint",
+                        22 => "View only",
+                        23 => "Start with MFA",
+                        24 => "Stop sharing",
+                        25..=28 => "Browser pairing",
+                        29 => "Stop login service",
+                        30..=36 => "Engineering tools",
+                        40..=43 => "Workspace",
+                        _ => "Activity",
                     };
-                    last = panel.snapshot();
-                    let _ = tx.send(last.clone());
+                    if n != 19 {
+                        let mut tm = unsafe { std::mem::zeroed::<libc::tm>() };
+                        unsafe {
+                            libc::localtime_r(&(now() as libc::time_t), &mut tm);
+                        }
+                        app.events.insert(
+                            0,
+                            format!(
+                                "{:02}:{:02}:{:02}   {name}   ·   {}",
+                                tm.tm_hour,
+                                tm.tm_min,
+                                tm.tm_sec,
+                                if outcome.is_ok() { "OK" } else { "Failed" }
+                            ),
+                        );
+                        app.events.truncate(80);
+                    }
+                    app.panel.message = outcome.unwrap_or_else(|e| format!("Unavailable · {e}"));
+                    last = app.snapshot();
+                    let _ = tx.send(Event::Status(last.clone()));
+                    if let Some((value, desc, verify)) = app.qr.take() {
+                        let _ = tx.send(Event::Qr(value, desc, verify));
+                    }
                 }
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
         }
-        panel.halt();
+        app.panel.halt();
     });
     unsafe {
         show_panel(
             (&mut bridge as *mut Bridge).cast(),
-            host.as_ptr(),
-            id.as_ptr(),
+            agent as i32,
+            string(host).as_ptr(),
+            string(id).as_ptr(),
+            string(&port).as_ptr(),
         );
     }
-    let _ = bridge.send.send((0, String::new(), String::new()));
+    let _ = bridge.send.send((0, vec![]));
     let _ = worker.join();
 }

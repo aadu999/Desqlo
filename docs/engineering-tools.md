@@ -1,6 +1,6 @@
 # Set up a development machine
 
-Open **Agent → Engineering tools** in the setup wizard. The Linux desktop package also provides a right-click action on Desqlo Agent and the command `desqlo-agent-launcher --tools`. From a checkout or release archive run `python3 scripts/tool_setup.py`. Use Python 3.10+ with Tk on Linux or macOS.
+Open **Agent → Tools**. Select Rescan, enter tool names separated by commas and review the plan before applying changes.
 
 The local scan checks executable names on absolute PATH entries and in `~/.local/bin`. **Choose project** checks for known file names in that folder only. Python projects suggest uv and Ruff, JavaScript projects npm and Prettier, TypeScript projects npm and TypeScript, Rust projects Cargo, and Dockerfiles Docker. The scan runs no detected program and sends no inventory to the gateway. **Detected** says nothing about version, authentication or compatibility.
 
@@ -12,7 +12,7 @@ On the device card, select **Configure** after verifying the host fingerprint. Y
 
 ### Enable on one host
 
-Update both the agent and gateway. Use a non-root development account, Python 3.10+ and a trusted PATH. Keep the helper and its directory outside the project and protected from changes by untrusted users. [Pin the browser](aether-guard.md#restrict-a-window-to-one-browser) first. The Linux desktop installer provides `desqlo-tools` alongside the agent. For a checkout set `DESQLO_TOOL_SETUP` to the absolute path of `scripts/tool_setup.py`.
+Use a regular development account and trusted tool directories outside writable projects. In **Agent → Session**, set the project folder and allowed installs, then start with MFA. For the CLI use the native launcher as the helper.
 
 The following foreground example grants ten minutes of operator access. Choose the smallest useful list for your machine.
 
@@ -20,7 +20,7 @@ The following foreground example grants ten minutes of operator access. Choose t
 DESQLO_HOST_PROFILE=trusted-operator \
 DESQLO_OPERATOR_KEY_FILE=/etc/desqlo/operator.json \
 DESQLO_OPERATOR_UNTIL="$(( $(date +%s) + 600 ))" \
-DESQLO_TOOL_SETUP="$HOME/.local/bin/desqlo-tools" \
+DESQLO_TOOL_SETUP="$HOME/.local/bin/desqlo-agent-setup" \
 DESQLO_AGENT_WORKSPACE=/srv/projects/example \
 DESQLO_TOOL_ALLOW=codex,opencode,ruff,prettier,typescript,token/codex \
 desqlo-agent run --headless
@@ -76,7 +76,7 @@ The installer offers a separate plugin row for each detected client. It checks o
 
 In a separate disposable VM, install FreeHand using **Engineering tools**, then run `freehand login` in that VM. Keep production credentials, the gateway database and delegate tokens outside it. FreeHand can run commands as its user. Neither folder selection nor the adapter creates a sandbox.
 
-1. Open **Agent → Set up FreeHand**, the Linux desktop action, or `python3 scripts/freehand_task.py --setup`. No enrollment is required.
+1. Open **Agent → FreeHand**. No enrollment is required.
 2. Verify the detected executable or browse for it. Choose a clean project copy and **Save settings**. Only these paths are saved in `~/.config/desqlo-freehand/profile.json`. **Forget settings** removes the profile.
 3. Follow the [delegation guide](delegation.md) to transfer a claimed JSON task. **Choose task** and **Copy command** prepare a review command for the VM terminal. With an installed desktop package you can also run `desqlo-freehand --configured /inbox/task.json`.
 4. Review the actual bundle, project and executable in the terminal. Enter the full task ID only if they match your request. No task starts on save. Model access may incur costs. Review results before reporting them separately.

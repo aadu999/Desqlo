@@ -1,37 +1,29 @@
-# Guided Desqlo setup
+# Install and upgrade Desqlo
 
-Run as your regular user on the computer you want to add. The [installer](../site/install.sh) retrieves prebuilt packages from [v0.4.0-rc.1](https://github.com/aadu999/Desqlo/releases/tag/v0.4.0-rc.1). Review it before executing code from main. See the [illustrated handbook](https://desqlo.pages.dev/docs/) for screenshots.
+Run as the desktop user. [Review the installer](../site/install.sh) or [see the illustrated handbook](https://desqlo.pages.dev/docs/).
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/aadu999/Desqlo/main/site/install.sh | sh
 ```
 
-Press Enter at the first prompt to cancel. The script determines the platform, architecture and display mode. It verifies the checksum list against a pinned SHA-256, then validates the selected archive before unpacking. Unsupported combinations stop without a source build. Only Linux runtime package installation uses sudo.
-
-| Host | Requirements |
-| --- | --- |
-| macOS | Intel or Apple silicon. Python 3.10+ with Tk 8.6, optionally installed via Homebrew. Use option 5 to upgrade only the Server launcher. Keep Python installed. |
-| Ubuntu 22.04+ | curl, Python 3.10+, APT and sudo. Use Xorg on 22.04 or choose headless. See [Ubuntu notes](ubuntu.md). |
-| Debian 12+ or Raspberry Pi OS | Experimental. Use Xorg on Debian x86-64. Select headless on ARM64 or ARMv7 Pi OS. |
-| Phone, tablet, Windows | Open an existing gateway in a browser. These devices do not use this host installer. |
+The installer selects a prebuilt release and checks its SHA-256 before extraction. The desktop uses native AppKit on Intel and Apple silicon Macs and GTK 3 on Linux. Ubuntu 22.04 x86-64 requires Xorg. Ubuntu 24.04 supports x86-64 and ARM64, including Wayland with portal consent. Debian 12+ x86-64 and Raspberry Pi OS headless builds are experimental. Linux desktop installation uses sudo for APT packages.
 
 ## Choose one mode
 
-1. **Local pair** installs Server, Agent and Command Center. Enter a device name and set a new hidden admin password of at least 12 characters when prompted. The installer pairs this computer using a single-use code without displaying it. The gateway listens on loopback. On macOS grant screen recording locally to share the desktop. On Wayland respond to the portal when prompted.
-2. **Join an existing gateway** installs only the agent and its tools, then opens Agent. Generate a fresh pairing code on the original gateway. Enter the trusted HTTPS address and code in Agent, confirm the address and start view-only. No second gateway is started.
-3. **Headless pair** uses the local pairing flow without desktop capture. Use this for SSH sessions or a machine without a monitor.
-4. **Headless agent only** joins an existing HTTPS gateway and starts an observer without desktop capture.
-
-5. **Upgrade Server controls only** installs the [native panel](../native/server-panel/README.md) on a per-user desktop installation. Existing device identities and the Agent stay in place.
-
-Desktop modes 1 and 5 offer local access, Quick Tunnel or named Cloudflare Tunnel. When needed, approve installation of a verified user-local cloudflared. Confirm **Start tunnel** in Server, then open Agent separately and start view-only. Use **Advanced setup** for issuing a pairing code. For a headless pair leave the installer terminal open. [Illustrated steps](https://desqlo.pages.dev/docs/#server-panel)
+| Choice | What happens |
+| --- | --- |
+| 1 | Install Server and Agent. Choose local access, Quick Tunnel or an existing named tunnel. Enter a device name and confirm an admin password of at least 12 characters. The installer pairs this computer locally. |
+| 2 | Install Agent only. On the original Server stop screen sharing and use Devices to issue a one-time code. On the new computer open Enroll and enter the exact trusted gateway and code. |
+| 3 | Start a headless gateway and observer on loopback. Keep this terminal open. Ctrl+C stops the pair. |
+| 4 | Join an HTTPS gateway as a headless observer with a one-time code. |
+| 5 | Upgrade installed desktop apps without re-enrolling, restarting services or opening a tunnel. Old program files go under `~/.local/share/desqlo/backups`. |
 
 ## Stop, restart and password reset
 
-**Stop tunnel** blocks forwarding and closes active streams. Quick mode keeps its connector alive to reserve the temporary URL. **Restart tunnel** resumes sharing at the same URL. Ending the test, closing Server or losing the connector releases a Quick URL. Use a named tunnel for persistence across reboots. Provide the hostname and tunnel UUID with local credentials in `~/.cloudflared/<UUID>.json` and configure DNS beforehand.
+Open Server from Applications or the Linux app menu. Start the gateway and open the dashboard. For public access confirm **Start tunnel** under Cloudflare. In Agent choose **View only**. Compare the fingerprint before trusting the device. Stop sharing before pairing a browser. Paste the public browser code into **Browser MFA**, compare the groups, scan the private QR locally, verify the digits and choose **Start with MFA**. Unlock using a fresh code in the paired browser.
 
-To recover the admin account, stop the personal gateway, choose **Reset admin password** on that computer and confirm the new password twice. This signs out all sessions and preserves enrollment, passkeys and MFA pairing. Restart sharing and unlock again. The panel controls only processes it launches. Leave an existing Quick Tunnel under its original supervisor if retaining that URL is essential.
+**Stop agent** disconnects the desktop. **Stop server** stops the personal gateway. Use **Account → Reset admin password** while stopped. Reset signs out browsers and retains the device identity and browser MFA record. It does not reset an independently managed system service.
 
-To restart a desktop pair, start Server and Agent separately in the installed apps. Headless users can run the installed server against the existing database and start the agent with `run --headless`. See [maintenance](https://desqlo.pages.dev/docs/#stop). For an explicit developer build, use the [manual source guide](ubuntu.md#first-installation-from-current-main).
+Quick Tunnel URLs last only for the lifetime of their cloudflared process. **Stop tunnel** pauses Quick forwarding, **Restart tunnel** resumes under the same connector, and **End test** or quitting Server releases the URL. Keep an existing supervisor running during upgrade. A new Server window cannot adopt a different process. For persistence across exits use a named tunnel with existing DNS and private credentials under `~/.cloudflared/<uuid>.json`.
 
-The top controls cover the updated personal launchers and supervisors. For older or directly launched binaries use Ctrl+C in their original terminal. For a managed Ubuntu installation use the app icon’s service actions, `systemctl --user stop desqlo-agent.service` or `sudo systemctl stop desqlo-server.service`. For the macOS login service choose **Stop login agent** in Agent. Service stops leave the next login or boot policy intact.
+When making an offline backup, stop the services and save the complete quickstart directory (including SQLite sidecars), the operator directory and the Agent config. Never publish those files. Mac builds are ad-hoc signed. Review Screen Recording and Accessibility for the new Agent identity if prompted.

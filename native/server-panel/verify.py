@@ -32,9 +32,9 @@ with tempfile.TemporaryDirectory() as base:
         original = conn.execute("SELECT id,password_hash FROM admin_users").fetchone()
         conn.execute("INSERT INTO sessions (id,user_id,created_at,expires_at) VALUES ('test',?,1,9999999999)", (original[0],))
     conn.close()
-    tests = home / "tests"
-    sp.run(["rustc","--edition=2024","--test",Path(__file__).with_name("main.rs"),"-o",tests],check=True)
-    sp.run([tests,"--include-ignored"],env=env,check=True,timeout=90)
+    for key in ("CARGO_HOME", "RUSTUP_HOME"):
+        env[key] = os.environ[key]
+    sp.run(["cargo","test","--locked","--manifest-path",Path(__file__).with_name("Cargo.toml"),"--","--include-ignored"],env=env,check=True,timeout=180)
     with sqlite3.connect(db) as conn:
         current = conn.execute("SELECT id,password_hash FROM admin_users").fetchone()
         assert current[0] == original[0] and current[1] != original[1]

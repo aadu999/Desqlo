@@ -30,7 +30,7 @@ if [ "$desktop" = yes ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
     echo "Open a graphical terminal or use --headless." >&2
     exit 2
 fi
-packages="ca-certificates build-essential pkg-config cmake clang libclang-dev python3-tk python3-qrcode procps"
+packages="ca-certificates build-essential pkg-config cmake clang libclang-dev libgtk-3-dev procps"
 if [ "$desktop" = yes ]; then
     packages="$packages libxkbcommon-dev libdbus-1-dev xclip"
     if [ "$VERSION_ID" != 22.04 ]; then

@@ -40,17 +40,9 @@ Ships a hardened systemd unit (not enabled by default) running as the `desqlo` u
 section = "net"
 priority = "optional"
 depends = "$auto"
-recommends = "python3-tk"
-suggests = "python3-qrcode"
 maintainer-scripts = "../../packaging/linux/deb/server/"
 assets = [
-    ["../../packaging/linux/desqlo-setup", "usr/bin/desqlo-server-setup", "755"],
-    ["../../scripts/quickstart.py", "usr/lib/desqlo-server-ui/", "644"],
-    ["../../scripts/setup_wizard.py", "usr/lib/desqlo-server-ui/", "644"],
-    ["../../scripts/setup_ui.py", "usr/lib/desqlo-server-ui/", "644"],
-    ["../../scripts/workspaces.py", "usr/lib/desqlo-server-ui/", "644"],
-    ["../../scripts/freehand_task.py", "usr/lib/desqlo-server-ui/", "644"],
-    ["../../scripts/tool_setup.py", "usr/lib/desqlo-server-ui/", "644"],
+    ["../../target/native/desqlo-desktop", "usr/bin/desqlo-server-setup", "755"],
     ["../../packaging/linux/one.desqlo.Server.desktop", "usr/share/applications/", "644"],
     ["../../packaging/linux/icons/hicolor/**/desqlo-server.*", "usr/share/icons/hicolor/", "644"],
     ["target/release/desqlo-server", "usr/bin/", "755"],

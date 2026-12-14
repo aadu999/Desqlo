@@ -57,26 +57,26 @@
 </section>
 <section id="install">
 <div class="tag">Install Desqlo</div><h2>Start with one computer.</h2>
-<p>Run this as your regular user. The <a href="install.sh">installer</a> selects a prebuilt <a href="https://github.com/aadu999/Desqlo/releases/tag/v0.4.0-rc.1">0.4.0-rc.1</a> package for your OS and CPU, checks its SHA-256 and asks before installation. Already running a gateway? Choose <b>2</b> for Agent only.</p>
+<p>Run this as your regular user. The <a href="install.sh">installer</a> selects a prebuilt <a href="https://github.com/aadu999/Desqlo/releases/tag/desktop-0.4.0-rc.2">0.4.0-rc.2</a> package for your OS and CPU, verifies its SHA-256 and installs under your account. Already running a gateway? Choose <b>2</b> for Agent only.</p>
 <div class="command"><code>curl -fsSL https://raw.githubusercontent.com/aadu999/Desqlo/main/site/install.sh | sh</code><button id="copy">Copy</button></div>
 <div id="feedback" role="status"></div>
 <div class="guide-links"><a href="docs/#install">Installation guide →</a><a href="docs/#join">Join a gateway →</a><a href="docs/#mfa">Pair a browser →</a><a href="docs/#server-panel">Cloudflare &amp; password reset →</a></div>
-<p>Choose <b>1</b> for a new desktop pair or <b>5</b> to add native Server controls to an existing installation. Choose local access, a temporary Cloudflare URL or a named tunnel for lasting browser pairing.</p>
+<p>Choose <b>1</b> for a new desktop pair or <b>5</b> to upgrade both desktop apps without restarting your tunnel. Choose local access, a temporary Cloudflare URL or a named tunnel for lasting browser pairing.</p>
 <div id="downloads">
-<h3>Download v0.4.0-rc.1</h3>
+<h3>Download 0.4.0-rc.2</h3>
 <p>This prerelease includes browser pairing and authenticator unlock. Choose a compressed archive below or open <a href="https://github.com/aadu999/Desqlo/releases">all releases</a> for stable builds and individual Debian packages.</p>
 <div class="guide-links">
-<a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0-rc.1/desqlo-0.4.0-rc.1-macos-aarch64.tar.gz">Mac · Apple silicon ↓</a>
-<a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0-rc.1/desqlo-0.4.0-rc.1-macos-x86_64.tar.gz">Mac · Intel ↓</a>
-<a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0-rc.1/desqlo-0.4.0-rc.1-linux-x86_64-ubuntu-22.04.tar.gz">Ubuntu 22.04 x86-64 ↓</a>
-<a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0-rc.1/desqlo-0.4.0-rc.1-linux-x86_64-ubuntu-24.04.tar.gz">Ubuntu 24.04 x86-64 ↓</a>
-<a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0-rc.1/desqlo-0.4.0-rc.1-linux-aarch64-ubuntu-24.04-arm.tar.gz">Ubuntu 24.04 ARM64 ↓</a>
-<a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0-rc.1/desqlo-0.4.0-rc.1-linux-aarch64-rpi-arm64.tar.gz">Raspberry Pi ARM64 ↓</a>
-<a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0-rc.1/desqlo-0.4.0-rc.1-linux-armv7-rpi-armv7.tar.gz">Raspberry Pi ARMv7 ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/desktop-0.4.0-rc.2/desqlo-0.4.0-rc.2-macos-aarch64-apple-darwin.tar.gz">Mac · Apple silicon ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/desktop-0.4.0-rc.2/desqlo-0.4.0-rc.2-macos-x86_64-apple-darwin.tar.gz">Mac · Intel ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/desktop-0.4.0-rc.2/desqlo-0.4.0-rc.2-linux-ubuntu-22.04.tar.gz">Ubuntu 22.04 x86-64 ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/desktop-0.4.0-rc.2/desqlo-0.4.0-rc.2-linux-ubuntu-24.04.tar.gz">Ubuntu 24.04 x86-64 ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/desktop-0.4.0-rc.2/desqlo-0.4.0-rc.2-linux-ubuntu-24.04-arm.tar.gz">Ubuntu 24.04 ARM64 ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/desktop-0.4.0-rc.2/desqlo-0.4.0-rc.2-linux-rpi-arm64.tar.gz">Raspberry Pi ARM64 ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/desktop-0.4.0-rc.2/desqlo-0.4.0-rc.2-linux-rpi-armv7.tar.gz">Raspberry Pi ARMv7 ↓</a>
 </div>
-<div class="guide-links"><a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0-rc.1/SHA256SUMS">SHA-256 checksums ↗</a><a href="docs/#cloud">Host your own gateway →</a><a href="https://github.com/aadu999/Desqlo">Source code ↗</a></div>
+<div class="guide-links"><a href="https://github.com/aadu999/Desqlo/releases/download/desktop-0.4.0-rc.2/SHA256SUMS">SHA-256 checksums ↗</a><a href="docs/#cloud">Host your own gateway →</a><a href="https://github.com/aadu999/Desqlo">Source code ↗</a></div>
 </div>
-<details open><summary>macOS</summary>Intel and Apple silicon. Use Python 3.10+ with Tk 8.6 or install it through Homebrew. Approve screen recording locally when needed.</details>
+<details open><summary>macOS</summary>Intel and Apple silicon. Both apps use native AppKit controls. Approve screen recording locally when needed.</details>
 <details><summary>Ubuntu, Debian and Raspberry Pi</summary>Ubuntu 22.04 on x86-64 requires Xorg for desktop. Ubuntu 24.04 supports x86-64 and ARM64. Debian 12+ x86-64 and headless Raspberry Pi packages are experimental.</details>
 <details><summary>Phones, tablets and Windows</summary>Use your browser to open your gateway over HTTPS. The installer is for macOS and supported Linux hosts. Remote access requires a separately configured route to your gateway.</details>
 </section>

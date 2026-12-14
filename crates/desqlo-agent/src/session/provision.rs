@@ -48,7 +48,7 @@ pub(super) async fn serve(
         rx.close();
         error(
             &sender,
-            "Setup helper stopped. Check Python and the host catalog, then reconnect.",
+            "Setup helper stopped. Check the native launcher and the host catalog, then reconnect.",
         )
         .await;
     }

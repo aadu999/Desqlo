@@ -1,3 +1,7 @@
+# Native desktop installation
+
+Use [the one-line installer](guided-install.md) for the prebuilt Server and Agent. Choose 5 for upgrades. The following checkout-based workflow is for development.
+
 # Desqlo on Ubuntu
 
 Use this guide for a personal gateway and an agent on **the same Ubuntu computer running 22.04 or newer**. The gateway binds to loopback. The desktop agent shares the signed-in desktop with authenticated viewers in observer mode. It does not grant keyboard, mouse, clipboard, files, shell or CLI execution. Use headless mode to avoid desktop capture.
@@ -85,7 +89,7 @@ Do not run the combined installer for this route. Install the [Ubuntu agent pack
 
 1. On the trusted server, create a fresh pairing code for Ubuntu using **Server → Create pairing code**. Use a private channel. The code is single-use and lasts five minutes.
 2. On Ubuntu open **Desqlo Agent**. Enter the exact HTTPS gateway origin and code, then choose **Pair this computer**. Never use the Ubuntu machine's localhost for a gateway running on another computer.
-3. Choose a discovery scope and **Start view-only agent**. In Command Center compare the device fingerprint before trusting it. A changing Quick Tunnel hostname can break a remote enrollment. Prefer a stable domain for long-lived deployments.
+3. Choose a discovery scope and **View only**. In the dashboard compare the device fingerprint before trusting it. A changing Quick Tunnel hostname can break a remote enrollment. Prefer a stable domain for long-lived deployments.
 
 ## Troubleshooting
 

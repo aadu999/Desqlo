@@ -1,5 +1,10 @@
 //! Local-only native Server control. No management listener or remote commands.
+mod desktop;
+mod identity;
 mod route;
+mod tools;
+mod workspace;
+use identity::*;
 use route::Route;
 use std::{
     env,
@@ -206,6 +211,14 @@ struct Panel {
     tunnel: Option<Tunnel>,
     message: String,
 }
+fn location(folder: &Path, name: &str) -> Option<PathBuf> {
+    let path = folder.join(name);
+    if !private(folder, true) || !private(&path, false) {
+        return None;
+    }
+    let target = PathBuf::from(fs::read_to_string(path).ok()?.trim_end());
+    target.is_absolute().then_some(target)
+}
 impl Panel {
     fn new() -> Self {
         let home = PathBuf::from(env::var_os("HOME").unwrap());
@@ -216,11 +229,17 @@ impl Panel {
         } else {
             exe.parent().unwrap().to_owned()
         };
-        let port = fs::read_to_string(folder.join("ubuntu-pair"))
-            .ok()
-            .and_then(|s| s.lines().next()?.parse().ok())
-            .filter(|v| *v >= 1024)
-            .unwrap_or(8090);
+        let port = fs::read_to_string(folder.join(
+            if location(&folder, "gateway-location").is_some() {
+                "gateway-port"
+            } else {
+                "ubuntu-pair"
+            },
+        ))
+        .ok()
+        .and_then(|s| s.lines().next()?.parse().ok())
+        .filter(|v| *v >= 1024)
+        .unwrap_or(8090);
         Self {
             home,
             folder,
@@ -232,11 +251,18 @@ impl Panel {
             message: "Local access only. Start a tunnel to share this gateway.".into(),
         }
     }
+    fn db(&self) -> PathBuf {
+        location(&self.folder, "gateway-location").unwrap_or_else(|| self.folder.join("gateway.db"))
+    }
     fn lock(&self) -> Result<File> {
-        if !private(&self.folder, true) || !private(&self.folder.join("gateway.db"), false) {
-            return Err("Use Advanced setup to initialize a private gateway first.".into());
+        if !private(&self.folder, true) || !private(&self.db(), false) {
+            return Err("Create the local admin password in Account first.".into());
         }
-        let path = self.folder.join("server.control");
+        self.owner("server")
+    }
+    fn owner(&self, role: &str) -> Result<File> {
+        mkdir(&self.folder)?;
+        let path = self.folder.join(format!("{role}.control"));
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -254,7 +280,7 @@ impl Panel {
             return Err("Unsafe gateway control file.".into());
         }
         file.try_lock()
-            .map_err(|_| "Stop the other Server or installer before continuing.")?;
+            .map_err(|_| "This process is owned by another launcher. Stop it there first.")?;
         let mut id = [0; 17];
         id[0] = b'L';
         use std::io::Read;
@@ -281,7 +307,7 @@ impl Panel {
         let mut proc = Process(
             clean(&mut cmd)
                 .arg("--db")
-                .arg(self.folder.join("gateway.db"))
+                .arg(self.db())
                 .args([
                     "serve",
                     "--listen",
@@ -368,22 +394,13 @@ impl Panel {
             TcpListener::bind(("127.0.0.1", self.port))
                 .map_err(|_| "Stop the running gateway first.")?,
         );
-        let mut child = clean(&mut Command::new("python3"))
-            .args(["-I", "-B", "-c", include_str!("reset.py")])
-            .arg(self.bin.join("desqlo-server"))
-            .arg(self.folder.join("gateway.db"))
-            .stdin(Stdio::piped())
-            .spawn()
-            .map_err(|_| "Python 3 is required for offline reset.")?;
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(password.as_bytes())
-            .map_err(|e| e.to_string())?;
-        if !child.wait().is_ok_and(|s| s.success()) {
-            return Err("Password reset failed. Check the local database.".into());
-        }
+        input(
+            clean(&mut Command::new(self.bin.join("desqlo-server")))
+                .arg("--db")
+                .arg(self.db())
+                .arg("reset-admin"),
+            password,
+        )?;
         Ok(())
     }
     fn action(&mut self, action: i32, a: &str, b: &str) -> Result<&'static str> {
@@ -444,27 +461,6 @@ impl Panel {
                 .ok();
                 Ok("Dashboard opened.")
             }
-            9 => {
-                let mut c = if cfg!(target_os = "macos") {
-                    let mut c = Command::new("/bin/sh");
-                    c.current_dir(self.bin.parent().unwrap())
-                        .arg("./start-wizard.sh");
-                    c
-                } else {
-                    Command::new("python3")
-                };
-                if !cfg!(target_os = "macos") {
-                    c.args(["-B", "-E", "-s"])
-                        .arg(self.bin.join("../lib/desqlo-server-ui/setup_wizard.py"))
-                        .args(["--native-frame", "--page", "Server", "--bin-dir"])
-                        .arg(&self.bin);
-                }
-                let mut child = c.spawn().map_err(|e| e.to_string())?;
-                thread::spawn(move || {
-                    let _ = child.wait();
-                });
-                Ok("Advanced setup opened.")
-            }
             _ => Err("Unknown command".into()),
         }
     }
@@ -513,23 +509,47 @@ impl Panel {
         ]
     }
 }
-#[cfg(not(test))]
 mod ui;
 #[cfg(not(test))]
 fn main() {
     unsafe {
         umask(0o077);
         // Finder does not load the shell's Homebrew paths. Set this before creating threads.
-        if cfg!(target_os = "macos") {
-            let path = env::var("PATH").unwrap_or_default();
-            env::set_var("PATH", format!("/opt/homebrew/bin:/usr/local/bin:{path}"));
+        let old = env::var_os("PATH").unwrap_or_default();
+        let mut paths: Vec<_> = env::split_paths(&old).filter(|p| p.is_absolute()).collect();
+        if let Some(home) = env::var_os("HOME") {
+            paths.push(PathBuf::from(home).join(".local/bin"));
         }
+        if cfg!(target_os = "macos") {
+            paths.extend([
+                PathBuf::from("/opt/homebrew/bin"),
+                PathBuf::from("/usr/local/bin"),
+            ]);
+        }
+        env::set_var("PATH", env::join_paths(paths).unwrap());
     }
     if unsafe { getuid() } == 0 {
         eprintln!("Run as a regular user.");
-        return;
+        std::process::exit(1);
     }
-    ui::run(Panel::new())
+    let mut panel = Panel::new();
+    let args: Vec<_> = env::args().skip(1).collect();
+    let result = match args.first().map(String::as_str) {
+        Some("--web-session") => tools::session(&panel.home),
+        Some("--bootstrap") => desktop::bootstrap(&mut panel, &args[1..]),
+        Some("--workspace") => workspace::run(&panel, &args[1..]),
+        Some("--configured" | "--freehand" | "--opencode" | "--codex" | "--antigravity-export") => {
+            tools::review(&panel.home, &args)
+        }
+        _ => {
+            ui::run(panel);
+            Ok(())
+        }
+    };
+    if let Err(e) = result {
+        eprintln!("{e}");
+        std::process::exit(1)
+    }
 }
 
 #[cfg(test)]

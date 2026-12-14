@@ -1,0 +1,36 @@
+#!/bin/sh
+# Run on an isolated desktop or Xvfb with a release archive and loopback port 8090 available.
+set -eu
+archive=$1
+export HOME=$(mktemp -d)
+export XDG_CONFIG_HOME="$HOME/.config"
+umask 077
+tar -xzf "$archive" -C "$HOME"
+cd "$HOME"
+sh install.sh 1
+if [ "$(uname)" = Darwin ]; then
+  s="$HOME/Applications/Desqlo Server.app/Contents/MacOS/Desqlo"
+  a="$HOME/Applications/Desqlo Agent.app/Contents/MacOS/Desqlo"
+  agent="$HOME/Applications/Desqlo Agent.app/Contents/Resources/bin/desqlo-agent"
+else
+  b=$HOME/.local/bin
+  s=$b/desqlo-server-setup
+  a=$b/desqlo-agent-setup
+  agent=$b/desqlo-agent
+  test "$(find .local/share/applications -name 'one.desqlo.*.desktop' |wc -l)" -eq 2
+fi
+if printf 'short\nshort\n' | "$s" --bootstrap unit; then exit 12; fi
+printf 'synthetic-local-secret\nsynthetic-local-secret\n' | "$s" --bootstrap unit
+"$agent" fingerprint >fp
+sh install.sh 5
+"$s" --bootstrap unit </dev/null
+"$agent" fingerprint |cmp - fp
+mkdir -p .local/share/desqlo/operator
+printf 'synthetic' >.local/share/desqlo/operator/browser.json
+sh install.sh 5
+test "$(cat .local/share/desqlo/operator/browser.json)" = synthetic
+printf '%s\n' '{"op":"scan"}' '{"op":"plan","keys":["ruff"]}' '{"op":"apply","approval":"invalid"}' |
+  DESQLO_TOOL_ALLOW= "$a" --web-session >catalog
+grep -q '"tools":' catalog
+test "$(grep -c '"error":' catalog)" = 2
+echo "Native smoke checks passed in $HOME"

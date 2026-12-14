@@ -31,11 +31,6 @@ case "$platform" in
     Linux) sh scripts/ubuntu_install.sh "$@" ;;
     Darwin)
         py=python3
-        if ! "$py" -c 'import tkinter,sys; assert sys.version_info >= (3,10) and tkinter.TkVersion >= 8.6' 2>/dev/null; then
-            if ! command -v brew >/dev/null; then echo "Install Python 3.10+ with Tk 8.6 or Homebrew and retry." >&2; exit 2; fi
-            brew install python@3.13 python-tk@3.13
-            py="$(brew --prefix python@3.13)/bin/python3.13"
-        fi
         if ! command -v cargo >/dev/null; then
             if ! command -v brew >/dev/null; then echo "Install stable Rust or Homebrew and retry." >&2; exit 2; fi
             brew install rust

@@ -1,8 +1,8 @@
-"""Verify the agent-only path never installs a gateway or resets another installation."""
+"""Exercise the release's offline install and migration code in a fresh HOME."""
 import os
 from pathlib import Path
 import subprocess
-import sys
+import shutil
 import tempfile
 import unittest
 
@@ -10,42 +10,36 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class AgentOnly(unittest.TestCase):
-    def test_linux(self):
+    def test_upgrade(self):
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp)
             src = home / "bin"
             src.mkdir()
-            for name in ("desqlo-server", "desqlo-agent", "aether-mcp"):
-                (src / name).write_text("#!/bin/sh\nexit 0\n")
-            env = dict(os.environ, HOME=temp, XDG_DATA_HOME=str(home / "share"))
-            subprocess.run(["sh", ROOT / "packaging/linux/install-desktop.sh", "--bin-dir", src,
-                            "--agent-only"], check=True, env=env, stdout=subprocess.DEVNULL)
+            for name in ("desqlo-server", "desqlo-agent", "desqlo-desktop", "desqlo-virtual-desktop", "aether-mcp"):
+                (src / name).write_text("fixture")
+            for name in ("desqlo.png", "desqlo-server.png"):
+                (home / name).touch()
+            script = shutil.copy(ROOT / "packaging/native/install.sh", home)
+            def run(mode):
+                return subprocess.run(["sh", script, mode], check=True, env=dict(os.environ, HOME=temp),
+                                      stdout=subprocess.DEVNULL)
+            run("2")
             installed = home / ".local/bin"
             self.assertTrue((installed / "desqlo-agent-setup").is_file())
-            self.assertTrue((installed / "desqlo-agent").is_file())
             for name in ("desqlo-server", "desqlo-server-setup", "aether-mcp"):
                 self.assertFalse((installed / name).exists())
-            self.assertEqual([p.name for p in (home / "share/applications").iterdir()],
-                             ["one.desqlo.Agent.desktop"])
-
-    @unittest.skipUnless(sys.platform == "darwin", "macOS app builder")
-    def test_mac(self):
-        try:
-            import tkinter
-        except ImportError:
-            self.skipTest("Tk required")
-        with tempfile.TemporaryDirectory() as temp:
-            home = Path(temp)
-            agent = home / "desqlo-agent"
-            agent.write_text("#!/bin/sh\nexit 0\n")
-            agent.chmod(0o700)
-            apps = home / "Applications"
-            subprocess.run([sys.executable, ROOT / "scripts/install_macos.py", "--bin-dir", home,
-                            "--destination", apps, "--agent-only"], check=True)
-            self.assertEqual([p.name for p in apps.iterdir()], ["Desqlo Agent.app"])
-            app = apps / "Desqlo Agent.app"
-            subprocess.run(["codesign", "--verify", "--strict", app], check=True)
-            self.assertFalse((app / "Contents/MacOS/Desqlo").read_bytes().startswith(b"#!"))
-            self.assertIn("setup_wizard.py", (app / "Contents/Resources/start-wizard.sh").read_text())
-            binaries = apps / "Desqlo Agent.app/Contents/Resources/bin"
-            self.assertEqual([p.name for p in binaries.iterdir()], ["desqlo-agent"])
+            menu = home / ".local/share/applications"
+            self.assertEqual([p.name for p in menu.iterdir()], ["one.desqlo.Agent.desktop"])
+            run("1")
+            (menu / "one.desqlo.Console.desktop").touch()
+            pin = home / ".local/share/desqlo/operator/browser.json"
+            pin.parent.mkdir()
+            pin.write_text("fixture")
+            run("5")
+            self.assertEqual(pin.read_text(), "fixture")
+            self.assertEqual(sorted(p.name for p in menu.iterdir()),
+                             ["one.desqlo.Agent.desktop", "one.desqlo.Server.desktop"])
+            (src / "desqlo-desktop").unlink()
+            with self.assertRaises(subprocess.CalledProcessError):
+                run("5")
+            self.assertEqual((installed / "desqlo-agent-setup").read_text(), "fixture")

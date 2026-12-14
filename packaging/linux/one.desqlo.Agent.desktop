@@ -11,36 +11,3 @@ Terminal=false
 StartupNotify=false
 Categories=Network;RemoteAccess;
 Keywords=desqlo;remote;desktop;access;vnc;shell;agent;
-Actions=status;enroll;tools;freehand;restart;stop;logs;console;
-
-[Desktop Action status]
-Name=Agent Service Status
-Exec=desqlo-agent-launcher
-
-[Desktop Action enroll]
-Name=Enroll This Computer…
-Exec=desqlo-agent-launcher --enroll
-
-[Desktop Action restart]
-Name=Start or Restart Agent Service
-Exec=desqlo-agent-launcher --restart
-
-[Desktop Action logs]
-Name=Show Agent Log
-Exec=desqlo-agent-launcher --logs
-
-[Desktop Action console]
-Name=Open Web Console
-Exec=desqlo-agent-launcher --console
-
-[Desktop Action freehand]
-Name=Set up FreeHand…
-Exec=desqlo-agent-launcher --freehand
-
-[Desktop Action tools]
-Name=Engineering Tools…
-Exec=desqlo-agent-launcher --tools
-
-[Desktop Action stop]
-Name=Stop Agent Service
-Exec=desqlo-agent-launcher --stop

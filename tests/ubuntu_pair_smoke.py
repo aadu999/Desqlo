@@ -59,10 +59,10 @@ with tempfile.TemporaryDirectory() as temp:
             password = first.read_text().strip()
             assert password.encode() not in logs and b"DESQLO_ENROLL_" not in logs
             if sys.platform == "darwin":
-                for entry in ["Server", "Agent", "Command Center"]:
+                for entry in ["Server", "Agent"]:
                     assert (home / f"Applications/Desqlo {entry}.app/Contents/MacOS/Desqlo").exists()
             else:
-                for entry in ["Server", "Agent", "Console"]:
+                for entry in ["Server", "Agent"]:
                     assert (home / f".local/share/applications/one.desqlo.{entry}.desktop").exists()
             with request("auth/login/password",json.dumps(dict(username="admin",password=password)).encode()) as r:
                 headers["Cookie"] = r.headers["Set-Cookie"].split(";")[0]

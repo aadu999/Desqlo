@@ -88,15 +88,10 @@ def install(args):
     if not args.headless and not json.loads(sp.check_output([src / "desqlo-agent", "inspect"]))["desktop"]:
         raise SystemExit("This agent has no desktop support. Choose --headless or a desktop build.")
     options = ["--agent-only"] if args.install_only else []
-    if MAC:
-        sp.run([sys.executable, ROOT / "scripts/install_macos.py", "--bin-dir", src, *options], check=True)
-    else:
-        installer = ROOT / "install-desktop.sh"
-        if not installer.is_file():
-            installer = ROOT / "packaging/linux/install-desktop.sh"
-        if agent_name.endswith("-headless"):
-            options.append("--headless")
-        sp.run(["sh", installer, "--bin-dir", src, *options], check=True)
+    if args.headless:
+        options.append("--headless")
+    sp.run(["sh", ROOT / "packaging/linux/install-desktop.sh", "--bin-dir", src, *options], check=True)
+
 
 
 def main():
@@ -173,11 +168,16 @@ def main():
             controls.append(control)
         installed = home / "Applications/Desqlo Agent.app/Contents/Resources/bin" if MAC else home / ".local/bin"
         directory = installed if args.install or not args.bin_dir else args.bin_dir.resolve()
-        for name in ("desqlo-server", "desqlo-agent"):
-            if not os.access(directory / name, os.X_OK):
-                parser.error(f"Missing {name}. Use --install first or supply --bin-dir.")
         server = directory / "desqlo-server"
-        agent = [directory / "desqlo-agent", "--config", cfg]
+        if MAC and directory == installed:
+            server = home / "Applications/Desqlo Server.app/Contents/Resources/bin/desqlo-server"
+        exe = directory / "desqlo-agent"
+        if args.headless and directory == installed and not MAC:
+            exe = directory / "desqlo-agent-headless"
+        for path in (server, exe):
+            if not os.access(path, os.X_OK):
+                parser.error(f"Missing {path}. Use --install first or supply --bin-dir.")
+        agent = [exe, "--config", cfg]
         env = {k:v for k,v in os.environ.items() if not k.startswith("DESQLO_")}
         env.update(DESQLO_REQUIRE_STEPUP="true", DESQLO_HOST_PROFILE="observer",
                    DESQLO_DISCOVER_AGENTS="encrypted", RUST_LOG="info", NO_PROXY="localhost,127.0.0.1",

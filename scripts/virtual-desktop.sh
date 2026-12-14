@@ -8,11 +8,10 @@ if [[ $# -gt 1 || ! $size =~ ^(1280x720|1600x900|1920x1080)$ ]]; then
   echo "Usage: virtual-desktop.sh [1280x720|1600x900|1920x1080]" >&2
   exit 2
 fi
-for tool in xvfb-run Xvfb xauth dbus-run-session xfce4-session python3 "$agent"; do
+for tool in xvfb-run Xvfb xauth dbus-run-session xfce4-session "$agent"; do
   command -v "$tool" >/dev/null || { echo "Missing dependency: $tool" >&2; exit 1; }
 done
-"$agent" inspect | python3 -c 'import json,sys
-if not json.load(sys.stdin)["desktop"]: sys.exit("Use a desktop-enabled desqlo-agent")'
+"$agent" inspect | grep -Eq '"desktop"[[:space:]]*:[[:space:]]*true' || exit 1
 "$agent" fingerprint >/dev/null
 unset WAYLAND_DISPLAY DISPLAY SESSION_MANAGER DBUS_SESSION_BUS_ADDRESS XAUTHORITY DESQLO_OPERATOR_UNTIL
 export XDG_SESSION_TYPE=x11 DESQLO_HOST_PROFILE=observer

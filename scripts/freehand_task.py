@@ -61,122 +61,6 @@ def read_profile():
     return data["executable"], data["workspace"]
 
 
-def setup(parent=None):
-    import tkinter as tk
-    from tkinter import filedialog, messagebox, ttk
-    import webbrowser
-
-    win = tk.Toplevel(parent) if parent else tk.Tk()
-    win.title("Set up FreeHand")
-    if parent:
-        win.transient(parent)
-    frame = ttk.Frame(win, padding=24)
-    frame.pack(fill="both", expand=True)
-    frame.columnconfigure(0, weight=1)
-
-    def note(text, line):
-        ttk.Label(frame, text=text, wraplength=500, justify="left").grid(
-            row=line, column=0, columnspan=2, sticky="ew", pady=(8, 5))
-
-    ttk.Label(frame, text="Microsoft FreeHand", font=("DejaVu Sans", -21, "bold")).grid(
-        row=0, column=0, sticky="w")
-    ttk.Button(frame, text="Install guide", command=lambda: webbrowser.open(
-        "https://github.com/microsoft/FreeHand")).grid(row=0, column=1)
-    note("Install FreeHand and configure its model provider in a disposable VM. "
-         "FreeHand can execute commands. Keep the gateway and delegate credentials outside this VM.", 1)
-    exe, root, status = (tk.StringVar(win) for _ in range(3))
-
-    def picker(title, var, line, browse):
-        note(title, line)
-        ttk.Entry(frame, textvariable=var, width=48).grid(row=line+1, column=0, sticky="ew", padx=(0, 8))
-
-        def choose():
-            selected = browse(parent=win, title=title)
-            if selected:
-                var.set(selected)
-
-        ttk.Button(frame, text="Browse", command=choose).grid(row=line+1, column=1, sticky="ew")
-
-    picker("FreeHand executable", exe, 2, filedialog.askopenfilename)
-    picker("Project folder inside the VM", root, 4, filedialog.askdirectory)
-    controls = ttk.Frame(frame)
-    controls.grid(row=6, column=0, columnspan=2, sticky="w", pady=(16, 6))
-    ttk.Label(frame, textvariable=status, wraplength=500).grid(row=7, column=0, columnspan=2, sticky="w")
-
-    def detect():
-        dirs = [p for p in os.get_exec_path() if os.path.isabs(p)]
-        dirs.append(str(Path.home() / ".local/bin"))
-        found = shutil.which("freehand", path=os.pathsep.join(dirs))
-        if found:
-            exe.set(str(Path(found).absolute()))
-        status.set("Found a launcher. Verify its path before saving." if found else
-                   "No launcher on PATH. Browse to the executable or open the install guide.")
-
-    def save():
-        try:
-            save_profile(exe.get(), root.get())
-            status.set("Saved locally. No program was run. Provider access and VM isolation are unverified.")
-        except (OSError, ValueError) as exc:
-            messagebox.showerror("Cannot save FreeHand", str(exc), parent=win)
-
-    def clear():
-        try:
-            if profile_path().parent.exists():
-                private(profile_path().parent)
-                profile_path().unlink(missing_ok=True)
-            exe.set("")
-            root.set("")
-            status.set("Local settings removed. Project files and provider settings are unchanged.")
-        except (OSError, ValueError) as exc:
-            messagebox.showerror("Cannot remove settings", str(exc), parent=win)
-
-    for title, callback in (("Detect FreeHand", detect), ("Save settings", save), ("Forget settings", clear)):
-        style = "Primary.TButton" if parent and callback == save else "TButton"
-        ttk.Button(controls, text=title, command=callback, style=style).pack(side="left", padx=(0, 8))
-    note("To review a claimed task, run this in the VM terminal with your bundle path. "
-         "Check the request and enter the task ID to approve.", 8)
-    def command(bundle):
-        return shlex.join(["python3", str(Path(__file__).resolve()), "--configured", bundle])
-
-    cmd = tk.StringVar(win, command("/inbox/task.json"))
-
-    def select_bundle():
-        bundle = filedialog.askopenfilename(parent=win, title="Claimed task", filetypes=[("JSON", "*.json")])
-        if bundle:
-            if not bundle.isprintable():
-                messagebox.showerror("Invalid path", "Choose a path without control characters.", parent=win)
-                return
-            cmd.set(command(bundle))
-
-    def copy_command():
-        win.clipboard_clear()
-        win.clipboard_append(cmd.get())
-        status.set("Review command copied. Check the saved settings before running it.")
-
-    review = ttk.Frame(frame)
-    review.grid(row=10, column=0, sticky="w", pady=(16, 0))
-    ttk.Button(review, text="Choose task", command=select_bundle).pack(side="left")
-    ttk.Button(review, text="Copy command", command=copy_command).pack(side="left", padx=8)
-    ttk.Entry(frame, textvariable=cmd, state="readonly").grid(row=9, column=0, columnspan=2, sticky="ew")
-    ttk.Button(frame, text="Done", command=win.destroy).grid(row=10, column=1, sticky="e", pady=(16, 0))
-    for var in (exe, root):
-        var.trace_add("write", lambda *_: status.set("Unsaved changes"))
-    try:
-        saved_exe, saved_root = read_profile()
-        exe.set(saved_exe)
-        root.set(saved_root)
-        validate(saved_exe, saved_root)
-        status.set("Saved paths available. No program was run.")
-    except FileNotFoundError:
-        detect()
-    except (ValueError, OSError) as exc:
-        status.set(str(exc))
-    if parent:
-        win.grab_set()
-    else:
-        win.mainloop()
-
-
 def prompt(item):
     if item.get("status") != "running" or not all(
         isinstance(item.get(k), str) and item[k].strip() for k in ("title", "instructions")
@@ -198,7 +82,7 @@ def main():
     if args.setup:
         if args.bundle:
             parser.error("Setup does not accept tasks")
-        setup()
+        parser.error("Open Desqlo Agent → FreeHand")
         return 0
     if not args.bundle:
         parser.error("Select a claimed task bundle")
