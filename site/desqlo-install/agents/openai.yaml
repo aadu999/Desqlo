@@ -1,0 +1,3 @@
+interface:
+  display_name: "Install Desqlo"
+  short_description: "Set up, pair or upgrade Desqlo on Mac or Linux"

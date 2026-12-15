@@ -3,65 +3,115 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Self-host remote desktop access and coding agent tasks on your own computers with Desqlo. Connect from a browser, review work and keep control of permissions.">
-<title>Desqlo — Your computers, in one browser</title>
+<meta name="description" content="Run coding agents across your own computers. Split work in Aether, check results, open remote desktops and manage files from one self-hosted Desqlo workspace.">
+<meta name="theme-color" content="#080e13">
+<title>Desqlo — One workspace for your computers and AI agents</title>
 <link rel="icon" href="favicon.svg">
 <link rel="stylesheet" href="style.css">
 <script defer src="site.js"></script>
 </head>
 <body>
-<header><nav aria-label="Main"><a class="brand" href="./"><img src="favicon.svg" width="29" height="29" alt="">Desqlo</a><a href="#workflow">Features</a><a href="docs/">Docs</a><a class="repo" href="https://github.com/aadu999/Desqlo/releases">Releases ↗</a><a class="cta" href="#install">Install Desqlo</a></nav></header>
-<main>
-<section class="hero">
-<div><div class="tag">Self-hosted remote access</div>
-<h1>Your computers.<br>One <em>browser.</em></h1>
-<p>Open your desktop, run a coding task and check the result from anywhere. Your own gateway connects the machines.</p>
-<div class="actions"><a class="cta" href="#install">Get started <span>↓</span></a><a href="#downloads">Downloads ↓</a></div>
+<a class="skip" href="#main">Skip to content</a>
+<header><nav class="wrap" aria-label="Main">
+<a class="brand" href="./"><img src="favicon.svg" width="31" height="31" alt="">Desqlo</a>
+<a href="#workflow">Product</a><a class="wide" href="#install" data-open="prompt">Agent setup</a><a class="wide" href="#downloads">Downloads</a><a href="docs/">Docs</a>
+<a class="wide github" href="https://github.com/aadu999/Desqlo">GitHub ↗</a><a class="cta" href="#install">Get started <span>↗</span></a>
+</nav></header>
+<main id="main">
+<section class="hero wrap">
+<div class="lead">
+<a class="release" href="#downloads"><i></i> Desktop RC2 <span>Native Mac &amp; Ubuntu apps ↗</span></a>
+<h1>Your AI agents.<br><em>Your machines.</em></h1>
+<p>Split a project across coding agents on your own computers. Follow each task, review the output and take control of any connected desktop from one browser.</p>
+<div class="actions"><a class="cta" href="#install">Install Desqlo <span>↓</span></a><a class="secondary" href="#workflow">Explore the product <span>→</span></a></div>
+<div class="sub">Self-hosted <b>·</b> Open source <b>·</b> Encrypted sessions</div>
 </div>
-<div class="demo" aria-label="Interactive sample session">
-<div class="toolbar"><img src="favicon.svg" width="20" alt="">Command center<small>Interactive demo</small></div>
-<div class="devices" role="group" aria-label="Example devices">
-<button aria-pressed="true">Studio Mac</button><button aria-pressed="false">Ubuntu PC</button><button aria-pressed="false">Pi server</button>
-</div>
-<div class="screen">
-<svg viewBox="0 0 600 310" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-<defs>
-<linearGradient id="sky" x2=".3" y2="1"><stop stop-color="#104873"/><stop offset=".55" stop-color="#57c6ca"/><stop offset="1" stop-color="#f8cf8e"/></linearGradient>
-<linearGradient id="hill" x2="0" y2="1"><stop stop-color="#1a7d89"/><stop offset="1" stop-color="#123356"/></linearGradient>
-<radialGradient id="light"><stop stop-color="#fff7c6" stop-opacity=".55"/><stop offset="1" stop-color="#fff7c6" stop-opacity="0"/></radialGradient>
-</defs>
-<path fill="url(#sky)" d="M0 0H600V310H0z"/>
-<circle cx="426" cy="125" r="148" fill="url(#light)"/><circle cx="426" cy="125" r="45" fill="#fff6cc"/>
-<path fill="#548c98" d="M0 165l85 -31 52 27 78 -29 75 18 58 -10 39 19 90 -8 69 -31 54 4v186H0Z"/>
-<path fill="url(#hill)" d="M0 97l83 14 96 48 69 4 83 30 74 -14 64 -24 83 -12 48 -28v195H0Z"/>
-<path fill="#9cdbd5" d="M0 199h600v111H0z"/>
-<path fill="#f9e9bb" d="M380 204h106l-75 3 60 3 -91 4 36 2 -51 8 104 2 -109 4 92 8 -144 2 119 -8 -91 -6 53 -7 -54 -4 83 -4Z"/>
-<path fill="#113a52" d="M0 118l59 40 72 16 39 16 170 21 -113 1 53 8L0 241zM600 143l-74 30 -86 24 160 11z"/>
-<path fill="#0a2336" d="M600 193l-112 28 -50 7 -69 18 -155 14 -62 50h448zM0 196l72 29 105 11 67 11 -104 20L0 285z"/>
-<path fill="#081924" d="M0 220l124 35 104 12 123 43H0zm600 10 -121 35 -170 45h291z"/>
+<div class="map" aria-label="Interactive example of three coding tasks on separate computers">
+<div class="scene">
+<img src="network.svg" width="680" height="557" alt="Three computers linked through the Desqlo gateway">
+<svg class="flow" viewBox="0 -67 680 557" aria-hidden="true">
+<g><path d="M340 244L160 144"/><circle r="5"/></g>
+<g><path d="M340 244L520 144"/><circle r="5"/></g>
+<g><path d="M340 244L496 330"/><circle r="5"/></g>
 </svg>
-<div class="session"><i></i><span>macOS · View only</span></div>
-<div class="task" aria-live="polite"><div>Aether <b>Completed</b></div><strong>Run the test suite</strong><samp>Codex · 42 tests passed</samp></div>
-</div>
-<div class="bottom"><span>Sample data</span><span>Click a device to switch</span></div>
-</div>
-</section>
-<section id="workflow">
-<div class="tag">How it works</div>
-<h2>From a screen to a finished task.</h2>
-<div class="steps">
-<article><span>01 / Connect</span><h3>See your desktop</h3><p>Pair with a one-time code. Check the device fingerprint, then open a view-only session from your phone or laptop.</p></article>
-<article><span>02 / Authorize</span><h3>Choose who can act</h3><p>Pair a browser locally and use an authenticator code for operator access. Revoke the pairing from the host.</p></article>
-<article><span>03 / Review</span><h3>Follow work in Aether</h3><p>Choose a configured coding tool, review the task and follow its progress and output on the selected computer.</p></article>
+<div role="group" aria-label="Select an example assignment">
+<button class="node mac" aria-pressed="true"><i></i>Codex<small>Studio Mac</small></button>
+<button class="node pc" aria-pressed="false"><i></i>Claude Code<small>Ubuntu PC</small></button>
+<button class="node lab" aria-pressed="false"><i></i>OpenCode<small>Build server</small></button>
+</div></div>
+<div class="readout"><span class="pulse">⌁</span><div><small>Aether / Sample task</small><strong>Run the checkout tests</strong></div><samp>42 passed</samp></div>
+<div class="player" hidden><button type="button">Pause</button><progress max="100" value="0" aria-label="Sample task playback"></progress><button type="button">Replay</button></div>
 </div>
 </section>
-<section id="install">
-<div class="tag">Install Desqlo</div><h2>Start with one computer.</h2>
-<p>Run this as your regular user. The <a href="install.sh">installer</a> selects a prebuilt <a href="https://github.com/aadu999/Desqlo/releases/tag/desktop-0.4.0-rc.2">0.4.0-rc.2</a> package for your OS and CPU, verifies its SHA-256 and installs under your account. Already running a gateway? Choose <b>2</b> for Agent only.</p>
-<div class="command"><code>curl -fsSL https://raw.githubusercontent.com/aadu999/Desqlo/main/site/install.sh | sh</code><button id="copy">Copy</button></div>
-<div id="feedback" role="status"></div>
-<div class="guide-links"><a href="docs/#install">Installation guide →</a><a href="docs/#join">Join a gateway →</a><a href="docs/#mfa">Pair a browser →</a><a href="docs/#server-panel">Cloudflare &amp; password reset →</a></div>
-<p>Choose <b>1</b> for a new desktop pair or <b>5</b> to upgrade both desktop apps without restarting your tunnel. Choose local access, a temporary Cloudflare URL or a named tunnel for lasting browser pairing.</p>
+<div class="rail"><div class="wrap"><span>Run your local tools</span><b>Codex</b><b>Claude Code</b><b>OpenCode</b><b>Antigravity</b></div></div>
+<section id="workflow" class="wrap block">
+<div class="tag">Product tour</div>
+<h2>From a task to a working desktop.</h2>
+<div class="tour">
+<div class="options" role="group" aria-label="Product views">
+<button aria-pressed="true" data-shot="new-task"><span>01</span>Aether tasks<small>Send reviewed instructions to a coding CLI on a chosen machine. Follow progress, inspect output and answer prompts in its terminal.</small></button>
+<button aria-pressed="false" data-shot="ui-desktop"><span>02</span>Remote desktop<small>See the screen first. Unlock keyboard, mouse and two-way text clipboard with a paired browser and authenticator code.</small></button>
+<button aria-pressed="false" data-shot="ui-files"><span>03</span>Files &amp; Shell<small>Move files between computers or open a terminal under the host account to inspect a build and run commands.</small></button>
+<button aria-pressed="false" data-shot="web-environment"><span>04</span>Configure<small>Scan for tools, inspect the exact installation plan and apply approved changes. Follow activity in Aether.</small></button>
+<button aria-pressed="false" data-shot="command-center"><span>05</span>Fleet overview<small>Find connected devices and check their status. Run separately enrolled, view-only Linux workspaces for independent sessions.</small></button>
+</div>
+<figure><a href="docs/img/new-task.png" target="_blank" rel="noopener" aria-label="Open full-size screenshot in a new tab"><img src="docs/img/new-task.png" alt="Aether task creation" loading="lazy"></a><figcaption>Product screenshot · Example data<a href="docs/#aether">Read the guide ↗</a></figcaption></figure>
+</div>
+</section>
+<section class="work block wrap" id="aether">
+<div><div class="tag">Aether task manager</div><h2>One project.<br>Several computers.</h2>
+<p>Split a request into up to 12 parts. Assign each to an idle tool on the same machine or another unlocked computer. Review every destination before you send.</p>
+<p>Plan manually or ask OpenAI, Anthropic, Gemini, NVIDIA or Groq for suggestions. AI planning sends your instructions to the provider you choose.</p>
+<a href="docs/#allocation">See how assignments work →</a></div>
+<div class="plan"><div class="line"><strong>Prepare a release</strong><small>Example plan</small></div>
+<ol><li><b>01</b><div>Test checkout<samp>Codex · Studio Mac</samp></div><span>Passed</span></li>
+<li><b>02</b><div>Review the API changes<samp>Claude Code · Ubuntu PC</samp></div><span>Running</span></li>
+<li><b>03</b><div>Inspect the build logs<samp>OpenCode · Build server</samp></div><span>In review</span></li></ol>
+<div class="console" hidden><small>Sample session activity</small><samp></samp></div>
+<div class="player" hidden><button type="button">Pause</button><progress max="100" value="0" aria-label="Example plan playback"></progress><button type="button">Replay</button></div>
+<a href="docs/#configure">Configure tools on a host ↗</a></div>
+</section>
+<section class="wrap block trust"><div class="tag">Access &amp; control</div><h2>You decide who can act.</h2>
+<div class="columns">
+<article><h3>Host your own gateway</h3><p>Start locally with Server. For access away from home, use a named Cloudflare tunnel or your own HTTPS gateway. Keep the hostname stable for browser pairing.</p><a href="docs/#remote">Networking options →</a></article>
+<article><h3>Verify each computer</h3><p>Install Agent on each additional computer. Use a one-time code and compare the fingerprint. Desktop sessions start view-only with end-to-end encryption.</p><a href="docs/#join">Pair a computer →</a></article>
+<article><h3>Unlock when needed</h3><p>Pair a browser locally and unlock operator control for up to 30 minutes with MFA. The host chooses which coding tools and installs are allowed.</p><a href="docs/#mfa">Set up browser MFA →</a></article>
+</div></section>
+<section class="wrap block" id="install">
+<div class="tag">Quick start</div><h2>Set up Desqlo your way.</h2>
+<p>Run the command yourself, paste a setup prompt into your coding agent, or save a reusable skill. All three use the same prebuilt release.</p>
+<div class="setup">
+<div class="modes" role="group" aria-label="Setup method">
+<button aria-pressed="true" data-mode="command">Terminal</button>
+<button aria-pressed="false" data-mode="prompt">Agent prompt</button>
+<button aria-pressed="false" data-mode="skill">Agent skill</button>
+</div>
+<div class="body">
+<div id="command"><h3>Run in a terminal as your regular user</h3>
+<pre>curl -fsSL https://desqlo.pages.dev/install.sh | sh</pre>
+<p>Choose 1 for Server and Agent, 2 to join a gateway, 3 or 4 for headless setup, or 5 to upgrade desktop apps. The installer checks the package SHA-256.</p></div>
+<div id="prompt" hidden><label for="goal">What should your agent set up?</label>
+<select id="goal"><option value="1">New local Server and Agent</option><option value="2">Agent only · join my gateway</option><option value="3">New headless pair</option><option value="4">Headless Agent only</option><option value="5">Upgrade existing desktop apps</option></select>
+<pre tabindex="0"></pre><p>Paste into a coding agent with terminal access on the target computer. Enter credentials yourself in the local terminal or app.</p></div>
+<div id="skill" hidden><h3>Reusable setup skill</h3><pre tabindex="0">
+---
+name: desqlo-install
+description: Install, join or upgrade a self-hosted Desqlo desktop or headless agent on macOS or supported Linux using verified prebuilt packages. Use for Desqlo setup and pairing requests.
+---
+
+# Configure Desqlo
+
+1. Identify the OS, CPU, desktop session and existing installation using metadata only. Confirm the user's intended role if ambiguous. Ubuntu 22.04 desktop needs x86-64 and Xorg. Ubuntu 24.04 supports x86-64 and ARM64. Check https://desqlo.pages.dev/docs/#install for other targets. Stop on an unsupported platform, conflicting identity or occupied port for a new gateway.
+2. For an authorized install, download https://desqlo.pages.dev/install.sh into a private temporary directory with curl -fsSL. Check the script against SHA-256 1f35ed2599a075010972627c4d446dc3b855a00adb6bf3817f73f2502d5af4b6 using shasum -a 256 or sha256sum. Stop on mismatch. Run sh on the checked file in the owner's interactive terminal as a regular user. The script verifies the release archive. Only Linux package management needs sudo.
+3. Choose 1 for a new Server and Agent. Select local access by default. Choose 2 for Agent only on an existing gateway. Use 3 or 4 for the corresponding headless roles and keep that terminal open. Choose 5 for desktop upgrades. Preserve existing processes, URLs, database, operator records and device identity. Never force enrollment or reset passwords.
+4. Hand private prompts to the owner locally. Keep passwords, enrollment tokens, QR codes, authenticator codes and keys out of chat, logs and screenshots. For a new desktop gateway let the installer enroll this computer. To join, have the owner issue a one-use code under Server → Devices with sharing stopped, then use Agent → Enroll with the verified HTTPS origin.
+5. Verify installed apps and enrollment status. For a new local gateway check http://localhost:8090 when running. Let the owner compare the device fingerprint before trust. Keep access view-only. Start desktop sharing, expose a tunnel, enable MFA control or allow tools only when separately requested. Never stop an existing Quick Tunnel to test an upgrade.
+6. Report verified results, pending owner steps, how to open and stop the apps, and any blockers. Distinguish installed files from running versions. For headless sessions Ctrl+C stops the foreground process.
+</pre><p>Save as <code>~/.codex/skills/desqlo-install/SKILL.md</code> for Codex or use your agent’s skills directory. Invoke with <code>$desqlo-install</code> and your setup goal.</p></div>
+<div class="copyrow"><button class="cta" id="copy">Copy command</button><a id="source" href="install.sh">Review installer ↗</a><span role="status" id="feedback"></span></div>
+</div></div>
+<noscript>For reusable agent instructions, <a href="desqlo-install/SKILL.md" download>download SKILL.md</a>.</noscript>
+<div class="guide-links"><a href="docs/#install">Installation guide →</a><a href="docs/#server-panel">Server controls →</a><a href="docs/#help">Troubleshooting →</a></div>
 <div id="downloads">
 <h3>Download 0.4.0-rc.2</h3>
 <p>This prerelease includes browser pairing and authenticator unlock. Choose a compressed archive below or open <a href="https://github.com/aadu999/Desqlo/releases">all releases</a> for stable builds and individual Debian packages.</p>
@@ -81,5 +131,5 @@
 <details><summary>Phones, tablets and Windows</summary>Use your browser to open your gateway over HTTPS. The installer is for macOS and supported Linux hosts. Remote access requires a separately configured route to your gateway.</details>
 </section>
 </main>
-<footer><a class="brand" href="./"><img src="favicon.svg" width="24" alt="">Desqlo</a><a href="https://github.com/aadu999/Desqlo/blob/main/docs/aether-guard.md">Security model ↗</a></footer>
+<footer class="wrap"><a class="brand" href="./"><img src="favicon.svg" width="24" alt="">Desqlo</a><a href="https://github.com/aadu999/Desqlo/blob/main/docs/aether-guard.md">Security model ↗</a></footer>
 </body></html>

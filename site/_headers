@@ -9,3 +9,6 @@
 /cloudflare-test.sh
   Content-Type: text/plain; charset=utf-8
   Cache-Control: no-cache
+/desqlo-install/SKILL.md
+  Content-Type: text/markdown; charset=utf-8
+  Cache-Control: no-cache
