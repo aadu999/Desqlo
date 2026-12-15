@@ -21,6 +21,10 @@ fn main() {
         c
     } else {
         let mut c = Command::new(format!("{arch}-linux-gnu-gcc"));
+        c.arg("-fstack-protector-strong");
+        // Rust places panel.o after its system libraries. Revisit the libc
+        // linker script here for the ARM64 stack guard supplied by ld.so.
+        println!("cargo:rustc-link-arg=-lc");
         let flags = Command::new("pkg-config")
             .args(["--cflags", "gtk+-3.0"])
             .output()
