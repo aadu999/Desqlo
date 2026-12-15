@@ -6,9 +6,9 @@ Desqlo provides prebuilt Raspberry Pi release packages (`.deb` and `.tar.gz`) fo
 
 | Device / OS | Architecture | Package variant | Included capabilities |
 |---|---|---|---|
-| Pi 4 / Pi 5 / CM4 / Pi 3 (64-bit Ubuntu 24.04 ARM64 / RPi OS Trixie+) | `aarch64` (`arm64`) | `ubuntu-24.04-arm` (`desqlo-agent` desktop **or** `desqlo-agent-headless`, `desqlo-server`, `aether-mcp`) | Desktop + Shell + Files + Aether |
-| Pi 3 / Pi 4 / Pi 5 / Zero 2 W (64-bit Raspberry Pi OS Bookworm / Debian 12+, glibc ≥ 2.35) | `aarch64` (`arm64`) | `rpi-arm64` (`desqlo-agent-headless`, `desqlo-server`, `aether-mcp`) | Shell + Files + Gateway + MCP |
-| Pi 2 / Pi 3 / Pi 4 / Zero 2 W (32-bit Raspberry Pi OS Bullseye / Bookworm `armhf`) | `armv7` (`armhf`) | `rpi-armv7` (`desqlo-agent-headless`, `desqlo-server`, `aether-mcp`) | Shell + Files + Gateway + MCP |
+| Pi 4 / Pi 5 / CM4 / Pi 3 (64-bit Ubuntu 24.04 ARM64) | `aarch64` (`arm64`) | `ubuntu-24.04-arm` (`desqlo-agent` desktop **or** `desqlo-agent-headless`, `desqlo-server`, `aether-mcp`) | Desktop + Shell + Files + Aether |
+| Pi 3 / Pi 4 / Pi 5 / Zero 2 W (64-bit Raspberry Pi OS Bookworm or Trixie / Debian 12+, glibc ≥ 2.35) | `aarch64` (`arm64`) | `rpi-arm64` (`desqlo-agent-headless`, `desqlo-server`, `aether-mcp`) | Shell + Files + Gateway + MCP |
+| Pi 2 / Pi 3 / Pi 4 / Zero 2 W (32-bit Raspberry Pi OS Bookworm or Trixie `armhf`) | `armv7` (`armhf`) | `rpi-armv7` (`desqlo-agent-headless`, `desqlo-server`, `aether-mcp`) | Shell + Files + Gateway + MCP |
 
 > **Why `rpi-arm64` / `rpi-armv7` target glibc 2.35:** Raspberry Pi OS Bookworm (Debian 12) ships glibc 2.36 while Ubuntu 24.04 ships glibc 2.39. Cross-compiling the Raspberry Pi release bundles on Ubuntu 22.04 ensures `desqlo-agent-headless`, `desqlo-server`, and `aether-mcp` run natively on Debian Bookworm/Trixie and Ubuntu 22.04+ without glibc version errors. If you want **full GUI desktop capture** on Raspberry Pi 4/5 with Raspberry Pi OS Bookworm, build natively on the Pi itself (see [Building directly on Raspberry Pi](#building-directly-on-raspberry-pi) below).
 
@@ -32,10 +32,12 @@ sudo apt install ./desqlo-agent-headless_*_armhf.deb
 ### Option B: `.tar.gz` bundle (no root required)
 
 ```bash
-tar xzf desqlo-<version>-linux-aarch64-rpi-arm64.tar.gz
-cd desqlo-<version>-linux-aarch64-rpi-arm64
-./install-desktop.sh --headless   # installs desqlo-agent + desqlo-server + aether-mcp into ~/.local/bin
+mkdir -m 700 desqlo-install && cd desqlo-install
+tar xzf ../desqlo-0.4.0-linux-aarch64-rpi-arm64.tar.gz
+sh install.sh 4
 ```
+
+Check the archive against the [release checksums](https://github.com/aadu999/Desqlo/releases/tag/v0.4.0) before unpacking. Use `linux-armv7-rpi-armv7` for 32-bit systems. Option 4 installs the headless Agent only. Option 3 adds Server and Aether MCP. The archive installs `~/.local/bin/desqlo-agent-headless`, so use that path in place of `desqlo-agent` in the package instructions below. For the two graphical apps use Ubuntu 24.04 ARM64 Desktop and choose option 1 in the [guided installer](https://desqlo.pages.dev/docs/#install).
 
 ---
 

@@ -51,7 +51,9 @@ jobs:
       - name: Check headless agent build (--no-default-features)
         run: cargo check -p desqlo-agent --no-default-features --all-targets
       - name: Test workspace
-        run: cargo test --workspace
+        env:
+          RUST_TEST_THREADS: 1
+        run: cargo test --workspace --locked
       - name: Test clipboard on a private X11 display
         run: xvfb-run -a cargo test --locked -p desqlo-agent --lib x11_clipboard_round_trip -- --ignored
       - name: Capture a private virtual display
