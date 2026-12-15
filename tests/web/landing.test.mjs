@@ -1,3 +1,4 @@
+import {spawnSync} from "node:child_process";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
@@ -29,6 +30,41 @@ test("all product tour screenshots and desktop release links exist in the catalo
   const installer = read("install.sh");
   const version = installer.match(/^version=(.+)$/m)[1];
   for (const [, target] of installer.matchAll(/([\w.-]+)\) checksum=/g)) {
-    assert.ok(page.includes("/desktop-" + version + "/desqlo-" + version + "-" + target + ".tar.gz"));
+    assert.ok(page.includes("/v" + version + "/desqlo-" + version + "-" + target + ".tar.gz"));
   }
+});
+
+test("the installer selects a pinned stable archive for each supported platform", () => {
+  const installer = read("install.sh");
+  assert.match(installer, /^version=\d+\.\d+\.\d+$/m);
+  assert.match(installer, /releases\/download\/v\$version/);
+  const pins = new Map(Array.from(installer.matchAll(/([\w.-]+)\) checksum=([a-f0-9]{64}) ;;/g), m => [m[1], m[2]]));
+  assert.equal(pins.size, 7);
+  const platform = installer.slice(installer.indexOf("fail(){"), installer.indexOf("fetch(){"))
+    .replace(". /etc/os-release", ":")
+    .replace("/usr/sbin/sysctl -n hw.optional.arm64", "echo 0");
+  const select = (ID, VERSION_ID, cpu, desktop = "yes", wayland = "", abi = "") =>
+    spawnSync("sh", ["-c", platform + '\ndpkg(){ echo "$abi"; }\nuname(){ case "$1" in -s) echo "$system";; -m) echo "$arch";; esac; }\nplatform; echo "$target"'], {
+      env: {ID, VERSION_ID, abi, arch: cpu, system: ID === "mac" ? "Darwin" : "Linux", desktop, DISPLAY: ":1", WAYLAND_DISPLAY: wayland},
+      encoding: "utf8"
+    });
+  for (const [expected, ...host] of [
+    ["macos-aarch64-apple-darwin", "mac", "15", "arm64"],
+    ["macos-x86_64-apple-darwin", "mac", "15", "x86_64"],
+    ["linux-x86_64-ubuntu-22.04", "ubuntu", "22.04", "x86_64"],
+    ["linux-x86_64-ubuntu-22.04", "debian", "12", "x86_64"],
+    ["linux-x86_64-ubuntu-24.04", "ubuntu", "24.04", "x86_64"],
+    ["linux-aarch64-ubuntu-24.04-arm", "ubuntu", "24.04", "aarch64", "yes", "wayland-0"],
+    ["linux-aarch64-rpi-arm64", "debian", "13", "aarch64", "no"],
+    ["linux-armv7-rpi-armv7", "raspbian", "12", "armv7l", "no"],
+    ["linux-armv7-rpi-armv7", "raspbian", "12", "aarch64", "no", "", "armhf"],
+  ]) {
+    const result = select(...host);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), expected);
+    assert.ok(pins.has(expected));
+  }
+  assert.equal(select("ubuntu", "22.04", "x86_64", "yes", "wayland-0").status, 1);
+  assert.equal(select("raspbian", "12", "armv7l").status, 1);
+  assert.equal(select("ubuntu", "20.04", "x86_64").status, 1);
 });

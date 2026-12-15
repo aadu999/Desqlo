@@ -20,7 +20,7 @@
 <main id="main">
 <section class="hero wrap">
 <div class="lead">
-<a class="release" href="#downloads"><i></i> Desktop RC2 <span>Native Mac &amp; Ubuntu apps ↗</span></a>
+<a class="release" href="#downloads"><i></i> Desqlo 0.4.0 <span>Native Mac &amp; Linux apps ↗</span></a>
 <h1>Your AI agents.<br><em>Your machines.</em></h1>
 <p>Split a project across coding agents on your own computers. Follow each task, review the output and take control of any connected desktop from one browser.</p>
 <div class="actions"><a class="cta" href="#install">Install Desqlo <span>↓</span></a><a class="secondary" href="#workflow">Explore the product <span>→</span></a></div>
@@ -102,7 +102,7 @@ description: Install, join or upgrade a self-hosted Desqlo desktop or headless a
 # Configure Desqlo
 
 1. Identify the OS, CPU, desktop session and existing installation using metadata only. Confirm the user's intended role if ambiguous. Ubuntu 22.04 desktop needs x86-64 and Xorg. Ubuntu 24.04 supports x86-64 and ARM64. Check https://desqlo.pages.dev/docs/#install for other targets. Stop on an unsupported platform, conflicting identity or occupied port for a new gateway.
-2. For an authorized install, download https://desqlo.pages.dev/install.sh into a private temporary directory with curl -fsSL. Check the script against SHA-256 1f35ed2599a075010972627c4d446dc3b855a00adb6bf3817f73f2502d5af4b6 using shasum -a 256 or sha256sum. Stop on mismatch. Run sh on the checked file in the owner's interactive terminal as a regular user. The script verifies the release archive. Only Linux package management needs sudo.
+2. For an authorized install, download https://desqlo.pages.dev/install.sh into a private temporary directory with curl -fsSL. Check the script against SHA-256 f699facf4166ded481ef68d9b591fcd138ff48b1b968022d5605bf03c05f4f2e using shasum -a 256 or sha256sum. Stop on mismatch. Run sh on the checked file in the owner's interactive terminal as a regular user. The script verifies the release archive. Only Linux package management needs sudo.
 3. Choose 1 for a new Server and Agent. Select local access by default. Choose 2 for Agent only on an existing gateway. Use 3 or 4 for the corresponding headless roles and keep that terminal open. Choose 5 for desktop upgrades. Preserve existing processes, URLs, database, operator records and device identity. Never force enrollment or reset passwords.
 4. Hand private prompts to the owner locally. Keep passwords, enrollment tokens, QR codes, authenticator codes and keys out of chat, logs and screenshots. For a new desktop gateway let the installer enroll this computer. To join, have the owner issue a one-use code under Server → Devices with sharing stopped, then use Agent → Enroll with the verified HTTPS origin.
 5. Verify installed apps and enrollment status. For a new local gateway check http://localhost:8090 when running. Let the owner compare the device fingerprint before trust. Keep access view-only. Start desktop sharing, expose a tunnel, enable MFA control or allow tools only when separately requested. Never stop an existing Quick Tunnel to test an upgrade.
@@ -113,18 +113,18 @@ description: Install, join or upgrade a self-hosted Desqlo desktop or headless a
 <noscript>For reusable agent instructions, <a href="desqlo-install/SKILL.md" download>download SKILL.md</a>.</noscript>
 <div class="guide-links"><a href="docs/#install">Installation guide →</a><a href="docs/#server-panel">Server controls →</a><a href="docs/#help">Troubleshooting →</a></div>
 <div id="downloads">
-<h3>Download 0.4.0-rc.2</h3>
-<p>This prerelease includes browser pairing and authenticator unlock. Choose a compressed archive below or open <a href="https://github.com/aadu999/Desqlo/releases">all releases</a> for stable builds and individual Debian packages.</p>
+<h3>Download 0.4.0</h3>
+<p>One stable release includes separate Server and Agent apps. Install both on your first desktop, then just Agent on each additional computer. See <a href="https://github.com/aadu999/Desqlo/releases/tag/v0.4.0">individual Debian packages</a> or choose an archive below.</p>
 <div class="guide-links">
-<a href="https://github.com/aadu999/Desqlo/releases/download/desktop-0.4.0-rc.2/desqlo-0.4.0-rc.2-macos-aarch64-apple-darwin.tar.gz">Mac · Apple silicon ↓</a>
-<a href="https://github.com/aadu999/Desqlo/releases/download/desktop-0.4.0-rc.2/desqlo-0.4.0-rc.2-macos-x86_64-apple-darwin.tar.gz">Mac · Intel ↓</a>
-<a href="https://github.com/aadu999/Desqlo/releases/download/desktop-0.4.0-rc.2/desqlo-0.4.0-rc.2-linux-ubuntu-22.04.tar.gz">Ubuntu 22.04 x86-64 ↓</a>
-<a href="https://github.com/aadu999/Desqlo/releases/download/desktop-0.4.0-rc.2/desqlo-0.4.0-rc.2-linux-ubuntu-24.04.tar.gz">Ubuntu 24.04 x86-64 ↓</a>
-<a href="https://github.com/aadu999/Desqlo/releases/download/desktop-0.4.0-rc.2/desqlo-0.4.0-rc.2-linux-ubuntu-24.04-arm.tar.gz">Ubuntu 24.04 ARM64 ↓</a>
-<a href="https://github.com/aadu999/Desqlo/releases/download/desktop-0.4.0-rc.2/desqlo-0.4.0-rc.2-linux-rpi-arm64.tar.gz">Raspberry Pi ARM64 ↓</a>
-<a href="https://github.com/aadu999/Desqlo/releases/download/desktop-0.4.0-rc.2/desqlo-0.4.0-rc.2-linux-rpi-armv7.tar.gz">Raspberry Pi ARMv7 ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0/desqlo-0.4.0-macos-aarch64-apple-darwin.tar.gz">Mac · Apple silicon ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0/desqlo-0.4.0-macos-x86_64-apple-darwin.tar.gz">Mac · Intel ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0/desqlo-0.4.0-linux-x86_64-ubuntu-22.04.tar.gz">Ubuntu 22.04 / Debian 12+ x86-64 · Xorg ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0/desqlo-0.4.0-linux-x86_64-ubuntu-24.04.tar.gz">Ubuntu 24.04 x86-64 ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0/desqlo-0.4.0-linux-aarch64-ubuntu-24.04-arm.tar.gz">Ubuntu 24.04 ARM64 ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0/desqlo-0.4.0-linux-aarch64-rpi-arm64.tar.gz">Raspberry Pi ARM64 · headless ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0/desqlo-0.4.0-linux-armv7-rpi-armv7.tar.gz">Raspberry Pi ARMv7 · headless ↓</a>
 </div>
-<div class="guide-links"><a href="https://github.com/aadu999/Desqlo/releases/download/desktop-0.4.0-rc.2/SHA256SUMS">SHA-256 checksums ↗</a><a href="docs/#cloud">Host your own gateway →</a><a href="https://github.com/aadu999/Desqlo">Source code ↗</a></div>
+<div class="guide-links"><a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0/SHA256SUMS">SHA-256 checksums ↗</a><a href="docs/#cloud">Host your own gateway →</a><a href="https://github.com/aadu999/Desqlo">Source code ↗</a></div>
 </div>
 <details open><summary>macOS</summary>Intel and Apple silicon. Both apps use native AppKit controls. Approve screen recording locally when needed.</details>
 <details><summary>Ubuntu, Debian and Raspberry Pi</summary>Ubuntu 22.04 on x86-64 requires Xorg for desktop. Ubuntu 24.04 supports x86-64 and ARM64. Debian 12+ x86-64 and headless Raspberry Pi packages are experimental.</details>

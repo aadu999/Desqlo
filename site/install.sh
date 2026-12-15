@@ -1,8 +1,8 @@
 #!/bin/sh
 # Keep all input on the terminal, even when the script arrives through curl.
 set -eu
-version=0.4.0-rc.2
-base=https://github.com/aadu999/Desqlo/releases/download/desktop-$version
+version=0.4.0
+base=https://github.com/aadu999/Desqlo/releases/download/v$version
 fail(){ echo "$*" >&2; exit 1; }
 platform(){
     os=$(uname -s)
@@ -13,26 +13,35 @@ platform(){
         case "$cpu" in arm64|aarch64) target=macos-aarch64-apple-darwin;; x86_64) target=macos-x86_64-apple-darwin;; *) fail "Unsupported Mac."; esac ;;
       Linux)
         . /etc/os-release
+        # Pi OS can run 32-bit user space on a 64-bit kernel.
+        case "$ID" in
+          debian|raspbian|ubuntu)
+            case "$(dpkg --print-architecture 2>/dev/null || :)" in
+              amd64) cpu=x86_64 ;; arm64) cpu=aarch64 ;; armhf) cpu=armv7l ;;
+              '') ;;
+              *) fail "Unsupported Linux user space." ;;
+            esac ;;
+        esac
         major=${VERSION_ID%%.*}
         target=
         case "$ID:$cpu" in
           ubuntu:x86_64)
-            if [ "$major" -ge 24 ]; then target=linux-ubuntu-24.04
-            elif [ "$major" -ge 22 ]; then target=linux-ubuntu-22.04; fi ;;
-          ubuntu:aarch64) if [ "$major" -ge 24 ]; then target=linux-ubuntu-24.04-arm; fi ;;
+            if [ "$major" -ge 24 ]; then target=linux-x86_64-ubuntu-24.04
+            elif [ "$major" -ge 22 ]; then target=linux-x86_64-ubuntu-22.04; fi ;;
+          ubuntu:aarch64) if [ "$major" -ge 24 ]; then target=linux-aarch64-ubuntu-24.04-arm; fi ;;
           debian:*|raspbian:*)
             if [ "$major" -ge 12 ]; then
               case "$cpu:$desktop" in
-                x86_64:*) target=linux-ubuntu-22.04 ;;
-                armv7l:no) target=linux-rpi-armv7 ;;
-                aarch64:no) target=linux-rpi-arm64 ;;
+                x86_64:*) target=linux-x86_64-ubuntu-22.04 ;;
+                armv7l:no) target=linux-armv7-rpi-armv7 ;;
+                aarch64:no) target=linux-aarch64-rpi-arm64 ;;
               esac
             fi ;;
         esac
         [ -n "$target" ] || fail "No compatible release. Raspberry Pi requires headless mode."
         if [ "$desktop" = yes ]; then
           [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || fail "Run from a desktop terminal or choose headless."
-          if [ "$target" = linux-ubuntu-22.04 ] && [ -n "${WAYLAND_DISPLAY:-}" ]; then fail "Choose Xorg at login for this release."; fi
+          if [ "$target" = linux-x86_64-ubuntu-22.04 ] && [ -n "${WAYLAND_DISPLAY:-}" ]; then fail "Choose Xorg at login for this release."; fi
         fi ;;
       *) fail "Unsupported operating system." ;;
     esac
@@ -139,13 +148,13 @@ bootstrap(){
     state=$HOME/.local/share/desqlo/quickstart
     case "$target" in
 # BEGIN DIGESTS
-      linux-rpi-arm64) checksum=037bf417896fafc7110faa84a3d75e7df8149b17bd566781f9bee2f552a119c5 ;;
-      linux-rpi-armv7) checksum=de3cac6f8d31b08567cfb44ac78c77c0ca35ff46a302d6e63eaa38aed6500aea ;;
-      linux-ubuntu-22.04) checksum=64cf44b8ad6c3422b8240038e0001565a64000b336e82f8abb91c0b990d839c0 ;;
-      linux-ubuntu-24.04-arm) checksum=d796b3a9777135214d67b1137c66200d326d2c291e9340c33d344dd0736837e1 ;;
-      linux-ubuntu-24.04) checksum=7aa3212f0de24775671b66078fd4705fc245951a463668726eef0af7b21c3281 ;;
-      macos-aarch64-apple-darwin) checksum=e7a50007529d155826653997321c5452c904179e593c1460df7232dc9800dcdc ;;
-      macos-x86_64-apple-darwin) checksum=15abb22f4fb35616d790a70aa9f493d93121b094c820c26b269791a6c2793995 ;;
+      linux-aarch64-rpi-arm64) checksum=9db7886ad96aa1cd3af6d6f8b2b03596a124aa47057f342d59e244c80f808729 ;;
+      linux-armv7-rpi-armv7) checksum=48d2db8f28912503f99c25dcb88fbae993aab9db50918b9c426e0fbf4eff24b7 ;;
+      linux-x86_64-ubuntu-22.04) checksum=4ca1d5f5bb875d04001910743704254d7f15267742eae868544defa33fa43235 ;;
+      linux-aarch64-ubuntu-24.04-arm) checksum=3c93c487bc4e325728074ada23ef139f281f3c2bafdb7084696d0d02f3140fb7 ;;
+      linux-x86_64-ubuntu-24.04) checksum=7d537a88634d4d77dfc3fed7e995c14d41ff94099b188866f491de199045e791 ;;
+      macos-aarch64-apple-darwin) checksum=d78f2df67df54d0d9fd7f48187fa584c6b073d97dce7d30c73bf651e91e8415f ;;
+      macos-x86_64-apple-darwin) checksum=c0ffa221bc29846a4917d00c98040c0da8f9e851dc8f754309ba845955022db9 ;;
 # END DIGESTS
       *) fail "Missing release digest." ;;
     esac
@@ -156,7 +165,11 @@ bootstrap(){
     if [ "$os" = Linux ] && [ "$desktop" = yes ]; then
       case "$target" in
         *24.04*) set -- libgtk-3-0t64 libpipewire-0.3-0t64 wl-clipboard ;;
-        *) set -- libgtk-3-0 ;;
+        *) if [ "$ID" = debian ] && [ "$major" -ge 13 ]; then
+             set -- libgtk-3-0t64
+           else
+             set -- libgtk-3-0
+           fi ;;
       esac
       sudo apt-get update
       sudo apt-get install --no-remove --no-install-recommends -y procps libxkbcommon0 libdbus-1-3 xclip rsync "$@"

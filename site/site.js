@@ -149,7 +149,7 @@ ${goals[one("#goal").selectedIndex]}
 
 Setup
 1. Check OS, CPU, desktop session, existing Desqlo apps and enrollment status without reading private files. Stop on a conflict or unsupported platform. See https://desqlo.pages.dev/docs/#install.
-2. Download https://desqlo.pages.dev/install.sh to a private temporary directory using curl -fsSL. Verify SHA-256 1f35ed2599a075010972627c4d446dc3b855a00adb6bf3817f73f2502d5af4b6. Stop if it differs.
+2. Download https://desqlo.pages.dev/install.sh to a private temporary directory using curl -fsSL. Verify SHA-256 f699facf4166ded481ef68d9b591fcd138ff48b1b968022d5605bf03c05f4f2e. Stop if it differs.
 3. Run the verified file with sh in my interactive terminal as my regular user. Follow the goal above. Hand password, sudo, pairing and OS permission prompts to me locally. Never collect secrets in chat, logs or screenshots.
 
 Boundaries

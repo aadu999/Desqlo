@@ -39,7 +39,7 @@
 </aside>
 <main>
 <section id="start">
-<div class="kicker">Field guide &nbsp; / &nbsp; 0.4.0-rc.2</div>
+<div class="kicker">Field guide &nbsp; / &nbsp; 0.4.0</div>
 <h1>Connect your computers.</h1>
 <p class="intro">One gateway keeps your device list. An agent runs on each computer you want to reach. Open the gateway in your browser to see desktops, move files and review coding tasks.</p>
 <div class="paths"><a href="#gateway"><b>My first computer →</b><span>Install a gateway and agent together.</span></a><a href="#join"><b>I have a gateway →</b><span>Add an agent and keep your current fleet.</span></a></div>
@@ -55,12 +55,12 @@
 </section>
 <section id="install"><div class="kicker">02 / Installation</div>
 <h2>Install the right release</h2>
-<p>Open Terminal on the machine you want to add. Use your normal account with curl installed. Review the <a href="../install.sh">installer</a> before running downloaded code. This command selects a prebuilt release candidate. It checks the release checksum list against a pinned SHA-256, then verifies the selected archive before extraction.</p>
-<pre><code>curl -fsSL https://raw.githubusercontent.com/aadu999/Desqlo/main/site/install.sh | sh</code></pre>
+<p>Open Terminal on the machine you want to add. Use your normal account with curl installed. Review the <a href="../install.sh">installer</a> before running downloaded code. The installer selects a prebuilt stable release for your operating system and CPU, then verifies the archive against its pinned SHA-256 before extraction.</p>
+<pre><code>curl -fsSL https://desqlo.pages.dev/install.sh | sh</code></pre>
 <p>Use your regular account. Press Enter at the first question to cancel. Choose a password with at least 12 characters on one line. Short entries and mismatches prompt again. If setup stopped before creating an account, repeat option 1.</p>
 <ol><li><b>Server and Agent</b> enrolls this desktop. Choose local access, a Quick Tunnel or a named tunnel.</li><li><b>Agent only</b> joins an existing gateway.</li><li><b>Headless pair</b> runs a local server and observer in this terminal.</li><li><b>Headless agent</b> joins an HTTPS gateway.</li><li><b>Upgrade</b> replaces installed desktop programs and backs up previous files under <code>~/.local/share/desqlo/backups</code>. Running sessions keep their current version until the next launch. No new enrollment is needed.</li></ol>
 <table><thead><tr><th>Host</th><th>Selection and prerequisites</th></tr></thead><tbody>
-<tr><td>Mac</td><td>Apple silicon or Intel. Native AppKit. The prerelease uses ad-hoc signatures. Review Screen Recording and Accessibility for Desqlo Agent if macOS requests them after an upgrade.</td></tr>
+<tr><td>Mac</td><td>Apple silicon or Intel. Native AppKit. The Mac build uses ad-hoc signatures. Review Screen Recording and Accessibility for Desqlo Agent if macOS requests them after an upgrade.</td></tr>
 <tr><td>Ubuntu 22.04, x86-64</td><td>Xorg build. At login select your account, then the gear menu and <b>Ubuntu on Xorg</b>. Use headless mode if you cannot switch.</td></tr>
 <tr><td>Ubuntu 24.04+, x86-64 or ARM64</td><td>24.04 desktop build with X11 and Wayland backends. A Wayland session may require portal approval. Later versions need local compatibility checks.</td></tr>
 <tr><td>Debian 12+ and Pi OS</td><td>Experimental. Debian x86-64 uses the 22.04 Xorg build. ARM64 and ARMv7 use headless Pi builds. Native ARM64 Ubuntu 24.04 is a separate choice.</td></tr>
@@ -71,8 +71,9 @@
 <ol><li>Choose <b>1</b> for a desktop or <b>3</b> without a display. Enter a computer name and set the admin password.</li><li>On a desktop, select <b>Gateway → Open dashboard</b> for local access. For remote access confirm <b>Cloudflare → Start tunnel</b> before opening the dashboard.</li><li>Sign in as <code>admin</code>. In Agent choose <b>Session → View only</b>. Compare the fingerprint independently before trusting the computer.</li></ol>
 <figure><img loading="lazy" src="img/ui-login.png" alt="Sign in to your fleet with an account and password"><figcaption>The gateway login protects your fleet. The authenticator for desktop control is a separate check on the destination computer.</figcaption></figure>
 <h3 id="server-panel">Native Server controls</h3>
-<p><a href="https://github.com/aadu999/Desqlo/releases/tag/desktop-0.4.0-rc.2">Desqlo Server and Agent</a> run Rust with AppKit on Mac and GTK on Linux. Open Server for gateway status, Cloudflare, device enrollment, account recovery and AI providers. Use Agent for desktop sharing, browser MFA, tools and workspaces.</p>
-<figure><img loading="lazy" src="img/native-server.png" alt="Ubuntu Server window with five tabs"><figcaption>Server on Ubuntu 22.04. Open Devices to issue a one-time code.</figcaption></figure>
+<p><a href="https://github.com/aadu999/Desqlo/releases/tag/v0.4.0">Desqlo Server and Agent</a> run Rust with AppKit on Mac and GTK on Linux. Open Server for gateway status, Cloudflare, device enrollment, account recovery and AI providers. Use Agent for desktop sharing, browser MFA, tools and workspaces.</p>
+<figure><img loading="lazy" src="img/native-server.png" alt="Server on Ubuntu with Gateway selected in the sidebar"><figcaption>On Ubuntu, name the next computer in Gateway or open Devices to issue a one-time code.</figcaption></figure>
+<figure><img loading="lazy" src="img/mac-server.png" alt="Desqlo Server Gateway on macOS"><figcaption>On Mac, use the same sidebar to manage your gateway, Cloudflare tunnel and devices.</figcaption></figure>
 <p>Server manages the personal gateway it starts. If an older supervisor owns a running Quick Tunnel, keep that process alive to retain its URL. An upgrade preserves the process but cannot transfer it to another window.</p>
 <h3 id="reset-password">Reset the local admin password</h3>
 <ol><li>On the gateway computer, use the operating system account that owns the installation. Select <b>Stop server</b> and wait for Stopped. Other connected viewers will disconnect.</li><li>Select <b>Reset admin password</b> and enter the same new password twice. Use at least 12 characters on one line. Store it privately.</li><li>Start the server again or use <b>Start tunnel</b> to resume the public route. Sign in again, then use a fresh authenticator code to unlock control. Old browser sessions are invalidated. Devices, security keys and the browser’s MFA pairing are retained.</li></ol>
@@ -85,7 +86,8 @@
 <ol><li>On the original server select <b>Devices → Create pairing code</b> with a unique device name. For a managed server, run the following under its service account with the correct database path.</li></ol>
 <pre><code>desqlo-server --db /path/to/gateway.db add-device --pair "Studio PC"</code></pre>
 <ol start="2"><li>Transfer the code privately. It expires in five minutes and works once. Never send it to support or publish it in a screenshot.</li><li>On the new computer enter the exact gateway URL, for example <code>https://access.example.org</code>. Paste the token in <b>Enroll → Pairing code</b>, select <b>Pair this computer</b> and review the destination.</li><li>Start the view-only agent from the signed-in desktop. Compare its saved fingerprint with the browser prompt. If the code expired, create another on the same gateway.</li></ol>
-<figure><img loading="lazy" src="img/native-agent.png" alt="Agent Session tab on Ubuntu"><figcaption>Start view-only. Leave both allowlists blank to disable remote task launches and installs.</figcaption></figure>
+<figure><img loading="lazy" src="img/native-agent.png" alt="Agent Session settings on Ubuntu"><figcaption>Start view-only. Leave both allowlists blank to disable remote task launches and installs.</figcaption></figure>
+<figure><img loading="lazy" src="img/mac-agent.png" alt="Desqlo Agent Session on macOS"><figcaption>On Mac, open Session to choose what to share. Use Enroll when joining an existing gateway.</figcaption></figure>
 <p>On an already enrolled machine, skip enrollment and start the agent. A different computer on the same network still needs its own token. A new browser instead needs <a href="#mfa">browser pairing</a> for control.</p>
 </section>
 <section id="mfa"><div class="kicker">05 / Browser access</div><h2>Unlock one browser connection</h2>
@@ -140,7 +142,7 @@ export DESQLO_DISCOVER_AGENTS=encrypted
 "$AGENT" run</code></pre>
 <p>Use <code>DESQLO_AGENT_BIN_DIRS</code> for several colon-separated trusted directories. Include only intended tools. A project folder sets the starting location, not a security boundary. The provider may receive prompts and project contents. Retain normal CLI trust prompts and command approvals.</p></details>
 <h3 id="allocation">Split work across computers</h3>
-<p><b>Included in desktop RC2.</b> Open <b>Task manager</b> and unlock a primary computer. Use <b>Add computer</b> to unlock another verified device with its own MFA. For a single computer, choose separate idle tools such as Codex and Claude Code. A detected tool must also be enabled in that computer’s project settings.</p>
+<p><b>Included in Desqlo 0.4.0.</b> Open <b>Task manager</b> and unlock a primary computer. Use <b>Add computer</b> to unlock another verified device with its own MFA. For a single computer, choose separate idle tools such as Codex and Claude Code. A detected tool must also be enabled in that computer’s project settings.</p>
 <ol><li>Write one instruction per line and select <b>Split and assign</b>. Use up to 12 parts. Give each writer a separate project folder or worktree when edits could overlap.</li><li>Select a distinct idle tool on the intended machine for each part. Choose <b>Review assignments</b> and check the project, destination and text before sending.</li><li>Keep the workspace connected. In <b>Session activity</b>, use <b>Open terminal</b> to inspect output or answer prompts. <b>Close task</b> ends that terminal. Disconnecting clears the session plan.</li></ol>
 <details><summary>Optional AI suggestions</summary><p>On a gateway running the updated launcher, open <b>Desqlo Server → AI providers</b>. Save the model ID and key locally for OpenAI, Anthropic, Gemini, NVIDIA or Groq. Reopen <b>Ask Desqlo</b>. For other compatible endpoints see the <a href="https://github.com/aadu999/Desqlo">gateway settings</a>. Using <b>Suggest with AI</b> shares the submitted instructions with the selected provider. Remove sensitive content and review each proposal before dispatch. Manual assignment works without a provider.</p></details>
 <h3>From draft to result</h3>
@@ -200,8 +202,8 @@ Agents  ── HTTPS / WSS ──┘                                  │
                                                         SQLite</code></pre>
 <p>For a small pilot, start with Ubuntu 24.04 x86-64, 2 vCPUs, 2 GB RAM and 20 GB persistent SSD near your users. These are planning estimates. Measure concurrent streams and outbound traffic. A sustained 5 Mbit/s stream costs about 2.25 GB of outgoing data per hour before overhead. Start with one gateway process because connected agents and viewers share live in-memory state.</p>
 <ol><li>Allow public TCP 80 and 443 for Caddy. Restrict administrative access to your management network. Keep port 8090 on loopback. Use a dedicated VM and protect it like an administrator computer because it serves the browser application.</li>
-<li>For a new gateway, download the <a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0-rc.1/desqlo-server_0.4.0.rc.1-1.ubuntu24.04_amd64.deb">Ubuntu 24.04 AMD64 server package</a> and <a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0-rc.1/SHA256SUMS">checksums</a> into an empty directory. Stop if verification fails. Initialize the owner password in a private terminal.</li></ol>
-<pre><code>sha256sum --check --ignore-missing SHA256SUMS &amp;&amp; sudo apt install ./desqlo-server_0.4.0.rc.1-1.ubuntu24.04_amd64.deb
+<li>For a new gateway, download the <a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0/desqlo-server_0.4.0-1.ubuntu24.04_amd64.deb">Ubuntu 24.04 AMD64 server package</a> and <a href="https://github.com/aadu999/Desqlo/releases/download/v0.4.0/SHA256SUMS">checksums</a> into an empty directory. Stop if verification fails. Initialize the owner password in a private terminal.</li></ol>
+<pre><code>sha256sum --check --ignore-missing SHA256SUMS &amp;&amp; sudo apt install ./desqlo-server_0.4.0-1.ubuntu24.04_amd64.deb
 sudo -u desqlo desqlo-server --db /var/lib/desqlo/desqlo.db init-admin</code></pre>
 <p>Set these values in <code>/etc/default/desqlo-server</code>. Replace the example domain everywhere.</p>
 <pre><code>DESQLO_RP_ID=access.example.org
@@ -253,7 +255,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://access.example.org/api/devices
 <details><summary>No QR or a blank desktop</summary><p>The QR appears during local Browser access setup after checking the public code. The manual key works offline. For missing video check screen recording permission, display availability, login state and the selected build. A headless agent provides no video.</p></details>
 <details><summary>Mouse, keyboard or clipboard does nothing</summary><p>Look for Operator until. Check macOS Accessibility or the desktop portal, then click the remote canvas. Try Paste text with a short harmless string. Use Shell’s own controls inside a terminal.</p></details>
 <details><summary>No agents, Configure or task results</summary><p>Check the process filter, discovery scope, approved executable directory, helper path and session permissions. A draft requires a review and start. Inspect the CLI for a login, trust or approval prompt. Do not repeatedly launch duplicate tasks.</p></details>
-<details><summary>Checksum mismatch or unsupported release</summary><p>Stop. Confirm the selected OS, CPU and published candidate. Retry from the official installer after checking connectivity. Never disable checksum verification or substitute a binary from another platform.</p></details>
+<details><summary>Checksum mismatch or unsupported release</summary><p>Stop. Confirm the selected OS, CPU and published release. Retry from the official installer after checking connectivity. Never disable checksum verification or substitute a binary from another platform.</p></details>
 <p>Still stuck? See the <a href="https://github.com/aadu999/Desqlo/blob/main/docs/aether-guard.md">security model</a> or <a href="https://github.com/aadu999/Desqlo/issues">report an issue</a>. Include the version, OS, mode and redacted error. Exclude keys, login details, private hostnames and session data.</p>
 <a href="#start">Back to the beginning ↑</a></section>
 </main></div>
