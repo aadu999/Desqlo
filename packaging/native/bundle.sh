@@ -41,7 +41,7 @@ case "$platform" in
 <key>CFBundleIconFile</key><string>Desqlo.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.4.0</string>
-<key>CFBundleVersion</key><string>402</string>
+<key>CFBundleVersion</key><string>403</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSScreenCaptureUsageDescription</key><string>Share the screen during an active Desqlo session.</string>
 </dict></plist>
@@ -63,4 +63,4 @@ PLIST
  *) exit 2 ;;
 esac
 if [ -f "$src/aether-mcp" ]; then cp "$src/aether-mcp" "$root/bin/"; fi
-COPYFILE_DISABLE=1 tar -czf "$out/desqlo-${VERSION:-0.4.0-rc.2}-$platform.tar.gz" -C "$root" .
+COPYFILE_DISABLE=1 tar -czf "$out/desqlo-${VERSION:-0.4.0}-$platform.tar.gz" -C "$root" .

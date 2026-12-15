@@ -54,6 +54,13 @@ assets = [
 
 [package.metadata.deb.variants.cross]
 depends = "libc6 (>= 2.31), adduser"
+assets = [
+    ["target/release/desqlo-server", "usr/bin/", "755"],
+    ["../../packaging/linux/desqlo-server.service", "usr/lib/systemd/system/", "644"],
+    ["../../packaging/linux/deb/server/sysusers.conf", "usr/lib/sysusers.d/desqlo-server.conf", "644"],
+    ["../../packaging/linux/deb/server/tmpfiles.conf", "usr/lib/tmpfiles.d/desqlo-server.conf", "644"],
+    ["../../README.md", "usr/share/doc/desqlo-server/README.md", "644"],
+]
 
 [dev-dependencies]
 ed25519-dalek = { workspace = true }

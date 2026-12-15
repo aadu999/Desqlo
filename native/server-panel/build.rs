@@ -3,6 +3,7 @@ fn main() {
     let mac = std::env::var("CARGO_CFG_TARGET_OS").unwrap() == "macos";
     let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap();
     println!("cargo:rerun-if-changed=forms.h");
+    println!("cargo:rerun-if-changed=classic.h");
     let file = if mac { "panel.m" } else { "panel.c" };
     println!("cargo:rerun-if-changed={file}");
     let obj = format!("{}/panel.o", std::env::var("OUT_DIR").unwrap());

@@ -1,49 +1,112 @@
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
 #include "forms.h"
+#include "classic.h"
 @interface Controller:NSObject<NSWindowDelegate>
 @end
 static Controller *controller;
 static NSWindow *window;
 static NSTextField *state,*url;
 static NSTextView *output;
-static NSTabView *tabs;
-static NSStackView *box,*buttons;
+static NSView *pages[8];
+static NSButton *nav[8];
+static const char *names[8],*hints[8];
+static NSTextField *headline,*summary;
 static NSControl *entries[8][5];
+static int selected,top,left;
+static NSColor *rgb(int color){
+    return [NSColor colorWithSRGBRed:(color>>16)/255. green:((color>>8)&255)/255. blue:(color&255)/255. alpha:1];
+}
+@interface Art:NSView
+@property int role;
+@end
+@implementation Art
+- (BOOL)isFlipped{return YES;}
+- (void)drawRect:(NSRect)rect{illustrate(NSGraphicsContext.currentContext.CGContext,self.role);}
+@end
+static void art(int role,NSRect frame){
+    Art *view=[[Art alloc]initWithFrame:frame];view.role=role;
+    [window.contentView addSubview:view];
+}
+// Keep native button semantics, keyboard activation and accessibility.
+@interface ClassicButton:NSButton
+@property BOOL sidebar;
+@property BOOL accent;
+@end
+@implementation ClassicButton
+- (void)drawRect:(NSRect)rect{
+    BOOL active=self.sidebar && self.state==NSControlStateValueOn;
+    int background=self.highlighted?0x29535c:active?ACTIVE:self.sidebar?INK:self.accent?MINT:FIELD;
+    [rgb(background) setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:3 yRadius:3]fill];
+    int foreground=self.highlighted?TEXT:active?MINT:self.sidebar?SUB:self.accent?INK:TEXT;
+    NSDictionary *attrs=@{NSFontAttributeName:[NSFont systemFontOfSize:self.sidebar?14:13 weight:NSFontWeightSemibold],
+                           NSForegroundColorAttributeName:rgb(foreground)};
+    NSSize size=[self.title sizeWithAttributes:attrs];
+    [self.title drawAtPoint:NSMakePoint(self.sidebar?15:floor((NSWidth(self.bounds)-size.width)/2),
+         floor((NSHeight(self.bounds)-size.height)/2)) withAttributes:attrs];
+}
+@end
 static NSTextField *label(NSString *title,int size,BOOL bold){
     NSTextField *l=[NSTextField wrappingLabelWithString:title];
     l.font=[NSFont systemFontOfSize:size weight:bold?NSFontWeightSemibold:NSFontWeightRegular];
     l.preferredMaxLayoutWidth=636;
     return l;
 }
-static void width(NSView *v,int n){[v.widthAnchor constraintEqualToConstant:n].active=YES;}
+static NSTextField *caption(NSString *title,int size,BOOL bold,int color,NSRect frame){
+    NSTextField *l=label(title,size,bold);
+    l.frame=frame;l.preferredMaxLayoutWidth=frame.size.width;l.textColor=rgb(color);
+    [window.contentView addSubview:l];return l;
+}
+static ClassicButton *make(NSString *s,SEL action,int tag){
+    ClassicButton *b=[[ClassicButton alloc]initWithFrame:NSZeroRect];
+    b.title=s;b.target=controller;b.action=action;b.tag=tag;b.bordered=NO;
+    b.font=[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    return b;
+}
+static void selectPage(int index){
+    selected=index;
+    for(int i=0;i<=page;i++){
+        pages[i].hidden=i!=index;
+        nav[i].state=i==index?NSControlStateValueOn:NSControlStateValueOff;
+        nav[i].needsDisplay=YES;
+    }
+    headline.stringValue=@(heading(names[index]));summary.stringValue=@(hints[index]);
+    [window recalculateKeyViewLoop];
+}
 static void tab(const char *title,const char *hint){
-    page++;
-    NSTabViewItem *item=[[NSTabViewItem alloc] initWithIdentifier:@(page)];item.label=@(title);
-    NSView *container=[NSView new];item.view=container;
-    [tabs addTabViewItem:item];
-    NSTextField *description=label(@(hint),13,NO);width(description,620);
-    box=[NSStackView stackViewWithViews:@[description]];
-    box.orientation=NSUserInterfaceLayoutOrientationVertical;
-    box.alignment=NSLayoutAttributeLeading;box.spacing=11;
-    box.translatesAutoresizingMaskIntoConstraints=NO;
-    [container addSubview:box];
-    [box.topAnchor constraintEqualToAnchor:container.topAnchor constant:16].active=YES;
-    [box.leadingAnchor constraintEqualToAnchor:container.leadingAnchor constant:16].active=YES;
+    page++;names[page]=title;hints[page]=hint;
+    int height=NSHeight(window.contentView.bounds);
+    ClassicButton *item=make([NSString stringWithFormat:@"%02d     %s",page+1,title],@selector(navigate:),page);
+    item.sidebar=YES;item.frame=NSMakeRect(12,height-180-page*53,181,47);
+    nav[page]=item;[window.contentView addSubview:item];
+    NSView *view=[[NSView alloc]initWithFrame:NSMakeRect(245,height-528,705,326)];
+    pages[page]=view;[window.contentView addSubview:view];
+    top=326;
 }
-static void row(void){
-    buttons=[NSStackView new];buttons.orientation=NSUserInterfaceLayoutOrientationHorizontal;
-    buttons.spacing=8;[box addArrangedSubview:buttons];
-}
-static NSButton *make(NSString *s,SEL action,int tag){
-    NSButton *b=[NSButton buttonWithTitle:s target:controller action:action];b.tag=tag;return b;
+static void row(void){left=0;top-=47;}
+static void addButton(ClassicButton *b){
+    CGFloat width=ceil([b.title sizeWithAttributes:@{NSFontAttributeName:b.font}].width)+34;
+    b.frame=NSMakeRect(left,top,MAX(width,92),38);
+    left=NSMaxX(b.frame)+10;[pages[page] addSubview:b];
 }
 static void bindfield(int i,const char *title,NSControl *field,int browse){
-    row();NSTextField *l=label(@(title),13,YES);width(l,144);
-    [buttons addArrangedSubview:l];[buttons addArrangedSubview:field];
-    width(field,browse?365:455);entries[page][i]=field;
+    row();NSTextField *l=label(@(title),13,YES);
+    l.textColor=rgb(TEXT);l.frame=NSMakeRect(0,top+8,167,21);
+    [pages[page] addSubview:l];entries[page][i]=field;
     [field setAccessibilityLabel:@(title)];
-    if(browse)[buttons addArrangedSubview:make(@"Browse",@selector(browse:),browse*10+i)];
+    int width=browse?427:529;
+    if([field isKindOfClass:NSTextField.class]){
+        NSView *surface=[[NSView alloc]initWithFrame:NSMakeRect(176,top,width,38)];
+        surface.wantsLayer=YES;surface.layer.backgroundColor=rgb(FIELD).CGColor;surface.layer.cornerRadius=3;
+        NSTextField *e=(NSTextField*)field;e.bordered=NO;e.drawsBackground=NO;
+        e.textColor=rgb(TEXT);e.font=[NSFont systemFontOfSize:14];
+        e.frame=NSMakeRect(11,8,width-22,20);[surface addSubview:e];[pages[page] addSubview:surface];
+    }else{
+        field.frame=NSMakeRect(174,top+4,width+4,30);[pages[page] addSubview:field];
+    }
+    left=176+width+10;
+    if(browse)addButton(make(@"Browse",@selector(browse:),browse*10+i));
 }
 static void field(int i,const char *title,const char *initial,int kind){
     NSTextField *e=kind==1?[NSSecureTextField new]:[NSTextField new];
@@ -55,10 +118,11 @@ static void choice(int i,const char *title,const char *values){
     bindfield(i,title,popup,0);
 }
 static void button(int n,const char *title){
-    [buttons addArrangedSubview:make(@(title),@selector(click:),n)];
+    ClassicButton *b=make(@(title),@selector(click:),n);b.accent=primary(n);addButton(b);
 }
-static int current(void){return (int)[tabs indexOfTabViewItem:tabs.selectedTabViewItem];}
+static int current(void){return selected;}
 @implementation Controller
+- (void)navigate:(NSButton *)sender{[window makeFirstResponder:nil];selectPage((int)sender.tag);}
 - (void)tick:(NSTimer *)unused {refresh(context);}
 - (void)windowWillClose:(NSNotification *)unused {[NSApp stop:nil];}
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender{
@@ -134,8 +198,9 @@ void show_panel(void *data,int agent,const char *h,const char *uuid,const char *
         context=data;[NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         controller=[Controller new];NSApp.delegate=(id)controller;
-        int height=agent?642:552;
-        window=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,714,height) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
+        int height=MIN(716, NSHeight(NSScreen.mainScreen.visibleFrame)-34);
+        height=MAX(628,height);
+        window=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,990,height) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
         window.title=agent?@"Desqlo Agent":@"Desqlo Server";window.delegate=controller;window.releasedWhenClosed=NO;
         NSMenu *bar=[NSMenu new];NSMenuItem *item=[bar addItemWithTitle:@"" action:nil keyEquivalent:@""];
         item.submenu=[NSMenu new];
@@ -145,15 +210,28 @@ void show_panel(void *data,int agent,const char *h,const char *uuid,const char *
         [item.submenu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
         [item.submenu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
         [item.submenu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];NSApp.mainMenu=bar;
-        NSTextField *title=label(window.title,25,YES);title.frame=NSMakeRect(24,height-52,665,34);[window.contentView addSubview:title];
-        state=label(@"Checking…",14,YES);state.textColor=NSColor.systemTealColor;state.frame=NSMakeRect(24,height-80,665,22);[window.contentView addSubview:state];
-        url=label(@"",13,NO);url.selectable=YES;url.frame=NSMakeRect(24,height-104,665,20);[window.contentView addSubview:url];
-        tabs=[[NSTabView alloc]initWithFrame:NSMakeRect(17,166,680,height-283)];[window.contentView addSubview:tabs];
-        layout(agent,h,uuid,port);[tabs selectTabViewItemAtIndex:0];
-        NSScrollView *scroll=[[NSScrollView alloc]initWithFrame:NSMakeRect(24,20,666,138)];
-        scroll.hasVerticalScroller=YES;
-        output=[[NSTextView alloc]initWithFrame:NSMakeRect(0,0,642,130)];output.editable=NO;output.selectable=YES;
-        output.font=[NSFont systemFontOfSize:13];output.textContainerInset=NSMakeSize(8,8);
+        window.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        window.backgroundColor=rgb(BACK);
+        NSView *rail=[[NSView alloc]initWithFrame:NSMakeRect(0,0,205,height)];
+        rail.wantsLayer=YES;rail.layer.backgroundColor=rgb(INK).CGColor;
+        [window.contentView addSubview:rail];
+        art(BRAND,NSMakeRect(25,height-58,28,32));
+        caption(@"Desqlo",23,YES,TEXT,NSMakeRect(62,height-60,139,32));
+        caption(@"CONFIGURATION",11,YES,SUB,NSMakeRect(25,height-120,166,16));
+        caption(@"●   Local controls",13,NO,MINT,NSMakeRect(25,22,164,20));
+        art(agent?MONITOR:SERVER,NSMakeRect(794,height-134,156,108));
+        caption(agent?@"AGENT":@"SERVER",11,YES,MINT,NSMakeRect(245,height-42,180,18));
+        headline=caption(@"",29,YES,TEXT,NSMakeRect(245,height-82,530,38));
+        summary=caption(@"",14,NO,SUB,NSMakeRect(245,height-147,524,61));
+        state=caption(@"Checking…",14,YES,TEXT,NSMakeRect(245,height-169,705,21));
+        url=caption(@"",14,NO,MINT,NSMakeRect(245,height-192,705,21));
+        url.selectable=YES;url.lineBreakMode=NSLineBreakByTruncatingMiddle;
+        layout(agent,h,uuid,port);selectPage(0);
+        NSScrollView *scroll=[[NSScrollView alloc]initWithFrame:NSMakeRect(245,22,705,height-568)];
+        scroll.hasVerticalScroller=YES;scroll.backgroundColor=rgb(INK);
+        output=[[NSTextView alloc]initWithFrame:NSMakeRect(0,0,680,height-568)];
+        output.editable=NO;output.selectable=YES;output.backgroundColor=rgb(INK);output.textColor=rgb(SUB);
+        output.font=[NSFont systemFontOfSize:14];output.textContainerInset=NSMakeSize(10,12);
         output.autoresizingMask=NSViewWidthSizable;scroll.documentView=output;
         [window.contentView addSubview:scroll];
         [window center];[window makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];
