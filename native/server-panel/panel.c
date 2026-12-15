@@ -41,6 +41,11 @@ static void tab(const char *name,const char *hint){
     gtk_notebook_append_page(GTK_NOTEBOOK(book),box,NULL);
 }
 static void row(void){buttons=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,8);add(box,buttons,0);}
+static void section(const char *heading,const char *note){
+    GtkWidget *text=label(heading);style(text,"subhead");
+    gtk_widget_set_margin_top(text,18);
+    add(box,text,0);add(box,label(note),0);
+}
 static void bindfield(int i,const char *title,GtkWidget *e){
     row();GtkWidget *l=label(title);gtk_widget_set_size_request(l,155,-1);
     style(l,"field-title");add(buttons,l,0);add(buttons,e,1);entries[page][i]=e;
@@ -87,7 +92,7 @@ static void clicked(GtkButton *sender,gpointer data){
         GtkWidget *e=entries[tab][i];
         args[i]=!e?"":GTK_IS_ENTRY(e)?gtk_entry_get_text(GTK_ENTRY(e)):gtk_combo_box_get_active_id(GTK_COMBO_BOX(e));
     }
-    perform(context,n,args);
+    submit(n,tab,args);
     for(int i=0;i<5;i++){
         GtkWidget *e=entries[tab][i];if(e&&GTK_IS_ENTRY(e)&&!gtk_entry_get_visibility(GTK_ENTRY(e)))gtk_entry_set_text(GTK_ENTRY(e),"");
     }
@@ -150,6 +155,7 @@ static void theme(void){
       "#desqlo label {font:14px 'DejaVu Sans';color:#a2b2c8;}"
       "#desqlo .brand {font-size:23px;font-weight:bold;color:#eff5ff;}"
       "#desqlo .title {font-size:29px;font-weight:bold;color:#eff5ff;}"
+      "#desqlo .subhead {font-size:19px;font-weight:bold;color:#eff5ff;}"
       "#desqlo .section {font-size:11px;font-weight:bold;}"
       "#desqlo .mint {color:#72e6c0;}"
       "#desqlo .field-title, #desqlo button label {color:#eff5ff;font-size:13px;font-weight:bold;}"

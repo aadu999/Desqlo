@@ -77,7 +77,7 @@ jobs:
           for attempt in 1 2 3; do
             if sudo apt-get -o Acquire::Retries=5 update && \
                sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends --fix-missing \
-                 libgtk-3-dev pkg-config clang libclang-dev cmake \
+                 libgtk-3-dev xvfb xauth xdotool pkg-config clang libclang-dev cmake \
                  libpipewire-0.3-dev libspa-0.2-dev \
                  libxkbcommon-dev libdbus-1-dev dpkg-dev ${{ matrix.extra_apt }}; then
               break
@@ -113,11 +113,19 @@ jobs:
           echo "Version: $v"
       - name: Test workspace (release profile)
         if: matrix.test_cmd != ''
+        # Keep file-lock fixtures isolated from tests spawning child processes.
+        env:
+          RUST_TEST_THREADS: 1
         run: ${{ matrix.test_cmd }}
       - name: Build binaries, tarball and .debs
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: packaging/linux/make-dist.sh --build --deb --out dist --label ${{ matrix.label }} ${{ matrix.dist_flags }}
+      - name: Test desktop installation, upgrade and native navigation
+        if: matrix.rust_target == ''
+        run: |
+          sh tests/native-desktop-smoke.sh dist/*.tar.gz
+          xvfb-run -a sh tests/native-navigation.sh dist/*.tar.gz
       - name: Inspect packages
         run: |
           for d in dist/*.deb; do

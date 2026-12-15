@@ -47,6 +47,19 @@ static void art(int role,NSRect frame){
          floor((NSHeight(self.bounds)-size.height)/2)) withAttributes:attrs];
 }
 @end
+// A native pop-up menu with the same surface and text contrast as the fields.
+@interface ClassicPopup:NSPopUpButton
+@end
+@implementation ClassicPopup
+- (void)drawRect:(NSRect)rect{
+    [rgb(self.highlighted?0x29535c:FIELD) setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:3 yRadius:3]fill];
+    [self.titleOfSelectedItem drawAtPoint:NSMakePoint(13,10) withAttributes:@{
+        NSFontAttributeName:[NSFont systemFontOfSize:14],NSForegroundColorAttributeName:rgb(TEXT)}];
+    [@"▾" drawAtPoint:NSMakePoint(NSWidth(self.bounds)-26,8) withAttributes:@{
+        NSFontAttributeName:[NSFont systemFontOfSize:16],NSForegroundColorAttributeName:rgb(MINT)}];
+}
+@end
 static NSTextField *label(NSString *title,int size,BOOL bold){
     NSTextField *l=[NSTextField wrappingLabelWithString:title];
     l.font=[NSFont systemFontOfSize:size weight:bold?NSFontWeightSemibold:NSFontWeightRegular];
@@ -80,15 +93,23 @@ static void tab(const char *title,const char *hint){
     ClassicButton *item=make([NSString stringWithFormat:@"%02d     %s",page+1,title],@selector(navigate:),page);
     item.sidebar=YES;item.frame=NSMakeRect(12,height-180-page*53,181,47);
     nav[page]=item;[window.contentView addSubview:item];
-    NSView *view=[[NSView alloc]initWithFrame:NSMakeRect(245,height-528,705,326)];
+    NSView *view=[[NSView alloc]initWithFrame:NSMakeRect(245,height-531,705,329)];
     pages[page]=view;[window.contentView addSubview:view];
-    top=326;
+    top=329;
 }
 static void row(void){left=0;top-=47;}
 static void addButton(ClassicButton *b){
     CGFloat width=ceil([b.title sizeWithAttributes:@{NSFontAttributeName:b.font}].width)+34;
     b.frame=NSMakeRect(left,top,MAX(width,92),38);
     left=NSMaxX(b.frame)+10;[pages[page] addSubview:b];
+}
+static void section(const char *heading,const char *note){
+    top-=50;
+    NSTextField *l=label(@(heading),19,YES);l.textColor=rgb(TEXT);
+    l.frame=NSMakeRect(0,top,700,26);[pages[page] addSubview:l];
+    top-=49;
+    l=label(@(note),14,NO);l.textColor=rgb(SUB);
+    l.frame=NSMakeRect(0,top,610,44);[pages[page] addSubview:l];
 }
 static void bindfield(int i,const char *title,NSControl *field,int browse){
     row();NSTextField *l=label(@(title),13,YES);
@@ -103,7 +124,7 @@ static void bindfield(int i,const char *title,NSControl *field,int browse){
         e.textColor=rgb(TEXT);e.font=[NSFont systemFontOfSize:14];
         e.frame=NSMakeRect(11,8,width-22,20);[surface addSubview:e];[pages[page] addSubview:surface];
     }else{
-        field.frame=NSMakeRect(174,top+4,width+4,30);[pages[page] addSubview:field];
+        field.frame=NSMakeRect(176,top,width,38);[pages[page] addSubview:field];
     }
     left=176+width+10;
     if(browse)addButton(make(@"Browse",@selector(browse:),browse*10+i));
@@ -114,7 +135,7 @@ static void field(int i,const char *title,const char *initial,int kind){
     bindfield(i,title,e,kind>1?kind:0);
 }
 static void choice(int i,const char *title,const char *values){
-    NSPopUpButton *popup=[NSPopUpButton new];[popup addItemsWithTitles:[@(values) componentsSeparatedByString:@"|"]];
+    NSPopUpButton *popup=[[ClassicPopup alloc]initWithFrame:NSZeroRect pullsDown:NO];[popup addItemsWithTitles:[@(values) componentsSeparatedByString:@"|"]];
     bindfield(i,title,popup,0);
 }
 static void button(int n,const char *title){
@@ -162,7 +183,7 @@ static int current(void){return selected;}
         strings[i]=[e isKindOfClass:NSPopUpButton.class]?[(NSPopUpButton*)e titleOfSelectedItem]:e.stringValue;
         args[i]=strings[i]?strings[i].UTF8String:"";
     }
-    perform(context,n,args);
+    submit(n,tab,args);
     for(int i=0;i<5;i++)if([entries[tab][i] isKindOfClass:NSSecureTextField.class])entries[tab][i].stringValue=@"";
 }
 @end
@@ -212,6 +233,7 @@ void show_panel(void *data,int agent,const char *h,const char *uuid,const char *
         [item.submenu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];NSApp.mainMenu=bar;
         window.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
         window.backgroundColor=rgb(BACK);
+        window.contentView.wantsLayer=YES;window.contentView.layer.backgroundColor=rgb(BACK).CGColor;
         NSView *rail=[[NSView alloc]initWithFrame:NSMakeRect(0,0,205,height)];
         rail.wantsLayer=YES;rail.layer.backgroundColor=rgb(INK).CGColor;
         [window.contentView addSubview:rail];

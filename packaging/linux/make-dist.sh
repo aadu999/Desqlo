@@ -135,8 +135,8 @@ find "$stage" -type d -exec chmod 0755 {} +
 find "$stage/share" -type f -exec chmod 0644 {} +
 
 tarball=$out/$name.tar.gz
-tar -C "$out" --sort=name --owner=0 --group=0 --numeric-owner \
-    --mtime="@$SOURCE_DATE_EPOCH" -cf - "$name" | gzip -9n >"$tarball"
+tar -C "$stage" --sort=name --owner=0 --group=0 --numeric-owner \
+    --mtime="@$SOURCE_DATE_EPOCH" -cf - . | gzip -9n >"$tarball"
 rm -rf "$stage"
 echo "Created $tarball"
 

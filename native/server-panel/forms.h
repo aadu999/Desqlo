@@ -8,6 +8,12 @@ static void tab(const char *,const char *);
 static void field(int,const char *,const char *,int);
 static void choice(int,const char *,const char *);
 static void row(void);
+static void section(const char *heading,const char *note);
+// The gateway shortcut shares the same validated enrollment action as Devices.
+static void submit(int action,int index,const char *fields[5]){
+    if(action==10 && index==0)fields[0]=fields[1];
+    perform(context,action,fields);
+}
 static void button(int,const char *);
 static const char *confirmation(int n){
     switch(n){
@@ -28,10 +34,12 @@ static const char *confirmation(int n){
 static void layout(int agent,const char *host,const char *uuid,const char *port){
     page=-1;
     if(!agent){
-        tab("Gateway","Start the local gateway first. To share it over HTTPS, open Cloudflare. Use Account to set a first password.");
+        tab("Gateway","Create your admin password in Account, then start the server. Use Devices to pair a computer or Cloudflare for remote access.");
         field(0,"Loopback port",port,0);
-        row();button(1,"Start server");button(2,"Stop server");button(8,"Open dashboard");
-        row();button(19,"Activity log");
+        row();button(1,"Start server");button(2,"Stop server");button(8,"Open dashboard");button(19,"Activity log");
+        section("Pair a device","Create a private code for another computer or workspace. Each code works once and expires after five minutes.");
+        field(1,"Device name","",0);
+        row();button(10,"Create pairing code");
         tab("Cloudflare","Leave both fields empty for a Quick Tunnel. Stop pauses Quick sharing while preserving the URL. A named tunnel keeps its hostname across exits.");
         field(0,"DNS hostname",host,0);field(1,"Tunnel UUID",uuid,0);
         row();button(3,"Start tunnel");button(4,"Stop tunnel");button(5,"Restart tunnel");button(6,"End test");
@@ -44,7 +52,7 @@ static void layout(int agent,const char *host,const char *uuid,const char *port)
         choice(0,"Provider","OpenAI|Anthropic|Gemini|NVIDIA|Groq");field(1,"Model ID","",0);field(2,"API key","",1);
         row();button(11,"Check settings");button(12,"Save provider");button(13,"Remove provider");
     }else{
-        tab("Session","Choose what to share. MFA grants operator access for 30 minutes. Leave optional project, launcher directories and allowlists blank for no task launches or installs.");
+        tab("Session","Choose what to share. MFA unlocks control for 30 minutes. Leave the agent and install lists empty to disable remote launches and installs.");
         choice(0,"Tool discovery","Local only|Encrypted Aether|Dashboard and Aether");
         field(1,"Project folder","",2);field(2,"Tool folders (:)","",2);
         field(3,"Agents (comma list)","",0);field(4,"Installs (comma list)","",0);
