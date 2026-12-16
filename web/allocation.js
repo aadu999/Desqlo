@@ -62,7 +62,7 @@ export class AllocationPanel {
         this.input,h("div",{class:"allocation-bar"},button("Split and assign",()=>this.split()),
           button("Suggest with AI",()=>this.suggest()),button("Add part",()=>this.addRow(""))),
         this.editor,this.review,
-        h("h3",{},"Session activity"),h("small",{class:"muted"},"Keep this workspace connected. Disconnecting closes its terminals and clears this plan."),
+        h("h3",{},"Session activity"),h("small",{class:"muted"},"Unlock a computer to retrieve its retained task results. Unsent plans stay in this browser until disconnect."),
         this.history,this.remote));
     ctx.container.append(this.root);
     this.editor.addEventListener("input",()=>this.version++);
@@ -144,6 +144,7 @@ export class AllocationPanel {
         host.agents=new AgentWorkspace({session,container:this.remote,toast,
           onTaskOutput:(...args)=>this.output(device.id,...args)},tools);
         host.agents.root.classList.add("hidden");
+        if (info.persistent_tasks === true) host.agents.watchTasks();
       }
       this.notice.textContent="";
       this.refresh();
@@ -257,7 +258,9 @@ export class AllocationPanel {
       const ok=await modal({title:"Review parallel tasks",signal:this.abortSignal(),
         body:h("div",{class:"allocation-rows"},
           h("p",{},"These tasks run concurrently with normal CLI approvals. Agents on one computer share a project. Avoid overlapping edits. Providers may receive prompts."),
-          plan.map(item=>h("section",{},h("strong",{},item.name),h("pre",{},item.prompt)))),
+          plan.map(item=>h("section",{},h("strong",{},item.name),
+            h("p",{},item.host.agents.feed ? "Continues after disconnect until stopped, revoked or timed out." : "Ends on disconnect."),
+            h("pre",{},item.prompt)))),
         className:"allocation-review",
         actions:[{label:"Cancel",value:false},{label:"Run "+plan.length+" tasks",value:true,kind:"primary"}]});
       if (!ok || this.destroyed) return;
@@ -274,6 +277,18 @@ export class AllocationPanel {
   }
 
   start(item) {
+    const {host,tool}=item;
+    const agents=host.agents;
+    const job=this.card(item);
+    agents.picker.value=tool;
+    agents.launch(false,item.prompt);
+    job.panel=agents.sessions.get(tool);
+    if (!job.panel) job.status.textContent="Not started";
+    if (!host.primary) agents.hide();
+    this.ctx.onActivity?.(item.name+" · dispatched");
+  }
+
+  card(item) {
     const {host,tool}=item;
     const agents=host.agents;
     const job={...item,status:h("strong",{},"Starting…"),result:h("pre",{})};
@@ -293,16 +308,40 @@ export class AllocationPanel {
       h("p",{},item.prompt),job.result,h("div",{class:"allocation-bar"},job.view,job.stop));
     this.jobs.unshift(job);
     if (this.jobs.length>60) this.jobs=this.jobs.filter((j,i)=>i<60 || !j.closed);
-    agents.picker.value=tool;
-    agents.launch(false,item.prompt);
-    job.panel=agents.sessions.get(tool);
-    if (!job.panel) job.status.textContent="Not started";
-    if (!host.primary) agents.hide();
-    this.ctx.onActivity?.(item.name+" · dispatched");
+    return job;
   }
 
-  output(id,tool,status,text) {
-    const job=this.jobs.find(j=>j.host.device.id===id && j.tool===tool && !j.closed);
+  output(id,tool,status,text,record) {
+    const host = this.hosts.get(id);
+    if (!host) return;
+    let job=this.jobs.find(j=>j.host===host && j.tool===tool &&
+      (record ? j.id===record.shell_id : !j.id && !j.closed));
+    if (record) {
+      if (record.state==="expired") {
+        this.jobs=this.jobs.filter(j=>j!==job);
+        this.refresh();
+        return;
+      }
+      if (!job && record.state==="starting") {
+        job=this.jobs.find(j=>j.host===host && j.tool===tool && !j.id && !j.closed);
+        if (job) job.id=record.shell_id;
+      }
+      if (!job) {
+        job=this.card({host,tool,id:record.shell_id,name:describe(host)+" / "+labels[tool],
+          prompt:record.started_at ? new Date(record.started_at*1000).toLocaleString() : "Reviewed task"});
+        this.refresh();
+      }
+      const panel=host.agents.sessions.get(tool);
+      if (panel?.jobId===record.shell_id) job.panel=panel;
+      const live=["starting","running"].includes(record.state);
+      job.view.disabled=!job.panel || !!record.closed;
+      job.stop.textContent="Stop task";
+      job.stop.disabled=!live || !job.panel;
+      if (!live && !job.closed) {
+        job.closed=true;
+        this.refresh();
+      }
+    }
     if (!job) return;
     job.status.textContent=status;
     if (text!==undefined) job.result.textContent=text.slice(-4000);

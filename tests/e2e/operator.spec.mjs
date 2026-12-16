@@ -3,7 +3,7 @@ import { test, expect } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -42,6 +42,12 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
     for (const name of ["codex","opencode","agy","claude","gemini"]) {
       writeFileSync(join(name === "agy" ? extra : home,name), [
         "#!/bin/sh", 'test -z "$DESQLO_OPERATOR_KEY_FILE" || exit 2', "echo "+name+"-started [$*]",
+        ...(name==="claude" ? [
+          'echo run >> "$HOME/launches"',
+          'while test ! -f "$HOME/detached"; do sleep 0.1; done',
+          'echo offline-progress', 'touch "$HOME/progress"',
+          'read -r line || exit 7', 'echo "final-result $line"', 'exit 0',
+        ] : []),
         'while IFS= read -r line; do echo "' + name + '-reply $line"; done',
       ].join("\n"),{mode:0o700});
     }
@@ -93,15 +99,29 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
       await disconnect.click();
     }
     writeFileSync(pin,JSON.stringify(record));
-    await page.getByRole("button",{name:"+ New task",exact:true}).click();
-    await page.getByLabel("Title",{exact:true}).fill("Review test");
-    await page.getByLabel("Instructions",{exact:true}).fill("Inspect the fixture");
-    await page.getByRole("button",{name:"Review on computer"}).click();
-    await expect(page.getByRole("dialog").locator("textarea")).toHaveValue("Review test\n\nInspect the fixture");
-    await page.getByLabel("Review agent").selectOption("claude");
-    await page.getByRole("button",{name:"Start Claude Code task"}).click();
-    await expect(page.locator(".agent-workspace .term-screen:visible")).toContainText("claude-started");
-    await expect(page.locator(".agent-workspace .term-screen:visible")).toContainText("Inspect the fixture");
+    const launchPage = await page.context().newPage();
+    await launchPage.goto(base);
+    await launchPage.getByRole("button",{name:"+ New task",exact:true}).click();
+    await launchPage.getByLabel("Title",{exact:true}).fill("Review test");
+    await launchPage.getByLabel("Instructions",{exact:true}).fill("Inspect the fixture");
+    await launchPage.getByRole("button",{name:"Review on computer"}).click();
+    await expect(launchPage.getByRole("dialog").locator("textarea")).toHaveValue("Review test\n\nInspect the fixture");
+    await launchPage.getByLabel("Review agent").selectOption("claude");
+    await launchPage.getByRole("button",{name:"Start Claude Code task"}).click();
+    await expect(launchPage.locator(".agent-workspace .term-screen:visible")).toContainText("claude-started");
+    await expect(launchPage.locator(".agent-workspace .term-screen:visible")).toContainText("Inspect the fixture");
+    await launchPage.close();
+    writeFileSync(join(home,"detached"),"");
+    await expect.poll(()=>existsSync(join(home,"progress"))).toBe(true);
+    await reconnect();
+    await page.locator('[data-tab="aether"]').click();
+    await expect(page.getByLabel("Claude Code output")).toContainText("offline-progress");
+    await page.locator('[data-tab="agents"]').click();
+    await page.getByLabel("Message claude").fill("reviewed");
+    await page.getByRole("button",{name:"Send",exact:true}).click();
+    await page.locator('[data-tab="aether"]').click();
+    await expect(page.getByLabel("Claude Code output")).toContainText("final-result reviewed");
+    await expect(page.getByLabel("Task output",{exact:true}).locator("option:checked")).toContainText("completed");
     await disconnect.click();
     await card.getByRole("button",{name:"Configure",exact:true}).click();
     await expect(badge).toContainText("Operator until");
@@ -115,6 +135,8 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
     await setup.getByRole("button",{name:"Rescan"}).click();
     await expect(setup.getByRole("status")).toContainText("Scan 2 complete");
     await aether.click();
+    await expect(page.getByLabel("Claude Code output")).toContainText("final-result reviewed");
+    expect(readFileSync(join(home,"launches"),"utf8")).toBe("run\n");
     await expect(activity).toContainText("Scan 2 complete");
     await expect(activity).toContainText("Checking installed tools");
     const inventory = page.getByLabel("Coding tools");
@@ -134,6 +156,7 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
     await aether.click();
     await expect(page.getByLabel("Codex output")).toContainText("codex-started [-- --version]");
     await page.getByRole("button",{name:"Open agents",exact:true}).click();
+    await page.getByRole("button",{name:"Stop task",exact:true}).click();
     await page.getByRole("button",{name:"Close session",exact:true}).click();
     await environment.click();
     await expect(setup.getByRole("checkbox",{name:"Microsoft FreeHand"})).toBeDisabled();
@@ -165,9 +188,11 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
     await expect(page.locator(".agent-workspace .term-screen:visible")).toContainText("agy-started [--prompt-interactive=Verify independently]");
     await aether.click();
     await expect(page.getByLabel("Antigravity output")).toContainText("Verify independently");
-    await page.getByLabel("Task output",{exact:true}).selectOption("codex");
+    const tasks = page.getByLabel("Task output",{exact:true});
+    await tasks.selectOption(await tasks.locator("option").filter({hasText:"Codex"}).getAttribute("value"));
     await expect(page.getByLabel("Codex output")).not.toContainText("Verify independently");
     await page.getByRole("button",{name:"Open agents",exact:true}).click();
+    await page.getByRole("button",{name:"Stop task",exact:true}).click();
     await page.getByRole("button",{name:"Close session",exact:true}).click();
     await page.getByLabel("Coding agent").selectOption("codex");
     await environment.click();

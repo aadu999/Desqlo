@@ -1,0 +1,61 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { AgentWorkspace, JobFeed, ShellPanel } from "../../web/terminal.js";
+import { Channel, Kind } from "../../web/protocol.js";
+
+const record = {shell_id:"fixture",tool:"codex",state:"running",started_at:100,offset:10};
+const packet = (offset,text) => {
+  const payload = new TextEncoder().encode(text);
+  return {payload,meta:{shell_id:record.shell_id,offset,next:offset+payload.length,end:10}};
+};
+
+test("reconnect is read-only, starts from the retained offset and ignores duplicate chunks",()=>{
+  const sent=[], observed=[];
+  const session={ready:true,observer:false,send:(...args)=>sent.push(args)};
+  const feed=new JobFeed(session,["codex"],(job,data)=>observed.push([job.state,job.position,job.truncated,data?.length]));
+  feed.poll();
+  feed.status({jobs:[record,{...record,shell_id:"other",tool:"claude"}]});
+  feed.status({jobs:[record]});
+  feed.output(packet(5,"hé"));
+  feed.output(packet(5,"hé"));
+  feed.output(packet(8,"go"));
+  feed.status({jobs:[{...record,state:"completed",code:0}]});
+  assert.deepEqual(sent,[
+    [Channel.Shell,Kind.JOB_LIST],
+    [Channel.Shell,Kind.JOB_READ,{shell_id:"fixture",offset:0}],
+    [Channel.Shell,Kind.JOB_READ,{shell_id:"fixture",offset:8}],
+  ]);
+  assert.deepEqual(observed,[
+    ["running",0,undefined,undefined],["running",8,true,3],
+    ["running",10,true,2],["completed",10,true,undefined],
+  ]);
+  feed.status({jobs:[]});
+  assert.equal(feed.jobs.size,0);
+  assert.equal(observed.at(-1)[0],"expired");
+});
+
+test("retained PTY detach never sends a close and operator input uses the job channel",()=>{
+  const sent=[];
+  const panel=Object.assign(Object.create(ShellPanel.prototype),{
+    session:{ready:true,send:(...args)=>sent.push(args)},shellId:"fixture",background:true,
+    view:{destroy(){}},root:{remove(){}},
+  });
+  panel.sendData("reply");
+  panel.destroy();
+  assert.deepEqual(sent,[[Channel.Shell,Kind.JOB_INPUT,{shell_id:"fixture"},new TextEncoder().encode("reply")]]);
+  panel.background=false;
+  panel.shellId="regular";
+  panel.destroy();
+  assert.equal(sent[1][1],Kind.SHELL_CLOSE);
+});
+
+test("history rendering interprets terminal formatting without answering replayed queries",()=>{
+  const outputs=[];
+  const workspace=Object.assign(Object.create(AgentWorkspace.prototype),{
+    pending:new Map(),sessions:new Map(),ctx:{onTaskOutput:(...args)=>outputs.push(args)},
+  });
+  const job={...record,state:"completed",code:0,position:10};
+  workspace.receiveJob(job,new TextEncoder().encode("\x1b[6n\x1b[32mfixture output\x1b[0m"));
+  assert.equal(outputs[0][2],"fixture output");
+  assert.equal(job.emu,undefined);
+});

@@ -236,16 +236,34 @@ export class AetherPanel {
       " launchers detected · " + this.approved.length + " authorized. Reconnect after changing host permissions."));
   }
 
-  taskOutput(tool, status, text) {
-    if (!this.outputs.has(tool)) this.results.append(h("option",{value:tool},labels[tool]));
-    this.outputs.set(tool,{status,text:text ?? this.outputs.get(tool)?.text ?? ""});
-    if (text === "") this.results.value = tool;
-    if (tool === this.results.value) this.renderOutput();
+  taskOutput(tool, status, text, job) {
+    const key = job?.shell_id ?? tool;
+    let entry = this.outputs.get(key);
+    if (job?.state === "expired") {
+      this.outputs.delete(key);
+      entry?.option.remove();
+      if (this.outputs.size) this.renderOutput();
+      else {
+        this.taskText.textContent = this.taskStatus.textContent = "";
+        this.taskCard.classList.add("hidden");
+      }
+      return;
+    }
+    if (!entry) {
+      entry = {option:h("option",{value:key}),tool,text:""};
+      this.outputs.set(key, entry);
+      this.results.append(entry.option);
+    }
+    const when = job?.started_at ? " · "+new Date(job.started_at*1000).toLocaleString() : "";
+    entry.option.textContent = labels[tool] + when + (job ? " · "+job.state : "");
+    entry.status = status;
+    if (text !== undefined) entry.text = text;
+    if (text === "") this.results.value = key;
+    if (key === this.results.value) this.renderOutput();
   }
 
   renderOutput() {
-    const tool = this.results.value;
-    const {status,text} = this.outputs.get(tool);
+    const {tool,status,text} = this.outputs.get(this.results.value);
     this.taskCard.classList.remove("hidden");
     this.taskStatus.textContent = status;
     const el = this.taskText;

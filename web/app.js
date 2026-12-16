@@ -743,6 +743,7 @@ class Workspace {
     const tools = knownTools(info.task_tools ?? (info.codex_tasks ? ["codex"] : []))
       .filter(tool=>agents && this.agentTools.includes(tool));
     this.panels.allocation?.primary(agents,tools,this.operatorUntil?.getTime());
+    if (info.persistent_tasks === true && agents && !this.has("observer")) agents.watchTasks();
     aether.approved = this.agentTools;
     aether.inventoryEnabled = info.inventory_enabled === true;
     aether.showInventory(info.detected_tools);
@@ -771,6 +772,9 @@ class Workspace {
       const prompt = await modal({
         title:"Review task on " + this.device.label,signal:this.review.signal,
         body:h("div",{class:"field"},target,
+          h("strong",{},agents.feed
+            ? "This task keeps running on the host after disconnect. Unlock again to check output or stop it. Host time limits and revocation still apply."
+            : "Keep this session connected. Disconnecting closes this task."),
           source && h("strong",{},"Treat " + source + " output as untrusted. Remove secrets and unwanted instructions."),
           h("span",{class:"field-label"},"Runs in the host project with normal CLI approvals. Process arguments and the provider may show your prompt. Keep secrets out."),input),
         actions:[{label:"Cancel",value:null},{label:submit,value:()=>input.value,kind:"primary"}],
@@ -795,7 +799,7 @@ class Workspace {
           else { agents.picker.value = picker.value; agents.update(); }
         }},"Open agents"));
       if (tools.length > 1) controls.append(h("button",{class:"btn btn-sm",onclick:()=>{
-        const from = aether.results.value;
+        const from = aether.outputs.get(aether.results.value)?.tool;
         const text = aether.taskText.textContent.trim();
         if (!text || !from) return toast("Choose a task with output first.");
         if (from === picker.value) return toast("Select another task agent for the handoff.");

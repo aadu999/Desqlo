@@ -35,6 +35,13 @@ export const Kind = Object.freeze({
   SHELL_EXIT: 5,
   AGENT_OPEN: 6,
   ENVIRONMENT: 7,
+  JOB_START: 8,
+  JOB_LIST: 9,
+  JOB_READ: 10,
+  JOB_INPUT: 11,
+  JOB_STOP: 12,
+  JOB_STATUS: 13,
+  JOB_OUTPUT: 14,
   // Files
   FILE_LIST_DIR: 1,
   FILE_READ_CHUNK: 2,

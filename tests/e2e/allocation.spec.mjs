@@ -137,8 +137,8 @@ test("review parallel MFA tasks across two hosts and two tools on one host",asyn
     rmSync(join(home,"Juniper","pin"));
     await expect(page.locator(".allocation-host")).toHaveCount(1);
     await expect(page.locator(".allocation-job")).toHaveCount(2);
-    await btn("Close task").first().click();
-    await expect(page.locator(".allocation-job").first()).toContainText("Session closed");
+    await btn("Stop task").first().click();
+    await expect(page.locator(".allocation-job").first()).toContainText("cancelled");
     rmSync(join(home,"Orchid","pin"));
     await expect(page.locator('[data-tab="allocation"]')).toHaveCount(0);
   }finally{

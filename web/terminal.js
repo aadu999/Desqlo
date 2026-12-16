@@ -425,7 +425,7 @@ export class ShellPanel {
     this.shellId = `sh-${crypto.randomUUID()}`;
     this.started = true;
     this.wantShell = true;
-    const kind = this.agent ? Kind.AGENT_OPEN : Kind.SHELL_OPEN;
+    const kind = this.background ? Kind.JOB_START : this.agent ? Kind.AGENT_OPEN : Kind.SHELL_OPEN;
     this.session.send(Channel.Shell, kind, { shell_id: this.shellId, cols, rows, ...this.agent });
     this.newShellBtn.classList.add("hidden");
     this.setStatus(`${cols}×${rows}`);
@@ -438,11 +438,11 @@ export class ShellPanel {
 
   sendData(data) {
     if (!this.shellId) return;
-    this.session.send(Channel.Shell, Kind.SHELL_DATA, { shell_id: this.shellId }, textEncoder.encode(data));
+    this.session.send(Channel.Shell, this.background ? Kind.JOB_INPUT : Kind.SHELL_DATA, { shell_id: this.shellId }, textEncoder.encode(data));
   }
 
   sendResize(cols, rows) {
-    if (!this.shellId) return;
+    if (!this.shellId || this.background) return;
     this.session.send(Channel.Shell, Kind.SHELL_RESIZE, { shell_id: this.shellId, cols, rows });
     this.setStatus(`${cols}×${rows}`);
   }
@@ -472,7 +472,7 @@ export class ShellPanel {
   }
 
   destroy() {
-    if (this.shellId && this.session.ready) this.session.send(Channel.Shell, Kind.SHELL_CLOSE, { shell_id: this.shellId });
+    if (!this.background && this.shellId && this.session.ready) this.session.send(Channel.Shell, Kind.SHELL_CLOSE, { shell_id: this.shellId });
     this.shellId = null;
     this.view.destroy();
     this.root.remove();
@@ -492,11 +492,80 @@ export function taskHint(screen) {
   return "Live · Open agents for approvals";
 }
 
+// Host state is authoritative. Retries are restricted to read-only requests.
+// The reader consumes byte offsets, including across UTF-8 and ANSI boundaries.
+export class JobFeed {
+  constructor(session, tools, receive, report) {
+    this.session = session;
+    this.tools = tools;
+    this.receive = receive;
+    this.report = report;
+    this.jobs = new Map();
+  }
+
+  poll() {
+    if (!this.session.ready || this.session.observer || this.session.bufferedAmount > 65536) return;
+    this.session.send(Channel.Shell, Kind.JOB_LIST);
+  }
+
+  read(job) {
+    if (job.position >= job.offset || job.pending > Date.now()) return;
+    const offset = job.position;
+    job.pending = Date.now() + 5000;
+    this.session.send(Channel.Shell, Kind.JOB_READ, {shell_id:job.shell_id, offset});
+  }
+
+  status(meta) {
+    if (meta.error) this.report(meta.error);
+    if (!Array.isArray(meta.jobs)) return;
+    const retained = new Set();
+    const rows = meta.jobs.slice(-24).reverse();
+    rows.sort((a,b)=>Number(b.state==="running")-Number(a.state==="running"));
+    for (const row of rows) {
+      if (!this.tools.includes(row.tool) || typeof row.shell_id !== "string" ||
+          !Number.isSafeInteger(row.offset) || row.offset < 0) continue;
+      const id = row.shell_id;
+      retained.add(id);
+      let job = this.jobs.get(id);
+      const changed = !job || job.state !== row.state || job.code !== row.code;
+      if (!job) {
+        job = {shell_id:id, tool:row.tool, started_at:row.started_at, position:0, pending:0};
+        this.jobs.set(id, job);
+      }
+      job.offset = Math.max(row.offset, job.position);
+      job.state = row.state;
+      job.code = row.code;
+      if (changed) this.receive(job);
+      this.read(job);
+    }
+    for (const [id, job] of this.jobs) if (!retained.has(id)) {
+      this.jobs.delete(id);
+      this.receive({...job,state:"expired"});
+    }
+  }
+
+  output({meta, payload}) {
+    const job = this.jobs.get(meta.shell_id);
+    if (!job || ![meta.offset,meta.end,meta.next].every(Number.isSafeInteger) ||
+        meta.offset < job.position || meta.next !== meta.offset + payload.length || meta.end < meta.next) return;
+    job.pending = 0;
+    if (meta.offset > job.position) job.truncated = true;
+    job.position = meta.next;
+    job.offset = Math.max(job.offset, meta.end);
+    if (payload.length) {
+      this.receive(job, payload);
+      this.read(job);
+    }
+  }
+}
+
 // One interactive PTY per selected CLI. No automatic launches or retries.
 export class AgentWorkspace {
   constructor(ctx, tools) {
     this.ctx = ctx;
     this.sessions = new Map();
+    this.tools = tools;
+    this.pending = new Map();
     this.picker = h("select", {class:"input", "aria-label":"Coding agent"},
       tools.map(tool => h("option", {value:tool}, labels[tool])));
     this.start = h("button", {class:"btn btn-sm btn-primary", onclick:()=>this.launch(false)}, "Start new");
@@ -524,19 +593,72 @@ export class AgentWorkspace {
         onclick:()=>this.select(tool)}, tool, panel.shellId ? "" : " · Exited")));
   }
 
-  launch(resume, prompt) {
-    const tool = this.picker.value;
+  watchTasks() {
+    if (this.feed) return;
+    this.feed = new JobFeed(this.ctx.session, this.tools,
+      (job,bytes)=>this.receiveJob(job,bytes), message=>this.ctx.toast(message));
+    this.timer = setInterval(()=>this.feed.poll(), 1500);
+    this.feed.poll();
+  }
+
+  receiveJob(job, bytes) {
+    const {tool, shell_id:id, state} = job;
+    const live = state === "running";
+    this.pending.delete(id);
+    if (live && !this.sessions.has(tool)) this.launch(false, null, job);
+    const current = this.sessions.get(tool);
+    const panel = current?.jobId === id ? current : null;
+    // Replay must never send terminal query responses back to a running CLI.
+    if (bytes) {
+      if (!job.emu) {
+        job.emu = new TerminalEmulator(100, 32);
+        job.decoder = new TextDecoder();
+        this.ctx.onActivity?.(labels[tool]+" · terminal output received");
+      }
+      job.emu.write(job.decoder.decode(bytes,{stream:true}));
+      panel?.view.write(bytes);
+      const emu = job.emu;
+      const rows = emu.altScreen ? emu.lines : emu.scrollback.slice(-160).concat(emu.lines);
+      const text = rows.map(row=>row.chars.join("").trimEnd()).join("\n").trimEnd();
+      if (text.trim()) job.text = text;
+    } else {
+      this.ctx.onActivity?.(labels[tool]+" · "+state);
+    }
+    const status = (live ? "Running · "+taskHint((job.text||"").split("\n").slice(-32).join("\n")) :
+      state + (job.code == null ? "" : " · exit "+job.code)) +
+      (job.truncated ? " · earlier output trimmed" : "");
+    if (panel) {
+      panel.setStatus(status);
+      if (!live && panel.shellId) {
+        panel.shellId = null;
+        panel.closeButton.textContent = "Close session";
+        for (const el of panel.root.querySelectorAll(".agent-compose input, [type=submit]")) el.disabled = true;
+        this.update();
+      }
+    }
+    this.ctx.onTaskOutput?.(tool, status, job.text, job);
+    if (!live && job.position >= job.offset) {
+      delete job.emu;
+      delete job.decoder;
+    }
+  }
+
+  launch(resume, prompt, restored) {
+    const tool = restored?.tool ?? this.picker.value;
     if (!tool || !this.ctx.session.ready || this.sessions.has(tool)) return;
     const panel = new ShellPanel({...this.ctx, container:this.stage, agent:{tool, resume, prompt}});
+    panel.background = !!(restored || (prompt && this.feed));
+    if (panel.background) panel.view.emu.onResponse = () => {};
     if (prompt) {
       this.ctx.onActivity?.(labels[tool]+" · starting task");
-      this.ctx.onTaskOutput?.(tool, "Starting…", "");
+      if (!panel.background) this.ctx.onTaskOutput?.(tool, "Starting…", "");
       panel.taskStarting = true;
     }
     const input = h("input", {class:"input", "aria-label":"Message " + tool,
       placeholder:"Message " + tool, autocomplete:"off", maxlength:4096});
     const send = h("button", {class:"btn btn-primary btn-sm", type:"submit"}, "Send");
-    const close = h("button", {class:"btn btn-sm", type:"button", onclick:()=>this.close(tool)}, "Close session");
+    const close = panel.closeButton = h("button", {class:"btn btn-sm", type:"button", onclick:()=>this.close(tool)},
+      panel.background ? "Stop task" : "Close session");
     panel.root.append(h("form", {class:"toolbar agent-compose", onsubmit:event=>{
       event.preventDefault();
       if (!panel.shellId || !input.value.trim()) return;
@@ -546,8 +668,22 @@ export class AgentWorkspace {
       input.focus();
     }}, input, send, close));
     this.sessions.set(tool, panel);
-    this.select(tool);
-    panel.openShell(false);
+    if (restored) {
+      panel.jobId = panel.shellId = restored.shell_id;
+      panel.started = true;
+      if (!this.active) this.active = tool;
+      panel.root.classList.toggle("hidden", this.active !== tool);
+      if (this.active === tool) this.picker.value = tool;
+    } else {
+      this.select(tool);
+      panel.openShell(false);
+      if (panel.background) {
+        panel.jobId = panel.shellId;
+        this.pending.set(panel.jobId, Date.now());
+        panel.setStatus("Waiting for host…");
+        this.ctx.onTaskOutput?.(tool, "Starting…", "", {shell_id:panel.jobId,tool,state:"starting"});
+      }
+    }
     this.update();
   }
 
@@ -563,19 +699,40 @@ export class AgentWorkspace {
   }
 
   close(tool) {
-    if (this.sessions.get(tool)?.agent?.prompt) {
+    const current = this.sessions.get(tool);
+    if (current?.background && current.shellId) {
+      this.ctx.session.send(Channel.Shell, Kind.JOB_STOP, {shell_id:current.shellId});
+      current.setStatus("Stopping…");
+      return;
+    }
+    if (!current?.background && current?.agent?.prompt) {
       this.ctx.onActivity?.(labels[tool]+" · session closed");
       this.ctx.onTaskOutput?.(tool, "Session closed");
+    }
+    if (current?.background) {
+      const job=this.feed?.jobs.get(current.jobId);
+      if (job) this.ctx.onTaskOutput?.(tool, current.status.textContent, job.text, {...job,closed:true});
     }
     this.sessions.get(tool)?.destroy();
     this.sessions.delete(tool);
     if (this.sessions.size) this.select(this.sessions.keys().next().value);
-    else this.update();
+    else { this.active = null; this.update(); }
   }
 
   handlePacket(packet) {
+    if (packet.kind === Kind.JOB_STATUS && this.feed) {
+      this.feed.status(packet.meta);
+      for (const [id, time] of this.pending) {
+        if (!packet.meta.error && Date.now()-time < 10000) continue;
+        this.pending.delete(id);
+        const panel = Array.from(this.sessions.values()).find(p=>p.jobId===id);
+        if (panel) this.receiveJob({shell_id:id, tool:panel.agent.tool, state:"start unconfirmed"}, null);
+      }
+      return;
+    }
+    if (packet.kind === Kind.JOB_OUTPUT) return this.feed?.output(packet);
     for (const panel of this.sessions.values()) {
-      if (!panel.shellId || panel.shellId !== packet.meta?.shell_id) continue;
+      if (panel.background || !panel.shellId || panel.shellId !== packet.meta?.shell_id) continue;
       if (panel.agent?.prompt) {
         if (packet.kind === Kind.SHELL_EXIT) this.ctx.onActivity?.(labels[panel.agent.tool]+" · process exited" +
           (packet.meta.code == null ? " · check terminal" : " · code " + packet.meta.code));
@@ -606,6 +763,9 @@ export class AgentWorkspace {
   onSessionReady() { this.update(); }
   onSessionLost() { this.destroy(); }
   destroy() {
+    clearInterval(this.timer);
+    this.feed = null;
+    this.pending.clear();
     for (const panel of this.sessions.values()) panel.destroy();
     this.sessions.clear();
     this.root.remove();
