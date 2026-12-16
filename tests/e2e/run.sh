@@ -26,9 +26,12 @@ if [[ "${DESQLO_E2E_SKIP_BUILD:-0}" == "1" ]]; then
   echo "==> DESQLO_E2E_SKIP_BUILD=1: using existing debug binaries"
 else
   echo "==> building desqlo-server and desqlo-agent"
-  (cd "$ROOT" && cargo build -p desqlo-server -p desqlo-agent)
+  (cd "$ROOT" && cargo build --locked -p desqlo-server -p desqlo-agent)
+  cargo build --locked --manifest-path "$ROOT/native/server-panel/Cargo.toml"
 fi
 TARGET_DIR="$(cd "$ROOT" && cargo metadata --format-version 1 --no-deps | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).target_directory))')"
+PANEL_DIR="$(cargo metadata --manifest-path "$ROOT/native/server-panel/Cargo.toml" --format-version 1 --no-deps | node -e 'console.log(JSON.parse(require("fs").readFileSync(0)).target_directory)')"
+export DESQLO_E2E_SETUP="$PANEL_DIR/debug/desqlo-desktop"
 SERVER="$TARGET_DIR/debug/desqlo-server"
 AGENT="$TARGET_DIR/debug/desqlo-agent"
 

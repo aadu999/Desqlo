@@ -130,23 +130,24 @@ pub(super) fn open() -> Result<Tunnel> {
             .spawn()
             .map_err(|_| CHECK)?,
     );
-    let out = process.0.stdout.take().unwrap();
+    let mut out = process.0.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
-    let expected = format!("{url}/");
+    let expected = url.clone();
     thread::spawn(move || {
-        let mut private = false;
-        for line in BufReader::new(out.take(16384))
+        // Serve is foreground-only. Match the exact private HTTPS origin,
+        // independent of the CLI's localized explanatory text.
+        for line in BufReader::new((&mut out).take(16384))
             .lines()
             .map_while(io::Result::ok)
         {
-            if line.trim() == "Available within your tailnet:" {
-                private = true;
-            }
-            if private && line.trim() == expected {
+            if line.trim().trim_end_matches('/') == expected {
                 let _ = tx.send(());
                 break;
             }
         }
+        drop(tx);
+        // Keep stdout open so later status messages cannot break the connector.
+        let _ = io::copy(&mut out, &mut io::sink());
     });
     rx.recv_timeout(Duration::from_secs(10))
         .map_err(|_| CHECK)?;

@@ -45,6 +45,7 @@ assets = [
     ["../../target/native/desqlo-desktop", "usr/bin/desqlo-server-setup", "755"],
     ["../../packaging/linux/one.desqlo.Server.desktop", "usr/share/applications/", "644"],
     ["../../packaging/linux/icons/hicolor/**/desqlo-server.*", "usr/share/icons/hicolor/", "644"],
+    ["../../scripts/desqlo-tailnet.sh", "usr/bin/", "755"],
     ["target/release/desqlo-server", "usr/bin/", "755"],
     ["../../packaging/linux/desqlo-server.service", "usr/lib/systemd/system/", "644"],
     ["../../packaging/linux/deb/server/sysusers.conf", "usr/lib/sysusers.d/desqlo-server.conf", "644"],
@@ -55,6 +56,7 @@ assets = [
 [package.metadata.deb.variants.cross]
 depends = "libc6 (>= 2.31), adduser"
 assets = [
+    ["../../scripts/desqlo-tailnet.sh", "usr/bin/", "755"],
     ["target/release/desqlo-server", "usr/bin/", "755"],
     ["../../packaging/linux/desqlo-server.service", "usr/lib/systemd/system/", "644"],
     ["../../packaging/linux/deb/server/sysusers.conf", "usr/lib/sysusers.d/desqlo-server.conf", "644"],

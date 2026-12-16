@@ -128,6 +128,7 @@ if [ "$headless_only" != 1 ]; then
     cp -R "$here/icons/hicolor" "$stage/share/icons/"
     cp "$here/icons/hicolor/256x256/apps/desqlo.png" "$here/icons/hicolor/256x256/apps/desqlo-server.png" "$stage/"
 fi
+install -m 0755 scripts/desqlo-tailnet.sh "$stage/bin/"
 install -m 0755 packaging/native/install.sh "$stage/"
 install -m 0644 README.md "$stage/"
 for f in LICENSE*; do [ -f "$f" ] && install -m 0644 "$f" "$stage/"; done

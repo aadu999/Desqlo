@@ -13,8 +13,7 @@ for role in server agent; do
     trap 'kill "$pid" 2>/dev/null || :' EXIT
     window=$(timeout 15 xdotool search --sync --all --onlyvisible --pid "$pid" --name '^Desqlo (Agent|Server)$' | head -1)
     test -n "$window"
-    count=5
-    if [ "$role" = agent ]; then count=6; fi
+    count=6
     for index in $(seq 0 $((count-1))); do
         xdotool mousemove --window "$window" 80 $((157+53*index)) click 1
         sleep .25

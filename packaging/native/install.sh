@@ -53,7 +53,10 @@ if [ -d "Desqlo Agent.app" ]; then
   done
   retire "$apps/Desqlo Command Center.app"
 else
-  if [ "$full" = yes ]; then put "$bin/desqlo-server" bin/desqlo-server; fi
+  if [ "$full" = yes ]; then
+    put "$bin/desqlo-server" bin/desqlo-server
+    if [ -f bin/desqlo-tailnet.sh ]; then put "$bin/desqlo-tailnet.sh" bin/desqlo-tailnet.sh; fi
+  fi
   if [ "$desktop" = no ]; then
     put "$bin/desqlo-agent-headless" bin/desqlo-agent-headless
   else

@@ -4,6 +4,12 @@ Desqlo is a self-hosted remote access & agentic computing platform written in Ru
 
 [Graphical setup](#graphical-setup-and-pairing) · [Monitor-off access](#can-i-turn-off-the-monitor) · [Verify a release](#verify-a-release)
 
+## 0.5 development build
+
+Use [Tailscale private sharing](docs/tailscale.md) from Server on Mac and Linux desktops or use the headless Linux helper. Open the network badge in a connected device to see recent encrypted throughput, acknowledged frame rate, latency and reconnect statistics. The gateway remains the relay.
+
+[Reviewed Aether tasks](docs/agent-workspace.md#reconnect-to-a-reviewed-task-in-05) can keep running on the host after the browser closes. Reopen **Aether tasks** on the same device and unlock to see output and results. Keep the Agent running. The public installer below stays on the last published stable build until a new release is available.
+
 ## Guided installation
 
 The installer selects a prebuilt [0.4.0 release](https://github.com/aadu999/Desqlo/releases/tag/v0.4.0) by OS, CPU and desktop mode, then verifies its SHA-256. On macOS or Ubuntu 22.04+ use a regular terminal. Debian 12+ and Raspberry Pi OS builds are experimental. [Review the script](site/install.sh) before executing code from main.
