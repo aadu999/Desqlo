@@ -629,7 +629,12 @@ export class AgentWorkspace {
     // Replay must never send terminal query responses back to a running CLI.
     if (bytes) {
       if (!job.emu) {
-        job.emu = new TerminalEmulator(100, 32);
+        // Capture at the VT transition itself. A final frame and the escape
+        // sequence that clears it may arrive together or in separate reads.
+        job.emu = new TerminalEmulator(100, 32, {onAltExit:lines=>{
+          const frame = lines.map(row=>row.chars.join("").trimEnd()).join("\n").trimEnd();
+          if (frame.trim()) job.lastFrame = frame;
+        }});
         job.decoder = new TextDecoder();
         this.ctx.onActivity?.(labels[tool]+" · terminal output received");
       }
@@ -638,7 +643,9 @@ export class AgentWorkspace {
       const emu = job.emu;
       const rows = emu.altScreen ? emu.lines : emu.scrollback.slice(-160).concat(emu.lines);
       const text = rows.map(row=>row.chars.join("").trimEnd()).join("\n").trimEnd();
-      if (text.trim()) job.text = text;
+      const result = !emu.altScreen && job.lastFrame
+        ? [job.lastFrame,text].filter(Boolean).join("\n\n") : text;
+      if (result.trim()) job.text = result;
     } else {
       this.ctx.onActivity?.(labels[tool]+" · "+state);
     }

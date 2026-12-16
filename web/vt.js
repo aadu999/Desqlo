@@ -58,12 +58,13 @@ class Buffer {
 }
 
 export class TerminalEmulator {
-  constructor(cols = 80, rows = 24, { onResponse = () => {}, onBell = () => {}, onTitle = () => {} } = {}) {
+  constructor(cols = 80, rows = 24, { onResponse = () => {}, onBell = () => {}, onTitle = () => {}, onAltExit } = {}) {
     this.cols = cols;
     this.rows = rows;
     this.onResponse = onResponse;
     this.onBell = onBell;
     this.onTitle = onTitle;
+    this.onAltExit = onAltExit;
     this.normal = new Buffer(cols, rows, true);
     this.alt = new Buffer(cols, rows, false);
     this.reset();
@@ -542,6 +543,7 @@ export class TerminalEmulator {
       if (clearAlt) this.alt.lines = Array.from({ length: this.rows }, () => blankLine(this.cols));
       this.buf = this.alt;
     } else {
+      this.onAltExit?.(this.alt.lines);
       if (clearAlt) this.alt.lines = Array.from({ length: this.rows }, () => blankLine(this.cols));
       this.normal.x = this.alt.x;
       this.normal.y = this.alt.y;

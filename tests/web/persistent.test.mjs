@@ -95,3 +95,20 @@ test("a rejected start cannot displace the host's running terminal",()=>{
   assert.deepEqual(events,["detached","fixture"]);
   assert.equal(workspace.pending.size,0);
 });
+
+test("final alternate screen survives a single chunk and split VT transitions",()=>{
+  const bytes=new TextEncoder().encode("\x1b[?1049hfinal-result\x1b[?1049l");
+  for (const split of [bytes.length,3,bytes.length-2]) {
+    const outputs=[];
+    const workspace=Object.assign(Object.create(AgentWorkspace.prototype),{
+      pending:new Map(),sessions:new Map(),ctx:{onTaskOutput:(...args)=>outputs.push(args)},
+    });
+    const job={...record,state:"completed",code:0,position:split,offset:bytes.length};
+    workspace.receiveJob(job,bytes.slice(0,split));
+    if (split < bytes.length) {
+      job.position=bytes.length;
+      workspace.receiveJob(job,bytes.slice(split));
+    }
+    assert.equal(outputs.at(-1)[2],"final-result");
+  }
+});
