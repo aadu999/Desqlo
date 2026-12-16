@@ -110,6 +110,16 @@ impl ShellManager {
         Ok(())
     }
 
+    /// Move a job's PTY writer onto a dedicated thread. A CLI that stops
+    /// consuming input must never block cancellation or the output reader.
+    pub(crate) fn take_job_writer(&mut self, id: &str) -> Result<Box<dyn Write + Send>> {
+        let shell = self.shells.get_mut(id).context("missing job")?;
+        Ok(std::mem::replace(
+            &mut shell.writer,
+            Box::new(std::io::sink()),
+        ))
+    }
+
     pub fn write(&mut self, shell_id: &str, data: &[u8]) -> Result<()> {
         let shell = self
             .shells

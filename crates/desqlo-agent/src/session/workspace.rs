@@ -18,9 +18,9 @@ pub(super) struct Open {
     pub shell_id: String,
     pub cols: u16,
     pub rows: u16,
-    tool: String,
+    pub(super) tool: String,
     resume: bool,
-    prompt: Option<String>,
+    pub(super) prompt: Option<String>,
 }
 
 #[derive(PartialEq)]
@@ -79,7 +79,7 @@ impl Launcher {
 }
 
 pub(super) struct Workspace {
-    root: PathBuf,
+    pub(super) root: PathBuf,
     launchers: Vec<Launcher>,
 }
 
@@ -98,7 +98,11 @@ impl Workspace {
         Self::from_dirs(root, dirs, allow.as_deref())
     }
 
-    fn from_dirs(root: PathBuf, dirs: Vec<PathBuf>, allow: Option<&str>) -> Option<Self> {
+    pub(super) fn from_dirs(
+        root: PathBuf,
+        dirs: Vec<PathBuf>,
+        allow: Option<&str>,
+    ) -> Option<Self> {
         if !root.is_absolute() || !root.is_dir() {
             return None;
         }
@@ -133,7 +137,7 @@ impl Workspace {
         self.launchers.iter().map(|a| a.name).collect()
     }
 
-    fn command(&self, request: &Open) -> Result<CommandBuilder> {
+    pub(super) fn command(&self, request: &Open) -> Result<CommandBuilder> {
         let entry = self
             .launchers
             .iter()

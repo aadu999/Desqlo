@@ -19,6 +19,30 @@ struct Binding {
     seed: Option<[u8; 20]>,
 }
 
+#[derive(Clone, PartialEq)]
+pub(super) struct Owner {
+    pin: Arc<Binding>,
+    device: [u8; 32],
+    path: PathBuf,
+}
+
+impl Owner {
+    pub(super) async fn valid(&self) -> bool {
+        load(&self.path, self.device).await.as_ref() == Some(self.pin.as_ref())
+    }
+    pub(super) fn paired(&self) -> bool {
+        self.pin.seed.is_some()
+    }
+    #[cfg(test)]
+    pub(super) fn fixture(path: PathBuf, device: [u8; 32]) -> Self {
+        Self {
+            pin: Arc::new(read_pin(&path, &device).unwrap()),
+            path,
+            device,
+        }
+    }
+}
+
 fn read_pin(path: &Path, device: &[u8; 32]) -> Option<Binding> {
     if !path.is_absolute() || !path.symlink_metadata().ok()?.is_file() {
         return None;
@@ -149,6 +173,12 @@ pub(super) async fn dispatch(
 
     ctx.profile = HostProfile::TrustedOperator;
     ctx.deadline = Some(deadline);
+    let owner = Owner {
+        pin: Arc::new(pin),
+        path,
+        device,
+    };
+    ctx.owner = Some(owner.clone());
     ctx.workspace = workspace::Workspace::local();
     let sender = ctx.sender.clone();
     let (tx, rx) = mpsc::channel(1);
@@ -161,7 +191,7 @@ pub(super) async fn dispatch(
     let revoked = async {
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
-            if load(&path, device).await.as_ref() != Some(&pin) {
+            if !owner.valid().await {
                 break;
             }
         }

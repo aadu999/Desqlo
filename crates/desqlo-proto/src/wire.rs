@@ -111,6 +111,13 @@ pub mod packet_kind {
     pub const SHELL_EXIT: u8 = 5;
     pub const AGENT_OPEN: u8 = 6;
     pub const ENVIRONMENT: u8 = 7;
+    pub const JOB_START: u8 = 8;
+    pub const JOB_LIST: u8 = 9;
+    pub const JOB_READ: u8 = 10;
+    pub const JOB_INPUT: u8 = 11;
+    pub const JOB_STOP: u8 = 12;
+    pub const JOB_STATUS: u8 = 13;
+    pub const JOB_OUTPUT: u8 = 14;
 
     // Files channel (4)
     pub const FILE_LIST_DIR: u8 = 1;

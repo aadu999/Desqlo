@@ -64,7 +64,7 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
       "#!/bin/sh", 'test "$5" = ruff || exit 1', 'touch "$HOME/ruff"', 'chmod 700 "$HOME/ruff"',
     ].join("\n"),{mode:0o700});
     env.PATH = home + ":/usr/bin:/bin";
-    env.DESQLO_TOOL_SETUP = fileURLToPath(new URL("../../scripts/tool_setup.py",import.meta.url));
+    env.DESQLO_TOOL_SETUP = process.env.DESQLO_E2E_SETUP || fileURLToPath(new URL("../../native/server-panel/target/debug/desqlo-desktop", import.meta.url));
     env.DESQLO_TOOL_ALLOW = "ruff,prettier";
     writeFileSync(join(home,"npm"), [
       "#!/bin/sh", 'touch "$HOME/started"', 'sleep 12', 'touch "$HOME/finished"',
@@ -166,7 +166,7 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
       await setup.screenshot({path:fileURLToPath(new URL("../../docs/images/web-environment.png",import.meta.url))});
     }
     await setup.getByRole("button",{name:"Review plan"}).click();
-    await expect(setup.locator("pre")).toContainText("tool install");
+    await expect(setup.locator("pre")).toContainText(/tool.*install/);
     await setup.getByRole("button",{name:"Cancel"}).click();
     await expect(setup.getByLabel("Setup profile")).toBeEnabled();
     expect(existsSync(join(home,"ruff"))).toBe(false);
@@ -259,7 +259,7 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
   }
 });
 
-test("browser key and authenticator are both required and revocable", async ({page}) => {
+test("browser key and authenticator are both required and revocable", async ({playwright}, testInfo) => {
   const home = mkdtempSync(join(tmpdir(),"desqlo-pin-"));
   const server = process.env.DESQLO_E2E_SERVER || fileURLToPath(new URL("../../target/debug/desqlo-server",import.meta.url));
   const agent = join(dirname(server),"desqlo-agent");
@@ -269,14 +269,36 @@ test("browser key and authenticator are both required and revocable", async ({pa
   const base = "http://localhost:"+port;
   const local = "http://127.0.0.1:"+port;
   const pin = join(home, "pin.json");
-  let gateway, host;
+  let gateway, host, browser, page, card, badge, disconnect;
+  const openProfile = async () => {
+    const {channel,launchOptions} = testInfo.project.use;
+    browser = await playwright.chromium.launchPersistentContext(join(home,"profile"), {
+      channel, ...launchOptions, headless:true,
+    });
+    page = browser.pages()[0] || await browser.newPage();
+    await page.goto(base);
+    const passwordField = page.locator('[name=password]');
+    card = page.locator(".device-card.online");
+    await expect(passwordField.or(card)).toBeVisible();
+    if (await passwordField.isVisible()) {
+      await passwordField.fill(password);
+      await page.getByRole("button",{name:"Sign in",exact:true}).click();
+    }
+    await expect(card).toBeVisible();
+    badge = page.locator(".e2ee-badge");
+    disconnect = page.getByRole("button",{name:"Disconnect",exact:true});
+  };
   try {
     const env = {...process.env, HOME:home, DESQLO_HOST_PROFILE:"paired-mfa", DESQLO_OPERATOR_KEY_FILE:pin};
     const project = join(home,"workspace");
     mkdirSync(project);
-    writeFileSync(join(home,"codex"),"#!/bin/sh\nexit 0\n",{mode:0o700});
+    writeFileSync(join(home,"codex"),[
+      "#!/bin/sh", 'echo begin', 'echo launch >> "$HOME/count"',
+      'while test ! -f "$HOME/closed"; do sleep .1; done',
+      'echo finished-with-browser-closed', 'touch "$HOME/finished"',
+    ].join("\n"),{mode:0o700});
     Object.assign(env, {DESQLO_AGENT_WORKSPACE:project, DESQLO_AGENT_BIN_DIR:home,
-      DESQLO_AGENT_ALLOW:"codex", DESQLO_TOOL_SETUP:fileURLToPath(new URL("../../scripts/tool_setup.py",import.meta.url))});
+      DESQLO_AGENT_ALLOW:"codex", DESQLO_TOOL_SETUP:process.env.DESQLO_E2E_SETUP || fileURLToPath(new URL("../../native/server-panel/target/debug/desqlo-desktop", import.meta.url))});
     delete env.DESQLO_OPERATOR_UNTIL;
     execFileSync(server,[...db,"init-admin"],{input:password+"\n"});
     const token = execFileSync(server,[...db,"add-device","--pair","Lab"]);
@@ -285,17 +307,11 @@ test("browser key and authenticator are both required and revocable", async ({pa
     const config = ["--config",join(home,"agent.json")];
     const enrollment = execFileSync(agent,[...config,"enroll","--server",local,"--token-stdin"],{input:token,env,encoding:"utf8"});
     host = spawn(agent,[...config,"run","--headless"],{env,stdio:"ignore"});
-    await page.goto(base);
-    await page.locator('[name=password]').fill(password);
-    await page.getByRole("button",{name:"Sign in",exact:true}).click();
-    const card = page.locator(".device-card.online");
-    await expect(card).toBeVisible();
+    await openProfile();
     await expect(card.locator(".agent-inventory")).toHaveCount(0);
     expect(enrollment).toContain(await card.locator(".fp").getAttribute("title"));
     await card.getByRole("button",{name:"Connect"}).click();
     await page.getByRole("button",{name:"Fingerprints match — trust"}).click();
-    const badge = page.locator(".e2ee-badge");
-    const disconnect = page.getByRole("button",{name:"Disconnect",exact:true});
     const reconnect = () => card.getByRole("button",{name:"Connect"}).click();
     await expect(badge).toContainText("View only");
     await disconnect.click();
@@ -340,6 +356,27 @@ test("browser key and authenticator are both required and revocable", async ({pa
     await page.locator('[data-tab="aether"]').click();
     await expect(page.getByLabel("Task agent")).toHaveValue("codex");
     await expect(page.getByRole("button",{name:"Start task",exact:true}).first()).toBeEnabled();
+    await page.getByRole("button",{name:"Start task",exact:true}).first().click();
+    await page.getByRole("dialog").locator("textarea").fill("offline fixture");
+    await page.getByRole("button",{name:"Start Codex task"}).click();
+    await expect(page.locator(".agent-workspace .term-screen:visible")).toContainText("begin");
+    // Terminate the entire disposable browser, including its network process.
+    await browser.close();
+    writeFileSync(join(home,"closed"),"");
+    await expect.poll(()=>existsSync(join(home,"finished"))).toBe(true);
+    await openProfile();
+    await reconnect();
+    await expect(badge).toContainText("View only");
+    await expect(page.getByText("finished-with-browser-closed")).toHaveCount(0);
+    await disconnect.click();
+    await page.waitForTimeout(10500);
+    await expect.poll(()=>code(),{timeout:35000}).not.toBe(used);
+    await unlock(code());
+    await expect(badge).toContainText("Operator until");
+    await page.locator('[data-tab="aether"]').click();
+    await expect(page.getByLabel("Codex output")).toContainText("finished-with-browser-closed");
+    await expect(page.getByLabel("Task output",{exact:true}).locator("option:checked")).toContainText("completed");
+    expect(readFileSync(join(home,"count"),"utf8")).toBe("launch\n");
     rmSync(pin);
     await expect(badge).toContainText("View only");
     for (const tab of ["shell","files","environment","agents"]) {
@@ -351,6 +388,7 @@ test("browser key and authenticator are both required and revocable", async ({pa
     await unlock(used);
     await expect(badge).toContainText("View only");
   } finally {
+    await browser?.close();
     host?.kill();
     gateway?.kill();
     rmSync(home,{recursive:true,force:true});

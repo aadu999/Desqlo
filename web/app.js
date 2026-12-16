@@ -383,6 +383,9 @@ async function deviceCard(device) {
       pin === "match" && device.online && !device.quarantined && caps.includes("shell") &&
         h("button", {type:"button", class:"btn btn-sm", title:"Check host provisioning access",
           onclick:()=>connectDevice(device, true)}, "Configure"),
+      pin === "match" && device.online && !device.quarantined && caps.includes("shell") &&
+        h("button", {type:"button", class:"btn btn-sm", title:"Unlock to check progress and results on this computer",
+          onclick:()=>connectDevice(device, "aether")}, "Aether tasks"),
       connect,
     ),
   );
@@ -630,7 +633,7 @@ class Workspace {
     this.tabBar.replaceChildren(...tabs);
     if (!this.activeTab && this.configure) {
       if (this.accessConfirmed) {
-        const requested=this.configure==="allocation" ? "allocation" : "environment";
+        const requested=["aether","allocation"].includes(this.configure) ? this.configure : "environment";
         this.selectTab(this.panels[requested] ? requested : "aether");
         if (!this.panels[requested] && requested==="allocation") toast("Task manager requires operator access.");
         if (requested==="environment" && !this.panels.environment) toast("Environment unavailable. Check the host setup path, browser pin and operator deadline.");
@@ -745,7 +748,7 @@ class Workspace {
     }
     if (this.has("observer") && this.device.capabilities?.includes("operator-mfa:v1")) {
       this.showBanner("info","View only. Unlock again to see your background tasks and results.",
-        [["Unlock control", () => connectDevice(this.device, false, null, true), "btn-primary"]]);
+        [["Unlock control", () => connectDevice(this.device, "aether", null, true), "btn-primary"]]);
     }
     this.unlockRequested = false;
     if (Array.isArray(info.displays)) this.device = { ...this.device, displays: info.displays };
@@ -785,7 +788,7 @@ class Workspace {
         title:"Review task on " + this.device.label,signal:this.review.signal,
         body:h("div",{class:"field"},target,
           h("strong",{},agents.feed
-            ? "This task keeps running on the host after disconnect. Unlock again to check output or stop it. Host time limits and revocation still apply."
+            ? "This task keeps running after disconnect for up to 24 hours. A timed key grant ends it sooner. Unlock Aether again for output, approvals or Stop task. Stopping the Agent clears history."
             : "Keep this session connected. Disconnecting closes this task."),
           source && h("strong",{},"Treat " + source + " output as untrusted. Remove secrets and unwanted instructions."),
           h("span",{class:"field-label"},"Runs in the host project with normal CLI approvals. Process arguments and the provider may show your prompt. Keep secrets out."),input),

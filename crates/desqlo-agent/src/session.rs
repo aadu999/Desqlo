@@ -46,6 +46,7 @@ fn desktop_clipboard_available() -> bool {
     }
 }
 mod direct;
+mod jobs;
 mod mfa;
 mod operator;
 mod provision;
@@ -213,6 +214,7 @@ impl OperatorDeadline {
 }
 
 pub struct AgentRuntime {
+    jobs: jobs::Registry,
     profile: HostProfile,
     deadline: Option<OperatorDeadline>,
     config: AgentConfig,
@@ -241,6 +243,7 @@ impl AgentRuntime {
         let signing_key = config.signing_key()?;
         let (status_tx, status_rx) = mpsc::unbounded_channel();
         Ok(Self {
+            jobs: Default::default(),
             profile,
             deadline: None,
             config,
@@ -579,6 +582,8 @@ impl AgentRuntime {
         let ctx = SessionContext {
             provision: None,
             workspace: None,
+            jobs: self.jobs.clone(),
+            owner: None,
             deadline: self.deadline,
             profile: self.profile,
             sender: sender.clone(),
@@ -774,6 +779,8 @@ impl Drop for ActiveSession {
 }
 
 struct SessionContext {
+    jobs: jobs::Registry,
+    owner: Option<operator::Owner>,
     provision: Option<mpsc::Sender<serde_json::Value>>,
     workspace: Option<workspace::Workspace>,
     deadline: Option<OperatorDeadline>,
@@ -932,6 +939,7 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::Receiver<FramePa
                 "mac_clipboard": cfg!(all(target_os = "macos", feature = "desktop"))
                     && desktop.is_some() && ctx.deadline.is_some() && ctx.profile.permits(Channel::Input, packet_kind::CLIPBOARD_TRANSFER),
                 "codex_tasks": approved.contains(&"codex"),
+                "persistent_tasks": ctx.owner.is_some() && !approved.is_empty(),
                 "task_tools": approved,
                 "agent_tools": approved,
                 "inventory_enabled": show_inventory,
@@ -1044,6 +1052,11 @@ async fn handle_packet(
                 )
                 .await;
             }
+        }
+        Channel::Shell
+            if (packet_kind::JOB_START..=packet_kind::JOB_STOP).contains(&packet.kind) =>
+        {
+            jobs::handle(ctx, packet).await
         }
         Channel::Shell => handle_shell(ctx, &mut res.shells, packet).await,
         Channel::Files => {
@@ -2217,6 +2230,8 @@ mod tests {
         let ctx = SessionContext {
             provision: None,
             workspace: None,
+            jobs: Default::default(),
+            owner: None,
             deadline: None,
             profile: HostProfile::TrustedOperator,
             sender: sender.clone(),
