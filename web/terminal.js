@@ -501,6 +501,7 @@ export class JobFeed {
     this.receive = receive;
     this.report = report;
     this.jobs = new Map();
+    this.synced = false;
   }
 
   poll() {
@@ -518,6 +519,7 @@ export class JobFeed {
   status(meta) {
     if (meta.error) this.report(meta.error);
     if (!Array.isArray(meta.jobs)) return;
+    this.synced = true;
     const retained = new Set();
     const rows = meta.jobs.slice(-24).reverse();
     rows.sort((a,b)=>Number(b.state==="running")-Number(a.state==="running"));
@@ -583,9 +585,11 @@ export class AgentWorkspace {
     this.update();
   }
 
+  get syncing() { return !!this.feed && !this.feed.synced; }
+
   update() {
     const occupied = this.sessions.has(this.picker.value);
-    this.start.disabled = this.resume.disabled = occupied || !this.ctx.session.ready;
+    this.start.disabled = this.resume.disabled = this.syncing || occupied || !this.ctx.session.ready;
     this.empty.hidden = this.sessions.size > 0;
     this.stage.classList.toggle("hidden", !this.sessions.size);
     this.switcher.replaceChildren(...Array.from(this.sessions, ([tool, panel]) =>
@@ -597,6 +601,7 @@ export class AgentWorkspace {
     if (this.feed) return;
     this.feed = new JobFeed(this.ctx.session, this.tools,
       (job,bytes)=>this.receiveJob(job,bytes), message=>this.ctx.toast(message));
+    this.update();
     this.timer = setInterval(()=>this.feed.poll(), 1500);
     this.feed.poll();
   }
@@ -605,6 +610,19 @@ export class AgentWorkspace {
     const {tool, shell_id:id, state} = job;
     const live = state === "running";
     this.pending.delete(id);
+    // An authoritative running job wins over a rejected or expired local start.
+    const previous = this.sessions.get(tool);
+    if (live && previous?.background && previous.shellId !== id &&
+        (!previous.shellId || this.pending.has(previous.jobId))) {
+      this.pending.delete(previous.jobId);
+      previous.destroy();
+      this.sessions.delete(tool);
+      if (previous.jobId !== id) {
+        const old = this.feed.jobs.get(previous.jobId);
+        this.ctx.onTaskOutput?.(tool, old ? previous.status.textContent : "Start rejected", old?.text,
+          {...(old ?? {shell_id:previous.jobId,state:"expired"}),closed:true});
+      }
+    }
     if (live && !this.sessions.has(tool)) this.launch(false, null, job);
     const current = this.sessions.get(tool);
     const panel = current?.jobId === id ? current : null;
@@ -645,7 +663,7 @@ export class AgentWorkspace {
 
   launch(resume, prompt, restored) {
     const tool = restored?.tool ?? this.picker.value;
-    if (!tool || !this.ctx.session.ready || this.sessions.has(tool)) return;
+    if (!tool || this.syncing || !this.ctx.session.ready || this.sessions.has(tool)) return;
     const panel = new ShellPanel({...this.ctx, container:this.stage, agent:{tool, resume, prompt}});
     panel.background = !!(restored || (prompt && this.feed));
     if (panel.background) panel.view.emu.onResponse = () => {};
@@ -713,15 +731,23 @@ export class AgentWorkspace {
       const job=this.feed?.jobs.get(current.jobId);
       if (job) this.ctx.onTaskOutput?.(tool, current.status.textContent, job.text, {...job,closed:true});
     }
-    this.sessions.get(tool)?.destroy();
+    current?.destroy();
     this.sessions.delete(tool);
+    this.ctx.onSlotsChanged?.();
     if (this.sessions.size) this.select(this.sessions.keys().next().value);
     else { this.active = null; this.update(); }
   }
 
   handlePacket(packet) {
     if (packet.kind === Kind.JOB_STATUS && this.feed) {
+      const syncing = this.syncing;
       this.feed.status(packet.meta);
+      if (syncing && !this.syncing) {
+        this.update();
+        this.ctx.onSlotsChanged?.();
+        this.onTasksReady?.();
+        this.onTasksReady = null;
+      }
       for (const [id, time] of this.pending) {
         if (!packet.meta.error && Date.now()-time < 10000) continue;
         this.pending.delete(id);

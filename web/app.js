@@ -585,6 +585,7 @@ class Workspace {
 
   syncPanels() {
     const ctx = { container: this.panelHost, session: this.session, toast, ensureStepUp,
+      onSlotsChanged: () => this.panels.allocation?.refresh(),
       onInventoryChange: () => this.panels.aether?.refreshInventory(),
       onTaskOutput: (...args) => {
         this.panels.aether?.taskOutput(...args);
@@ -752,8 +753,8 @@ class Workspace {
     const {aether, agents, environment} = this.panels;
     const tools = knownTools(info.task_tools ?? (info.codex_tasks ? ["codex"] : []))
       .filter(tool=>agents && this.agentTools.includes(tool));
-    this.panels.allocation?.primary(agents,tools,this.operatorUntil?.getTime());
     if (info.persistent_tasks === true && agents && !this.has("observer")) agents.watchTasks();
+    this.panels.allocation?.primary(agents,tools,this.operatorUntil?.getTime());
     aether.approved = this.agentTools;
     aether.inventoryEnabled = info.inventory_enabled === true;
     aether.showInventory(info.detected_tools);
@@ -762,6 +763,7 @@ class Workspace {
     const run = async (value = "", source = "") => {
       const tool = picker.value;
       if (!tools.includes(tool)) return;
+      if (agents.syncing) return toast("Waiting for the host task list.", "info");
       if (agents.sessions.has(tool)) {
         this.selectTab("agents");
         agents.select(tool);
@@ -802,7 +804,17 @@ class Workspace {
     const controls = aether.taskControls;
     controls.replaceChildren();
     if (tools.length) {
-      controls.append(picker,h("button",{class:"btn btn-primary btn-sm",onclick:()=>run()},"Start task"),
+      const start = h("button",{class:"btn btn-primary btn-sm",onclick:()=>run()},"Start task");
+      start.disabled = agents.syncing;
+      if (agents.syncing) agents.onTasksReady = () => {
+        start.disabled = false;
+        if (this.pendingPrompt) {
+          const prompt = this.pendingPrompt;
+          this.pendingPrompt = null;
+          run(prompt);
+        }
+      };
+      controls.append(picker,start,
         h("button",{class:"btn btn-sm",onclick:()=>{
           this.selectTab("agents");
           if (agents.sessions.has(picker.value)) agents.select(picker.value);
@@ -823,7 +835,7 @@ class Workspace {
     }
     if (this.panels.allocation) controls.append(h("button",{class:"btn btn-sm",onclick:()=>this.selectTab("allocation")},"Split work"));
     if (environment) controls.append(h("button",{class:"btn btn-sm",onclick:()=>this.selectTab("environment")},"Configure"));
-    if (this.pendingPrompt) {
+    if (this.pendingPrompt && !agents?.syncing) {
       const prompt = this.pendingPrompt;
       this.pendingPrompt = null;
       this.selectTab("aether");

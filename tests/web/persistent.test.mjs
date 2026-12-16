@@ -59,3 +59,39 @@ test("history rendering interprets terminal formatting without answering replaye
   assert.equal(outputs[0][2],"fixture output");
   assert.equal(job.emu,undefined);
 });
+
+test("a delayed host list gates dispatch and reattaches the occupied tool",()=>{
+  const launches=[];
+  const workspace=Object.assign(Object.create(AgentWorkspace.prototype),{
+    picker:{value:"codex"},pending:new Map(),sessions:new Map(),
+    ctx:{session:{ready:true}},update(){},
+  });
+  workspace.feed=new JobFeed(workspace.ctx.session,["codex"],job=>workspace.receiveJob(job));
+  workspace.launch(false,"must wait for the list");
+  assert.equal(workspace.sessions.size,0);
+  assert.equal(workspace.syncing,true);
+  workspace.launch=(resume,prompt,restored)=>{
+    launches.push(restored.shell_id);
+    workspace.sessions.set(restored.tool,{jobId:restored.shell_id,shellId:restored.shell_id,setStatus(){}});
+  };
+  const packet={kind:Kind.JOB_STATUS,meta:{jobs:[{...record,offset:0}]}};
+  workspace.handlePacket(packet);
+  assert.equal(workspace.syncing,false);
+  workspace.handlePacket(packet);
+  assert.deepEqual(launches,["fixture"]);
+  assert.equal(workspace.sessions.get("codex").shellId,"fixture");
+});
+
+test("a rejected start cannot displace the host's running terminal",()=>{
+  const events=[];
+  const stale={jobId:"local",shellId:"local",background:true,destroy:()=>events.push("detached")};
+  const workspace=Object.assign(Object.create(AgentWorkspace.prototype),{
+    pending:new Map([["local",Date.now()]]),sessions:new Map([["codex",stale]]),
+    ctx:{session:{ready:true}},update(){},
+    launch(resume,prompt,restored){events.push(restored.shell_id);},
+  });
+  workspace.feed=new JobFeed(workspace.ctx.session,["codex"],job=>workspace.receiveJob(job),()=>{});
+  workspace.handlePacket({kind:Kind.JOB_STATUS,meta:{jobs:[{...record,offset:0}],error:"busy"}});
+  assert.deepEqual(events,["detached","fixture"]);
+  assert.equal(workspace.pending.size,0);
+});

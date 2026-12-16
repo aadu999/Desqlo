@@ -81,7 +81,7 @@ export class AllocationPanel {
   slots() {
     const slots = [];
     for (const host of this.hosts.values()) {
-      if (!host.agents || !host.session.ready || host.session.observer ||
+      if (!host.agents || host.agents.syncing || !host.session.ready || host.session.observer ||
           !(host.until > Date.now()) || pinStatus(host.device)!=="match") continue;
       for (const tool of host.tools) {
         if (host.agents.sessions.has(tool)) continue;
@@ -142,6 +142,7 @@ export class AllocationPanel {
       host.until=info.operator_until*1000;
       if (!host.agents) {
         host.agents=new AgentWorkspace({session,container:this.remote,toast,
+          onSlotsChanged:()=>this.refresh(),
           onTaskOutput:(...args)=>this.output(device.id,...args)},tools);
         host.agents.root.classList.add("hidden");
         if (info.persistent_tasks === true) host.agents.watchTasks();
@@ -173,7 +174,7 @@ export class AllocationPanel {
     const slots=this.slots();
     this.pool.replaceChildren(...Array.from(this.hosts.values(),host=>
       h("div",{class:"allocation-host"},h("strong",{},describe(host)),
-        h("small",{},host.agents ? slots.filter(s=>s.host===host).length+" idle / "+host.tools.length+" agents" : host.primary ? "No task workspace configured" : "Connecting…"),
+        h("small",{},host.agents?.syncing ? "Reading host tasks…" : host.agents ? slots.filter(s=>s.host===host).length+" idle / "+host.tools.length+" agents" : host.primary ? "No task workspace configured" : "Connecting…"),
         !host.primary && button("Disconnect computer",()=>this.drop(host)))));
     for (const row of this.rows) {
       row.select.replaceChildren(h("option",{value:""},"Choose an idle agent"),
@@ -334,9 +335,9 @@ export class AllocationPanel {
       const panel=host.agents.sessions.get(tool);
       if (panel?.jobId===record.shell_id) job.panel=panel;
       const live=["starting","running"].includes(record.state);
-      job.view.disabled=!job.panel || !!record.closed;
-      job.stop.textContent="Stop task";
-      job.stop.disabled=!live || !job.panel;
+      if (record.closed || panel !== job.panel) job.panel = null;
+      job.view.disabled = job.stop.disabled = !job.panel;
+      job.stop.textContent = live ? "Stop task" : "Close terminal";
       if (!live && !job.closed) {
         job.closed=true;
         this.refresh();
