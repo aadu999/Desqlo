@@ -80,15 +80,39 @@ export class RemoteSession extends EventTarget {
     this.switched = false;
     this.samples = [];
     this.probes = new Map();
+    this.online = () => {
+      if (this.state === "waiting" && !this.stopped) this.reconnectNow();
+    };
+    this.recoveries = 0;
+    this.resetTraffic();
+  }
+
+  resetTraffic(now = performance.now()) {
+    this.windowStart = now;
+    this.inBytes = this.outBytes = this.frameAcks = 0;
+    this.rates = null;
+  }
+
+  measureTraffic(now = performance.now()) {
+    const seconds = (now - this.windowStart) / 1000;
+    if (seconds < 1) return;
+    this.rates = {
+      down: this.inBytes / seconds, up: this.outBytes / seconds,
+      fps: this.frameAcks / seconds,
+    };
+    this.windowStart = now;
+    this.inBytes = this.outBytes = this.frameAcks = 0;
   }
 
   start() {
+    globalThis.addEventListener?.("online", this.online);
     this.stopped = false;
     this.connect();
   }
 
   /** User-initiated disconnect; no reconnect afterwards. */
   stop() {
+    globalThis.removeEventListener?.("online", this.online);
     this.stopped = true;
     this.totp = null;
     clearTimeout(this.retryTimer);
@@ -144,10 +168,14 @@ export class RemoteSession extends EventTarget {
     const ws = new WebSocket(`${scheme}://${location.host}/ws/viewer/${encodeURIComponent(this.deviceId)}`);
     ws.binaryType = "arraybuffer";
     this.ws = ws;
+    this.handshakeTimer = setTimeout(() => {
+      if (this.ws === ws && ws.readyState === WebSocket.CONNECTING) ws.close();
+    }, HANDSHAKE_TIMEOUT_MS);
     let sessionLive = false;
 
     ws.addEventListener("open", async () => {
       if (gen !== this.generation) return ws.close();
+      clearTimeout(this.handshakeTimer);
       this.setStatus("handshaking", "Negotiating end-to-end encryption…");
       try {
         this.sessionId = crypto.randomUUID();
@@ -203,7 +231,10 @@ export class RemoteSession extends EventTarget {
         this.emit("revoked");
         return;
       }
-      if (wasLive) this.attempt = 0;
+      if (wasLive) {
+        this.disconnectedAt ??= performance.now();
+        this.attempt = 0;
+      }
       this.scheduleReconnect(event.reason || (wasLive ? "Connection lost" : "Unable to connect"));
     });
   }
@@ -288,6 +319,8 @@ export class RemoteSession extends EventTarget {
           console.warn("desqlo: bad packet", err);
           return;
         }
+        this.inBytes += bytes.byteLength;
+        this.lastAuthenticated = performance.now();
         this.dispatchPacket(packet);
       },
       (err) => {
@@ -327,6 +360,12 @@ export class RemoteSession extends EventTarget {
         if (initial) {
           clearTimeout(this.handshakeTimer);
           this.attempt = 0;
+          this.resetTraffic();
+          if (this.disconnectedAt != null) {
+            this.recoveryMs = Math.round(performance.now() - this.disconnectedAt);
+            this.disconnectedAt = null;
+            this.recoveries++;
+          }
           this.setStatus("ready", "End-to-end encrypted");
         }
         this.emit("info", info);
@@ -342,12 +381,14 @@ export class RemoteSession extends EventTarget {
   }
 
   reportNetwork() {
+    this.measureTraffic();
     const sorted = [...this.samples].sort((a,b) => a-b);
     this.emit("latency", {
       route: this.switched ? "Direct ↓" : "Relay",
       ms: this.samples.at(-1),
       p95: sorted[Math.ceil(sorted.length * .95) - 1],
       count: sorted.length, queued: this.bufferedAmount,
+      rates: this.rates, recoveries: this.recoveries, recoveryMs: this.recoveryMs,
     });
   }
 
@@ -408,7 +449,10 @@ export class RemoteSession extends EventTarget {
     cipher.encrypt(encodePacket(channel, kind, meta, payload)).then(
       ({ seq, ciphertext }) => {
         if (ws.readyState === WebSocket.OPEN && cipher === this.cipher) {
-          ws.send(encodeBinaryEnvelope(sessionId, seq, ciphertext));
+          const wire = encodeBinaryEnvelope(sessionId, seq, ciphertext);
+          ws.send(wire);
+          this.outBytes += wire.byteLength;
+          if (channel === Channel.Screen && kind === Kind.FRAME_ACK) this.frameAcks++;
         }
       },
       (err) => console.error("desqlo: encrypt failed", err),
@@ -426,6 +470,13 @@ export class RemoteSession extends EventTarget {
     this.ws.send(JSON.stringify({ type: "Ping" }));
     if (!this.ready) return;
     const now = performance.now();
+    if (!this.switched && this.probes.size >= 3 && now - this.lastAuthenticated >= 25000) {
+      // A network change can leave the old socket apparently open indefinitely.
+      this.disconnectedAt ??= now;
+      this.teardown("agent heartbeat timed out");
+      this.scheduleReconnect("Agent stopped responding");
+      return;
+    }
     if (this.switched) {
       if (this.probes.size && now - this.probes.values().next().value >= 15000) {
         this.relayFallback();
@@ -458,6 +509,7 @@ export class RemoteSession extends EventTarget {
     direct?.close();
     this.samples = [];
     this.probes.clear();
+    this.resetTraffic();
     clearInterval(this.pingTimer);
     clearTimeout(this.handshakeTimer);
     this.pingTimer = null;

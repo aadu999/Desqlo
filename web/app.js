@@ -686,7 +686,7 @@ class Workspace {
     s.addEventListener("inventory", e => this.panels.aether?.showInventory(e.detail.detected_tools));
     s.addEventListener("info", (e) => this.onInfo(e.detail));
     s.addEventListener("latency", (e) => {
-      const {route, ms, p95, count, queued} = e.detail;
+      const {route, ms, p95, count, queued, rates, recoveries, recoveryMs} = e.detail;
       this.latency.hidden = false;
       this.latency.textContent = count ? `${route} · ${ms} ms` : route;
       this.latency.title = count
@@ -702,6 +702,12 @@ class Workspace {
           metric("Round trip", count ? ms + " ms" : "…"),
           metric("95th percentile", count ? p95 + " ms" : "…"),
           metric("Upload queue", queued + " B")),
+        h("div", {class:"network-metrics"},
+          metric("Download", rates ? (rates.down / 1024).toFixed(1) + " KiB/s" : "…"),
+          metric("Upload", rates ? (rates.up / 1024).toFixed(1) + " KiB/s" : "…"),
+          metric("Frames acknowledged", rates ? rates.fps.toFixed(1) + " fps" : "…")),
+        h("p", {class:"muted small"}, "Encrypted traffic excludes transport overhead. " +
+          (recoveries ? "Reconnected " + recoveries + " time(s). Last recovery took " + (recoveryMs / 1000).toFixed(1) + " s." : "No reconnects in this view.")),
         h("div", {class:"network-chart", "aria-hidden":"true"},
           levels.map(value => h("meter", {min:0,max:peak,value,title:value+" ms"}))),
         h("p", {class:"muted small"}, count + " of 24 recent encrypted probes · newest on the right. Times include browser and agent processing."),
@@ -735,6 +741,10 @@ class Workspace {
     if (Array.isArray(info.capabilities)) this.capabilities = info.capabilities;
     if (this.unlockRequested && this.has("observer")) {
       toast("Control stayed locked. Check the host pairing and clock, then try a new code from the dashboard.", "warn", 8500);
+    }
+    if (this.has("observer") && this.device.capabilities?.includes("operator-mfa:v1")) {
+      this.showBanner("info","View only. Unlock again to see your background tasks and results.",
+        [["Unlock control", () => connectDevice(this.device, false, null, true), "btn-primary"]]);
     }
     this.unlockRequested = false;
     if (Array.isArray(info.displays)) this.device = { ...this.device, displays: info.displays };

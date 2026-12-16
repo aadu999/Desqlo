@@ -63,3 +63,29 @@ test("fleet routes require the active observer's pinned identity", () => {
   session.tryDownlink({url:"wss://other.example/desqlo/downlink",ticket:"a".repeat(43)});
   assert.equal(session.direct,null);
 });
+
+test("encrypted throughput uses elapsed time and resets after socket loss", () => {
+  const s = new RemoteSession({});
+  s.resetTraffic(0);
+  Object.assign(s,{inBytes:4096, outBytes:1024, frameAcks:60});
+  s.measureTraffic(500);
+  assert.equal(s.rates,null);
+  s.measureTraffic(2000);
+  assert.deepEqual(s.rates,{down:2048, up:512, fps:30});
+  s.cleanupSocket();
+  assert.equal(s.rates,null);
+  assert.equal(s.inBytes,0);
+});
+
+test("network recovery only wakes a pending retry, never a stopped or taken-over session", () => {
+  const s = new RemoteSession({});
+  let retries=0;
+  s.reconnectNow=()=>retries++;
+  for(const state of ["takeover","fatal","needs-action","ready","waiting"]) {
+    s.state=state;
+    s.online();
+  }
+  s.stopped=true;
+  s.online();
+  assert.equal(retries,1);
+});
