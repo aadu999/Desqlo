@@ -192,7 +192,7 @@ void update_panel(const char *s,const char *u,const char *d){
     busy=[output.string isEqualToString:@"Working…"];
 }
 void show_qr(const char *v,const char *description,const unsigned char *pixels,int size,int verify){
-    NSAlert *alert=[NSAlert new];alert.messageText=verify?@"Verify browser":@"Pair device";
+    NSAlert *alert=[NSAlert new];alert.messageText=verify?@"Verify browser":(!strncmp(v,"https://",8)?@"Dashboard":@"Pair device");
     alert.informativeText=@(description);
     [alert addButtonWithTitle:verify?@"Cancel":@"Done"];
     if(verify)[alert addButtonWithTitle:@"Verify and pair"];

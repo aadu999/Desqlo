@@ -121,6 +121,9 @@ pub fn run(panel: Panel) {
             app.panel.message =
                 "Use View only for your first connection. Stop sharing before pairing a browser."
                     .into();
+        } else if args == ["--tailscale"] {
+            app.panel.message =
+                "Open Tailscale and choose Start sharing for private access.".into();
         } else if args
             .first()
             .is_some_and(|m| m == "--quick" || m == "--named")
@@ -162,6 +165,7 @@ pub fn run(panel: Panel) {
                         9 => "Create account",
                         10 => "Issue pairing code",
                         11..=13 => "Provider settings",
+                        14..=17 | 44 => "Tailscale",
                         20 => "Enroll agent",
                         21 => "Fingerprint",
                         22 => "View only",

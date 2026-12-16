@@ -2,6 +2,7 @@
 mod desktop;
 mod identity;
 mod route;
+mod tailnet;
 mod tools;
 mod workspace;
 use identity::*;
@@ -72,7 +73,7 @@ fn origin(line: &str) -> Option<String> {
         })
         .map(str::to_owned)
 }
-fn named(host: &str, id: &str) -> bool {
+fn valid_dns(host: &str) -> bool {
     host.len() <= 253
         && host.contains('.')
         && !host.ends_with(".trycloudflare.com")
@@ -84,6 +85,9 @@ fn named(host: &str, id: &str) -> bool {
                 && s.bytes()
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
         })
+}
+fn named(host: &str, id: &str) -> bool {
+    valid_dns(host)
         && id.len() == 36
         && id.bytes().enumerate().all(|(i, c)| {
             if [8, 13, 18, 23].contains(&i) {
@@ -109,6 +113,7 @@ struct Tunnel {
     route: Route,
     url: String,
     quick: bool,
+    tailnet: bool,
     uuid: String,
     active: bool,
 }
@@ -197,6 +202,7 @@ impl Tunnel {
             },
             quick,
             uuid: id.to_owned(),
+            tailnet: false,
             active: false,
         })
     }
@@ -341,6 +347,9 @@ impl Panel {
             t.active = false;
             t.route.close();
         }
+        if self.tunnel.as_ref().is_some_and(|t| t.tailnet) {
+            self.tunnel = None;
+        }
         self.server = None;
     }
     fn share(&mut self, host: &str, id: &str, restart: bool) -> Result<()> {
@@ -404,7 +413,34 @@ impl Panel {
         Ok(())
     }
     fn action(&mut self, action: i32, a: &str, b: &str) -> Result<&'static str> {
+        let tailnet = self.tunnel.as_ref().is_some_and(|t| t.tailnet);
+        if tailnet && matches!(action, 3..=6) {
+            return Err("Stop Tailscale sharing first.".into());
+        }
         match action {
+            14 => {
+                if self.tunnel.is_some() || self.server.is_some() {
+                    return Err(
+                        "Stop the server and end any other tunnel before sharing on Tailscale."
+                            .into(),
+                    );
+                }
+                drop(self.lock()?);
+                self.tunnel = Some(tailnet::open()?);
+                if let Err(e) = self.start() {
+                    self.halt();
+                    return Err(e);
+                }
+                self.tunnel.as_mut().unwrap().active = true;
+                Ok("Private sharing started. Use the same HTTPS address on your tailnet.")
+            }
+            15 => {
+                if !tailnet {
+                    return Err("No Tailscale connector owned by this window.".into());
+                }
+                self.halt();
+                Ok("Private server stopped. Restart sharing to reuse the same Tailscale hostname.")
+            }
             1 => {
                 self.start()?;
                 Ok("Server running on loopback.")
@@ -477,6 +513,12 @@ impl Panel {
         }
         if let Some(t) = &mut self.tunnel {
             if t.process.0.try_wait().ok().flatten().is_some() {
+                if t.tailnet {
+                    self.halt();
+                    self.message =
+                        "Tailscale Serve exited. Check Tailscale and start sharing again.".into();
+                    return;
+                }
                 self.tunnel = None;
                 self.message =
                     "Connector exited. Check Cloudflare. Quick URLs cannot be recovered.".into();
@@ -492,6 +534,7 @@ impl Panel {
             "Stopped"
         };
         let share = match &self.tunnel {
+            Some(t) if t.tailnet => "Tailscale",
             Some(t) if t.active => "Shared",
             Some(_) => "Paused",
             None => "Off",
@@ -649,6 +692,25 @@ mod tests {
         run(&mut p, 4);
         assert!(p.tunnel.is_none());
         run(&mut p, 2);
+        let busy = p.home.join("busy");
+        fs::write(&busy, b"fixture").unwrap();
+        assert!(p.action(14, "", "").is_err());
+        assert!(p.tunnel.is_none() && p.server.is_none());
+        fs::remove_file(busy).unwrap();
+        assert!(
+            tailnet::diagnostics(true, None)
+                .unwrap()
+                .contains("https://peer.lab.ts.net")
+        );
+        run(&mut p, 14);
+        assert_eq!(p.snapshot()[1], "https://desk.lab.ts.net");
+        assert!(p.action(3, "", "").is_err());
+        run(&mut p, 15);
+        assert!(p.tunnel.is_none() && p.server.is_none());
+        run(&mut p, 14);
+        assert_eq!(p.snapshot()[1], "https://desk.lab.ts.net");
+        run(&mut p, 2);
+        assert!(p.tunnel.is_none() && p.server.is_none());
         assert!(p.reset("tiny", "tiny").is_err());
         assert!(p.reset("synthetic-new-admin", "other").is_err());
         p.reset("synthetic-new-admin", "synthetic-new-admin")

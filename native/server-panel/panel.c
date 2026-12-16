@@ -110,7 +110,7 @@ void update_panel(const char *s,const char *u,const char *d){
 }
 static gboolean expire(gpointer d){gtk_dialog_response(GTK_DIALOG(d),GTK_RESPONSE_CANCEL);return G_SOURCE_REMOVE;}
 void show_qr(const char *value,const char *description,const unsigned char *data,int size,int verify){
-    GtkWidget *d=gtk_dialog_new_with_buttons(verify?"Verify browser":"Pair device",GTK_WINDOW(window),GTK_DIALOG_MODAL,
+    GtkWidget *d=gtk_dialog_new_with_buttons(verify?"Verify browser":(!strncmp(value,"https://",8)?"Dashboard":"Pair device"),GTK_WINDOW(window),GTK_DIALOG_MODAL,
         verify?"Cancel":"Done",GTK_RESPONSE_CANCEL,NULL);
     GtkWidget *c=gtk_dialog_get_content_area(GTK_DIALOG(d));
     gtk_container_set_border_width(GTK_CONTAINER(c),18);gtk_box_set_spacing(GTK_BOX(c),10);

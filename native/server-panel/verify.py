@@ -19,6 +19,16 @@ with tempfile.TemporaryDirectory() as base:
     stub = bin_dir / "cloudflared"
     stub.write_text('#!/bin/sh\necho "| https://fixture.trycloudflare.com |" >&2\necho "Registered tunnel connection" >&2\nexec sleep 130\n')
     stub.chmod(0o700)
+    tail = bin_dir / "tailscale"
+    tail.write_text("""#!/bin/sh
+case "$*" in
+    'status --json') echo '{"BackendState":"Running","Self":{"DNSName":"desk.lab.ts.net."},"Peer":{"a":{"Online":true,"DNSName":"peer.lab.ts.net."}}}' ;;
+    'serve status --json') if [ -e "$HOME/busy" ]; then echo '{"TCP":{"443":{}}}'; else echo '{}'; fi ;;
+    'serve --https=443 http://127.0.0.1:'*) echo 'Available within your tailnet:'; echo 'https://desk.lab.ts.net/'; exec sleep 130 ;;
+    *) exit 10 ;;
+esac
+""")
+    tail.chmod(0o700)
     creds = home / ".cloudflared"
     creds.mkdir()
     (creds / "de11aaaa-5555-4444-aaaa-bbbbbbbbbbbb.json").write_text("{}")
@@ -34,6 +44,8 @@ with tempfile.TemporaryDirectory() as base:
     conn.close()
     for key in ("CARGO_HOME", "RUSTUP_HOME"):
         env[key] = os.environ[key]
+    if os.environ.get("CARGO_TARGET_DIR"):
+        env["CARGO_TARGET_DIR"] = os.environ["CARGO_TARGET_DIR"]
     sp.run(["cargo","test","--locked","--manifest-path",Path(__file__).with_name("Cargo.toml"),"--","--include-ignored"],env=env,check=True,timeout=180)
     with sqlite3.connect(db) as conn:
         current = conn.execute("SELECT id,password_hash FROM admin_users").fetchone()

@@ -17,6 +17,8 @@ static void submit(int action,int index,const char *fields[5]){
 static void button(int,const char *);
 static const char *confirmation(int n){
     switch(n){
+    case 14:return "Share this gateway privately on your Tailscale network? All peers permitted by tailnet policy can reach the login page.";
+    case 15:return "Stop private sharing and the server? Connected viewers will disconnect.";
     case 3:case 5:return "Share this gateway over HTTPS? Signed-in viewers can see enrolled devices. The agent determines control permissions.";
     case 6:return "End sharing and close the gateway? A Quick URL cannot be recovered after the connector exits.";
     case 7:return "Reset the local admin password and sign out all browsers? Devices, passkeys and MFA pairing stay intact.";
@@ -51,6 +53,10 @@ static void layout(int agent,const char *host,const char *uuid,const char *port)
         tab("AI providers","Keys are stored privately on this gateway. When updating the model, leave the API key empty to keep the existing key.");
         choice(0,"Provider","OpenAI|Anthropic|Gemini|NVIDIA|Groq");field(1,"Model ID","",0);field(2,"API key","",1);
         row();button(11,"Check settings");button(12,"Save provider");button(13,"Remove provider");
+        tab("Tailscale","Use a private HTTPS address on your tailnet. Sign in to Tailscale and enable HTTPS on your network first.");
+        section("Private gateway","Stop the local server before starting. Sharing ends when this window closes. Keep the same Tailscale name to reuse browser pairing.");
+        row();button(14,"Start sharing");button(15,"Stop sharing");button(16,"Check network");
+        row();button(17,"Dashboard QR");button(8,"Open dashboard");
     }else{
         tab("Session","Choose what to share. MFA unlocks control for 30 minutes. Leave the agent and install lists empty to disable remote launches and installs.");
         choice(0,"Tool discovery","Local only|Encrypted Aether|Dashboard and Aether");
@@ -63,7 +69,7 @@ static void layout(int agent,const char *host,const char *uuid,const char *port)
 #endif
         tab("Enroll","Use your trusted gateway URL and a one-time device code. Existing identities cannot be replaced here.");
         field(0,"Gateway address","http://localhost:8090",0);field(1,"Pairing code","",1);field(2,"Device name","",0);
-        row();button(20,"Pair this computer");button(21,"Fingerprint");
+        row();button(20,"Pair this computer");button(21,"Fingerprint");button(44,"Tailscale peers");
         tab("Browser MFA","After verifying the fingerprint, disconnect and copy Operator key. Stop sharing, paste the Base64 code or public JSON below, compare the groups and scan the QR locally.");
         field(0,"Browser code","",1);row();button(25,"Pair browser");button(27,"Revoke browser");
         tab("Tools","Scan for tools and project recommendations. Enter available names separated by commas, such as ruff,prettier or token/codex. Review commands before applying.");

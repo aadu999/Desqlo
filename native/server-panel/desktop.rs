@@ -255,7 +255,7 @@ impl App {
         let p = &mut self.panel;
         let (a, b, c) = (&f[0], &f[1], &f[2]);
         let cfg = config(&p.home);
-        if self.agent != (n >= 20) && n != 19 {
+        if self.agent != (n >= 20) && !matches!(n, 19 | 28) {
             return Err("Choose the appropriate app.".into());
         }
         match n {
@@ -275,7 +275,21 @@ impl App {
                 }
                 p.action(n, a, b).map(str::to_owned)
             }
-            2 | 4 | 6 | 7 | 8 => p.action(n, a, b).map(str::to_owned),
+            16 | 44 => tailnet::diagnostics(self.agent, p.tunnel.as_ref()),
+            17 => {
+                let tunnel = p
+                    .tunnel
+                    .as_ref()
+                    .filter(|t| t.tailnet && t.active)
+                    .ok_or("Start private sharing first.")?;
+                self.qr = Some((
+                    tunnel.url.clone(),
+                    "Open the dashboard on another device connected to your tailnet.".into(),
+                    false,
+                ));
+                Ok("Dashboard address only. Sign in as usual.".into())
+            }
+            2 | 4 | 6 | 7 | 8 | 14 | 15 => p.action(n, a, b).map(str::to_owned),
             9 => {
                 admin(p, a, b)?;
                 Ok("Account created. Start the gateway.".into())
@@ -382,6 +396,9 @@ impl App {
             28 => {
                 if self.enrollment_lock.take().is_some() {
                     return Ok("Enrollment code closed.".into());
+                }
+                if !self.agent {
+                    return Ok("Dashboard QR closed.".into());
                 }
                 self.pending = None;
                 Ok("Pairing cancelled.".into())
