@@ -139,7 +139,8 @@ const goals = [
   "Join my existing gateway with desktop Agent only. Choose 2. Use Agent → Enroll and let me supply the verified HTTPS origin and one-time code locally.",
   "Install a local headless Server and observer. Choose 3 and keep the foreground terminal open.",
   "Join my existing HTTPS gateway with a headless observer. Choose 4. Let me enter the one-time code locally. Keep the foreground terminal open.",
-  "Upgrade the installed desktop apps. Choose 5. Keep existing processes and the connector running. Leave my pairing and data in place."
+  "Upgrade the installed desktop apps. Choose 5. Keep existing processes and the connector running. Leave my pairing and data in place.",
+  "Set up a new Server and Agent for private Tailscale access. Check that the Tailscale CLI is installed and signed in. Choose 1, then 4 in the access menu. Leave Start sharing to me. See https://desqlo.pages.dev/docs/#tailscale."
 ];
 const feedback = one("#feedback");
 function promptText() {
@@ -149,14 +150,14 @@ ${goals[one("#goal").selectedIndex]}
 
 Setup
 1. Check OS, CPU, desktop session, existing Desqlo apps and enrollment status without reading private files. Stop on a conflict or unsupported platform. See https://desqlo.pages.dev/docs/#install.
-2. Download https://desqlo.pages.dev/install.sh to a private temporary directory using curl -fsSL. Verify SHA-256 f699facf4166ded481ef68d9b591fcd138ff48b1b968022d5605bf03c05f4f2e. Stop if it differs.
+2. Download https://desqlo.pages.dev/install.sh to a private temporary directory using curl -fsSL. Verify SHA-256 0e7524516157a7b7be5a0214786370e9efb7d1551125a27c412d6f6e195022ea. Stop if it differs.
 3. Run the verified file with sh in my interactive terminal as my regular user. Follow the goal above. Hand password, sudo, pairing and OS permission prompts to me locally. Never collect secrets in chat, logs or screenshots.
 
 Boundaries
 Keep access view-only. Do not start desktop sharing, expose a tunnel, enable operator access, install coding tools, reset credentials or replace an identity.
 
 Verification
-Check the installed components and enrollment status. For a new gateway verify the localhost login page. Report what is running, remaining owner actions, and how to stop and restart safely.`;
+Check the installed components and enrollment status. For a new gateway verify the localhost login page if running. Report what is running, remaining owner actions, and how to stop and restart safely.`;
 }
 promptText();
 one("#goal").addEventListener("change", promptText);

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Keep all input on the terminal, even when the script arrives through curl.
 set -eu
-version=0.4.0
+version=0.5.0
 base=https://github.com/aadu999/Desqlo/releases/download/v$version
 fail(){ echo "$*" >&2; exit 1; }
 platform(){
@@ -148,13 +148,13 @@ bootstrap(){
     state=$HOME/.local/share/desqlo/quickstart
     case "$target" in
 # BEGIN DIGESTS
-      linux-aarch64-rpi-arm64) checksum=9db7886ad96aa1cd3af6d6f8b2b03596a124aa47057f342d59e244c80f808729 ;;
-      linux-armv7-rpi-armv7) checksum=48d2db8f28912503f99c25dcb88fbae993aab9db50918b9c426e0fbf4eff24b7 ;;
-      linux-x86_64-ubuntu-22.04) checksum=4ca1d5f5bb875d04001910743704254d7f15267742eae868544defa33fa43235 ;;
-      linux-aarch64-ubuntu-24.04-arm) checksum=3c93c487bc4e325728074ada23ef139f281f3c2bafdb7084696d0d02f3140fb7 ;;
-      linux-x86_64-ubuntu-24.04) checksum=7d537a88634d4d77dfc3fed7e995c14d41ff94099b188866f491de199045e791 ;;
-      macos-aarch64-apple-darwin) checksum=d78f2df67df54d0d9fd7f48187fa584c6b073d97dce7d30c73bf651e91e8415f ;;
-      macos-x86_64-apple-darwin) checksum=c0ffa221bc29846a4917d00c98040c0da8f9e851dc8f754309ba845955022db9 ;;
+      linux-aarch64-rpi-arm64) checksum=e2a760153bd47e1ec0bdeea70f9e43be834b78555837a493243847d3b0649c7a ;;
+      linux-armv7-rpi-armv7) checksum=f25b4d2a8fe3eb0bd47dff189f4854bbbcb0c296323631932b2524dfc9c78e11 ;;
+      linux-x86_64-ubuntu-22.04) checksum=e1ad53e98439b2a60148d051239f7828aa2101aae7501210c43366d88ccf0921 ;;
+      linux-aarch64-ubuntu-24.04-arm) checksum=184150d4117121b7a3b9d4744e68b80b78a2dabf050259e7e6dc52a7ce52a2d5 ;;
+      linux-x86_64-ubuntu-24.04) checksum=a268f5b0611849c3ca366a7f8a884f97cba7bacbbed7255c9bcfe57d8eb785a7 ;;
+      macos-aarch64-apple-darwin) checksum=3ec2ffb1de609ba8dbd81328be8e4ce8b0d98b17f4909fda30462b237da43288 ;;
+      macos-x86_64-apple-darwin) checksum=67b80d41f9503f407b6d2e193f69c5d37e8f1be8c1311f281ecf24f6e095968a ;;
 # END DIGESTS
       *) fail "Missing release digest." ;;
     esac
@@ -176,13 +176,14 @@ bootstrap(){
     fi
     set -- --local
     if [ "$mode" = 1 ]; then
-      printf 'Access [1 local, 2 Cloudflare Quick, 3 existing named tunnel]: '; read -r access
+      printf 'Access [1 local, 2 Cloudflare Quick, 3 existing named tunnel, 4 private Tailscale]: '; read -r access
       case "$access" in
         1|'') ;;
         2) connector; set -- --quick ;;
         3) printf 'DNS hostname: '; read -r host; printf 'Tunnel UUID: '; read -r uuid
            printf '%s\n' "$uuid" | grep -Eq '^[a-fA-F0-9-]{36}$' && [ -f "$HOME/.cloudflared/$uuid.json" ] || fail "Local tunnel credentials missing."
            connector; set -- --named "$host" "$uuid" ;;
+        4) set -- --tailscale ;;
         *) fail "Invalid selection." ;;
       esac
     fi
@@ -211,7 +212,11 @@ bootstrap(){
     if [ "$mode" = 1 ]; then
       printf '%s\n%s\n' "$first" "$second" | "$ui" --bootstrap "$name"
       unset first second
-      echo "For Cloudflare, open Cloudflare and confirm Start tunnel. In Agent, choose View only or pair a browser."
+      case "$1" in
+        --tailscale) echo "Sign in to the Tailscale CLI separately. In Server, open Tailscale, check the network and confirm Start sharing." ;;
+        --named|--quick) echo "In Server, open Cloudflare and confirm Start tunnel." ;;
+      esac
+      echo "In Agent, choose View only or pair a browser."
       nohup "$ui" "$@" </dev/null >/dev/null 2>&1 &
     else
       echo "Enter the trusted gateway and one-time code under Enroll."

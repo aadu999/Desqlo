@@ -12,7 +12,7 @@ The installer selects a prebuilt release and checks its SHA-256 before extractio
 
 | Choice | What happens |
 | --- | --- |
-| 1 | Install Server and Agent. Choose local access, Quick Tunnel or an existing named tunnel. Enter a device name and confirm an admin password of at least 12 characters. The installer pairs this computer locally. |
+| 1 | Install Server and Agent. Choose local access, Quick Tunnel, an existing named tunnel or private Tailscale sharing. Enter a device name and confirm an admin password of at least 12 characters. The installer pairs this computer locally. |
 | 2 | Install Agent only. On the original Server stop screen sharing and use Devices to issue a one-time code. On the new computer open Enroll and enter the exact trusted gateway and code. |
 | 3 | Start a headless gateway and observer on loopback. Keep this terminal open. Ctrl+C stops the pair. |
 | 4 | Join an HTTPS gateway as a headless observer with a one-time code. |
@@ -20,7 +20,7 @@ The installer selects a prebuilt release and checks its SHA-256 before extractio
 
 ## Stop, restart and password reset
 
-Open Server from Applications or the Linux app menu. Start the gateway and open the dashboard. For public access confirm **Start tunnel** under Cloudflare. In Agent choose **View only**. Compare the fingerprint before trusting the device. Stop sharing before pairing a browser. Paste the public browser code into **Browser MFA**, compare the groups, scan the private QR locally, verify the digits and choose **Start with MFA**. Unlock using a fresh code in the paired browser.
+Open Server from Applications or the Linux app menu. Start the gateway and open the dashboard. For private access choose **4** in the access menu, then follow the [Tailscale setup](tailscale.md). It requires a signed-in Tailscale CLI and explicit confirmation in Server. For public access confirm **Start tunnel** under Cloudflare. In Agent choose **View only**. Compare the fingerprint before trusting the device. Stop sharing before pairing a browser. Paste the public browser code into **Browser MFA**, compare the groups, scan the private QR locally, verify the digits and choose **Start with MFA**. Unlock using a fresh code in the paired browser.
 
 **Stop agent** disconnects the desktop. **Stop server** stops the personal gateway. Use **Account → Reset admin password** while stopped. Reset signs out browsers and retains the device identity and browser MFA record. It does not reset an independently managed system service.
 

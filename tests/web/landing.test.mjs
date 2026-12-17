@@ -68,3 +68,21 @@ test("the installer selects a pinned stable archive for each supported platform"
   assert.equal(select("raspbian", "12", "armv7l").status, 1);
   assert.equal(select("ubuntu", "20.04", "x86_64").status, 1);
 });
+
+test("the desktop access menu selects private sharing without starting a connector", () => {
+  const installer = read("install.sh");
+  const menu = installer.slice(installer.indexOf('set -- --local'), installer.indexOf('sh "$tmp/app/install.sh"'));
+  for (const [input, expected] of [["", "--local"], ["1", "--local"], ["4", "--tailscale"]]) {
+    const result = spawnSync("sh", ["-ec", `
+      mode=1
+      connector(){ exit 10; }
+      fail(){ exit 11; }
+      ${menu}
+      printf '\\n%s' "$*"
+    `], {input: input + "\n", encoding: "utf8"});
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.split("\n").at(-1), expected);
+  }
+  assert.match(read("docs/index.html"), /id="tailscale"/);
+  assert.match(page, /href="docs\/#reconnect-tasks"/);
+});

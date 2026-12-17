@@ -4,15 +4,15 @@ Desqlo is a self-hosted remote access & agentic computing platform written in Ru
 
 [Graphical setup](#graphical-setup-and-pairing) · [Monitor-off access](#can-i-turn-off-the-monitor) · [Verify a release](#verify-a-release)
 
-## 0.5 development build
+## New in 0.5.0
 
 Use [Tailscale private sharing](docs/tailscale.md) from Server on Mac and Linux desktops or use the headless Linux helper. Open the network badge in a connected device to see recent encrypted throughput, acknowledged frame rate, latency and reconnect statistics. The gateway remains the relay.
 
-[Reviewed Aether tasks](docs/agent-workspace.md#reconnect-to-a-reviewed-task-in-05) can keep running on the host after the browser closes. Reopen **Aether tasks** on the same device and unlock to see output and results. Keep the Agent running. The public installer below stays on the last published stable build until a new release is available.
+[Reviewed Aether tasks](docs/agent-workspace.md#reconnect-to-a-reviewed-task-in-05) can keep running on the host after the browser closes. Reopen **Aether tasks** on the same device and unlock to see output and results. Keep the Agent running.
 
 ## Guided installation
 
-The installer selects a prebuilt [0.4.0 release](https://github.com/aadu999/Desqlo/releases/tag/v0.4.0) by OS, CPU and desktop mode, then verifies its SHA-256. On macOS or Ubuntu 22.04+ use a regular terminal. Debian 12+ and Raspberry Pi OS builds are experimental. [Review the script](site/install.sh) before executing code from main.
+The installer selects a prebuilt [0.5.0 release](https://github.com/aadu999/Desqlo/releases/tag/v0.5.0) by OS, CPU and desktop mode, then verifies its SHA-256. On macOS or Ubuntu 22.04+ use a regular terminal. Debian 12+ and Raspberry Pi OS builds are experimental. [Review the script](site/install.sh) before executing code from main.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/aadu999/Desqlo/main/site/install.sh | sh
@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/aadu999/Desqlo/main/site/install.sh
 
 **Already have a server?** Choose 2 for Agent only or 4 for a headless agent. Choose 1 or 3 for a new local pair. [Illustrated handbook](https://desqlo.pages.dev/docs/) · [Prerequisites, stop controls and restart](docs/guided-install.md) · [Host the landing page](docs/landing-page.md)
 
-**Desktop controls** — Choose 1 for a fresh desktop pair or 5 to upgrade the [native desktop apps](https://desqlo.pages.dev/docs/#server-panel) to a per-user installation. Select local, Quick Tunnel or named Cloudflare access. Start the Agent separately. Stop the personal gateway before using **Reset admin password**. A named hostname keeps browser pairing across connector exits.
+**Desktop controls** — Choose 1 for a fresh desktop pair or 5 to upgrade the [native desktop apps](https://desqlo.pages.dev/docs/#server-panel) to a per-user installation. Select local access, Cloudflare Quick or named tunnels, or private Tailscale sharing. Start the Agent separately. Stop the personal gateway before using **Reset admin password**. A named hostname keeps browser pairing across connector exits.
 
 ## Local setup
 
