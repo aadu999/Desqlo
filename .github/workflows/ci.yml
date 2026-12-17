@@ -44,10 +44,27 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Reject third-party CDNs, analytics, or RustDesk references
         run: |
-          if grep -rnE -i 'rustdesk|unpkg|jsdelivr|googleapis|firebase' crates/ web/; then
-            echo "Found forbidden external or RustDesk reference!"
-            exit 1
-          fi
+          # Allow only the exact Gemini API origin in the server-side provider list and routing.
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import subprocess
+
+          forbidden = re.compile(rb"rustdesk|unpkg|jsdelivr|googleapis|firebase", re.I)
+          failed = False
+          for name in subprocess.check_output(["git", "ls-files", "-z", "crates/", "web/"]).split(b"\0"):
+              if not name:
+                  continue
+              path = Path(name.decode())
+              data = path.read_bytes()
+              if path == Path("crates/desqlo-server/src/advisor.rs"):
+                  data = data.replace(b'"https://generativelanguage.googleapis.com"', b'""')
+              for line, text in enumerate(data.splitlines(), 1):
+                  if forbidden.search(text):
+                      print(f"{path}:{line}: forbidden external reference")
+                      failed = True
+          raise SystemExit(int(failed))
+          PY
       - name: Check headless agent build (--no-default-features)
         run: cargo check -p desqlo-agent --no-default-features --all-targets
       - name: Test workspace
