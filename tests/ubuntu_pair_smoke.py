@@ -17,6 +17,9 @@ with tempfile.TemporaryDirectory() as temp:
     home = Path(temp)
     env = dict(os.environ, HOME=temp, XDG_CONFIG_HOME=temp+"/.config", XDG_DATA_HOME=temp+"/.local/share",
                DESQLO_HOST_PROFILE="trusted-operator", DESQLO_DISCOVER_AGENTS="1")
+    # Keep the build toolchain available while isolating all Desqlo state.
+    env.setdefault("RUSTUP_HOME", str(Path.home() / ".rustup"))
+    env.setdefault("CARGO_HOME", str(Path.home() / ".cargo"))
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -62,8 +65,14 @@ with tempfile.TemporaryDirectory() as temp:
                 for entry in ["Server", "Agent"]:
                     assert (home / f"Applications/Desqlo {entry}.app/Contents/MacOS/Desqlo").exists()
             else:
+                agent = "desqlo-agent" if DESKTOP else "desqlo-agent-headless"
+                for binary in ["desqlo-server", agent]:
+                    assert os.access(home / ".local/bin" / binary, os.X_OK)
                 for entry in ["Server", "Agent"]:
-                    assert (home / f".local/share/applications/one.desqlo.{entry}.desktop").exists()
+                    launcher = home / f".local/share/applications/one.desqlo.{entry}.desktop"
+                    assert launcher.exists() == DESKTOP
+                    if DESKTOP:
+                        assert os.access(home / f".local/bin/desqlo-{entry.lower()}-setup", os.X_OK)
             with request("auth/login/password",json.dumps(dict(username="admin",password=password)).encode()) as r:
                 headers["Cookie"] = r.headers["Set-Cookie"].split(";")[0]
             for _ in range(40):
@@ -88,7 +97,7 @@ with tempfile.TemporaryDirectory() as temp:
         finally:
             child.terminate()
             child.wait(timeout=15)
-        print("Verified installed launchers, private login and one online observer, pass", attempt+1)
+        print("Verified installed programs, private login and one online observer, pass", attempt+1)
     assert sp.run(cmd+["--check","--port",str(8092 if port!=8092 else 8093)],env=env,capture_output=True).returncode != 0
     (state / "ubuntu-pair").unlink()
     assert sp.run(cmd+["--check"],env=env,capture_output=True).returncode != 0
