@@ -451,7 +451,11 @@ impl Panel {
             }
             3 | 5 => {
                 self.share(a, b, action == 5)?;
-                Ok("Shared over HTTPS. Sign in and use Unlock control for MFA.")
+                Ok(if self.tunnel.as_ref().is_some_and(|t| t.quick) {
+                    "Quick URL assigned. Open the dashboard to verify access. If DNS fails or Cloudflare shows 1016, keep Server open and retry in a few minutes. Ending the test changes the URL."
+                } else {
+                    "Connector started. Open the dashboard to verify access before pairing."
+                })
             }
             4 => {
                 if let Some(t) = &mut self.tunnel {
@@ -535,7 +539,7 @@ impl Panel {
         };
         let share = match &self.tunnel {
             Some(t) if t.tailnet => "Tailscale",
-            Some(t) if t.active => "Shared",
+            Some(t) if t.active => "Forwarding",
             Some(_) => "Paused",
             None => "Off",
         };
