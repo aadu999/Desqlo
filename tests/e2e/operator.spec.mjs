@@ -260,6 +260,14 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
 });
 
 test("browser key and authenticator are both required and revocable", async ({playwright}, testInfo) => {
+  await verifyTaskRecovery(playwright, testInfo, {inFlight:false});
+});
+
+test("Aether restores in-flight progress and streams the final result after browser exit", async ({playwright}, testInfo) => {
+  await verifyTaskRecovery(playwright, testInfo, {inFlight:true});
+});
+
+async function verifyTaskRecovery(playwright, testInfo, {inFlight}) {
   const home = mkdtempSync(join(tmpdir(),"desqlo-pin-"));
   const server = process.env.DESQLO_E2E_SERVER || fileURLToPath(new URL("../../target/debug/desqlo-server",import.meta.url));
   const agent = join(dirname(server),"desqlo-agent");
@@ -295,7 +303,12 @@ test("browser key and authenticator are both required and revocable", async ({pl
     writeFileSync(join(home,"codex"),[
       "#!/bin/sh", 'echo begin', 'echo launch >> "$HOME/count"',
       'while test ! -f "$HOME/closed"; do sleep .1; done',
-      'echo finished-with-browser-closed', 'touch "$HOME/finished"',
+      ...(inFlight ? [
+        'echo progress-while-disconnected', 'touch "$HOME/progress"',
+        'while test ! -f "$HOME/resumed"; do sleep .1; done',
+        'echo finished-after-reconnect',
+      ] : ['echo finished-with-browser-closed']),
+      'touch "$HOME/finished"',
     ].join("\n"),{mode:0o700});
     Object.assign(env, {DESQLO_AGENT_WORKSPACE:project, DESQLO_AGENT_BIN_DIR:home,
       DESQLO_AGENT_ALLOW:"codex", DESQLO_TOOL_SETUP:process.env.DESQLO_E2E_SETUP || fileURLToPath(new URL("../../native/server-panel/target/debug/desqlo-desktop", import.meta.url))});
@@ -363,19 +376,28 @@ test("browser key and authenticator are both required and revocable", async ({pl
     // Terminate the entire disposable browser, including its network process.
     await browser.close();
     writeFileSync(join(home,"closed"),"");
-    await expect.poll(()=>existsSync(join(home,"finished"))).toBe(true);
+    const checkpoint = inFlight ? "progress" : "finished";
+    const marker = inFlight ? "progress-while-disconnected" : "finished-with-browser-closed";
+    await expect.poll(()=>existsSync(join(home,checkpoint))).toBe(true);
     await openProfile();
     await reconnect();
     await expect(badge).toContainText("View only");
-    await expect(page.getByText("finished-with-browser-closed")).toHaveCount(0);
+    await expect(page.getByText(marker,{exact:false})).toHaveCount(0);
     await disconnect.click();
     await page.waitForTimeout(10500);
     await expect.poll(()=>code(),{timeout:35000}).not.toBe(used);
     await unlock(code());
     await expect(badge).toContainText("Operator until");
     await page.locator('[data-tab="aether"]').click();
-    await expect(page.getByLabel("Codex output")).toContainText("finished-with-browser-closed");
-    await expect(page.getByLabel("Task output",{exact:true}).locator("option:checked")).toContainText("completed");
+    const output = page.getByLabel("Codex output");
+    const selected = page.getByLabel("Task output",{exact:true}).locator("option:checked");
+    await expect(output).toContainText(marker);
+    if (inFlight) {
+      await expect(selected).toContainText("running");
+      writeFileSync(join(home,"resumed"),"");
+      await expect(output).toContainText("finished-after-reconnect");
+    }
+    await expect(selected).toContainText("completed");
     expect(readFileSync(join(home,"count"),"utf8")).toBe("launch\n");
     rmSync(pin);
     await expect(badge).toContainText("View only");
@@ -393,4 +415,4 @@ test("browser key and authenticator are both required and revocable", async ({pl
     gateway?.kill();
     rmSync(home,{recursive:true,force:true});
   }
-});
+}
