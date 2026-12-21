@@ -2,6 +2,9 @@
 #include "forms.h"
 #include "classic.h"
 static GtkWidget *window,*book,*box,*buttons,*state,*url,*output,*entries[8][5];
+static GtkWidget *spinner,*notice,*notice_icon,*notice_title,*connection,*connection_icon;
+static GtkWidget *last_action;
+static gboolean is_agent,has_primary;
 static void add(GtkWidget *parent,GtkWidget *widget,int stretch){
     gtk_box_pack_start(GTK_BOX(parent),widget,stretch,TRUE,0);
 }
@@ -17,12 +20,37 @@ static const char *hints[8],*names[8];
 static void style(GtkWidget *w,const char *name){
     gtk_style_context_add_class(gtk_widget_get_style_context(w),name);
 }
+static void toggle_style(GtkWidget *widget,const char *name,gboolean enabled){
+    GtkStyleContext *ctx=gtk_widget_get_style_context(widget);
+    if(enabled)gtk_style_context_add_class(ctx,name);
+    else gtk_style_context_remove_class(ctx,name);
+}
+static GtkWidget *icon(const char *name){
+    GtkWidget *image=gtk_image_new_from_icon_name(name,GTK_ICON_SIZE_MENU);
+    gtk_image_set_pixel_size(GTK_IMAGE(image),17);
+    return image;
+}
+// Symbolic icons follow the desktop icon theme, font scale and focus colours.
+static const char *tab_icon(const char *name){
+    static const char *items[][2]={
+        {"Gateway","network-server-symbolic"},{"This computer","computer-symbolic"},
+        {"Session","video-display-symbolic"},{"Browser MFA","changes-prevent-symbolic"},
+        {"Cloudflare","weather-overcast-symbolic"},{"Account","avatar-default-symbolic"},
+        {"AI providers","applications-science-symbolic"},{"Direct HTTPS","network-wired-symbolic"},
+        {"Reverse proxy","network-transmit-receive-symbolic"},{"Enroll","list-add-symbolic"},
+        {"Tools","preferences-system-symbolic"},{"FreeHand","document-edit-symbolic"},
+        {"Workspaces","view-grid-symbolic"}
+    };
+    for(guint i=0;i<G_N_ELEMENTS(items);i++)
+        if(g_str_equal(items[i][0],name))return items[i][1];
+    return "preferences-other-symbolic";
+}
 static void navigate(GtkButton *sender,gpointer data){
     int index=GPOINTER_TO_INT(data);
+    if(index<0||index>page)return;
     for(int i=0;i<=page;i++){
-        GtkStyleContext *ctx=gtk_widget_get_style_context(nav[i]);
-        if(i==index)gtk_style_context_add_class(ctx,"active");
-        else gtk_style_context_remove_class(ctx,"active");
+        toggle_style(nav[i],"active",i==index);
+        atk_object_notify_state_change(gtk_widget_get_accessible(nav[i]),ATK_STATE_SELECTED,i==index);
     }
     gtk_notebook_set_current_page(GTK_NOTEBOOK(book),index);
     gtk_label_set_text(GTK_LABEL(title),heading(names[index]));
@@ -30,25 +58,30 @@ static void navigate(GtkButton *sender,gpointer data){
 }
 static void tab(const char *name,const char *hint){
     page++;
+    has_primary=FALSE;
     names[page]=name;hints[page]=hint;
-    char *caption=g_strdup_printf("%02d     %s",page+1,name);
-    GtkWidget *item=nav[page]=gtk_button_new_with_label(caption);
-    g_free(caption);
-    gtk_label_set_xalign(GTK_LABEL(gtk_bin_get_child(GTK_BIN(item))),0);
+    GtkWidget *item=nav[page]=gtk_button_new();
+    GtkWidget *content=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,11);
+    add(content,icon(tab_icon(name)),0);
+    add(content,label(name),1);
+    gtk_container_add(GTK_CONTAINER(item),content);
+    atk_object_set_name(gtk_widget_get_accessible(item),name);
+    atk_object_set_description(gtk_widget_get_accessible(item),hint);
     style(item,"nav");add(rail,item,0);
     g_signal_connect(item,"clicked",G_CALLBACK(navigate),GINT_TO_POINTER(page));
-    box=gtk_box_new(GTK_ORIENTATION_VERTICAL,12);
+    box=gtk_box_new(GTK_ORIENTATION_VERTICAL,9);
     gtk_notebook_append_page(GTK_NOTEBOOK(book),box,NULL);
 }
 static void row(void){buttons=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,8);add(box,buttons,0);}
 static void section(const char *heading,const char *note){
     GtkWidget *text=label(heading);style(text,"subhead");
-    gtk_widget_set_margin_top(text,18);
+    gtk_widget_set_margin_top(text,6);
     add(box,text,0);add(box,label(note),0);
 }
 static void bindfield(int i,const char *title,GtkWidget *e){
     row();GtkWidget *l=label(title);gtk_widget_set_size_request(l,155,-1);
     style(l,"field-title");add(buttons,l,0);add(buttons,e,1);entries[page][i]=e;
+    gtk_label_set_mnemonic_widget(GTK_LABEL(l),e);
     atk_object_set_name(gtk_widget_get_accessible(e),title);
 }
 static void choose(GtkButton *sender,gpointer data){
@@ -78,12 +111,32 @@ static void choice(int i,const char *title,const char *options){
     for(int j=0;s[j];j++)gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(e),s[j],s[j]);
     gtk_combo_box_set_active(GTK_COMBO_BOX(e),0);g_strfreev(s);bindfield(i,title,e);
 }
+// Block repeated submissions even before the worker publishes its first update.
+static void progress(gboolean running){
+    busy=running;
+    gtk_widget_set_sensitive(book,!running);
+    gtk_widget_set_visible(spinner,running);
+    gtk_widget_set_visible(notice_icon,!running);
+    if(running)gtk_spinner_start(GTK_SPINNER(spinner));
+    else gtk_spinner_stop(GTK_SPINNER(spinner));
+}
 static void clicked(GtkButton *sender,gpointer data){
     if(busy)return;
     int n=GPOINTER_TO_INT(data),tab=gtk_notebook_get_current_page(GTK_NOTEBOOK(book));
+    if(!is_agent&&n>=60&&n<=67){
+        if(n-60<=page){
+            navigate(NULL,GINT_TO_POINTER(n-60));
+            gtk_widget_grab_focus(nav[n-60]);
+        }
+        return;
+    }
     const char *prompt=confirmation(n);
     if(prompt){
-        GtkWidget *d=gtk_message_dialog_new(GTK_WINDOW(window),GTK_DIALOG_MODAL,GTK_MESSAGE_QUESTION,GTK_BUTTONS_OK_CANCEL,"%s",prompt);
+        const char *action=gtk_button_get_label(sender);
+        GtkWidget *d=gtk_message_dialog_new(GTK_WINDOW(window),GTK_DIALOG_MODAL,
+            GTK_MESSAGE_QUESTION,GTK_BUTTONS_NONE,"%s",action);
+        gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d),"%s",prompt);
+        gtk_dialog_add_buttons(GTK_DIALOG(d),"Cancel",GTK_RESPONSE_CANCEL,action,GTK_RESPONSE_OK,NULL);
         gtk_dialog_set_default_response(GTK_DIALOG(d),GTK_RESPONSE_CANCEL);
         int ok=gtk_dialog_run(GTK_DIALOG(d));gtk_widget_destroy(d);if(ok!=GTK_RESPONSE_OK)return;
     }
@@ -92,21 +145,48 @@ static void clicked(GtkButton *sender,gpointer data){
         GtkWidget *e=entries[tab][i];
         args[i]=!e?"":GTK_IS_ENTRY(e)?gtk_entry_get_text(GTK_ENTRY(e)):gtk_combo_box_get_active_id(GTK_COMBO_BOX(e));
     }
+    last_action=GTK_WIDGET(sender);
     submit(n,tab,args);
+    progress(TRUE);
+    gtk_label_set_text(GTK_LABEL(notice_title),gtk_button_get_label(sender));
     for(int i=0;i<5;i++){
         GtkWidget *e=entries[tab][i];if(e&&GTK_IS_ENTRY(e)&&!gtk_entry_get_visibility(GTK_ENTRY(e)))gtk_entry_set_text(GTK_ENTRY(e),"");
     }
 }
 static void button(int n,const char *title){
     GtkWidget *b=gtk_button_new_with_label(title);
-    if(primary(n))
-        gtk_style_context_add_class(gtk_widget_get_style_context(b),"suggested-action");
+    if((primary(n)||(is_agent&&n==25))&&!has_primary){
+        style(b,"suggested-action");
+        has_primary=TRUE;
+    }else if(n==7||n==13||n==27||n==29)style(b,"remove");
     add(buttons,b,0);g_signal_connect(b,"clicked",G_CALLBACK(clicked),GINT_TO_POINTER(n));
 }
 void update_panel(const char *s,const char *u,const char *d){
-    gtk_label_set_text(GTK_LABEL(state),s);gtk_label_set_text(GTK_LABEL(url),u);
-    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(output)),d,-1);
-    busy=g_str_equal(d,"Working…");
+    gboolean stopped=strstr(s,"Stopped")!=NULL;
+    gboolean working=g_str_equal(d,"Working…");
+    gboolean failed=g_str_has_prefix(d,"Unavailable")||g_str_has_prefix(d,"Connector exited");
+    gtk_label_set_text(GTK_LABEL(state),s);
+    gtk_label_set_text(GTK_LABEL(url),u);
+    toggle_style(connection,"online",!stopped);
+    gtk_image_set_from_icon_name(GTK_IMAGE(connection_icon),stopped?
+        "media-playback-stop-symbolic":"emblem-ok-symbolic",GTK_ICON_SIZE_MENU);
+    progress(working);
+    toggle_style(notice,"problem",failed);
+    toggle_style(notice,"pending",working);
+    gtk_image_set_from_icon_name(GTK_IMAGE(notice_icon),failed?
+        "dialog-warning-symbolic":"dialog-information-symbolic",GTK_ICON_SIZE_MENU);
+    const char *action=last_action?gtk_button_get_label(GTK_BUTTON(last_action)):NULL;
+    gtk_label_set_text(GTK_LABEL(notice_title),failed?"Needs attention":
+        action?action:working?"Working…":"Activity");
+    if(!working&&last_action){
+        if(gtk_widget_get_mapped(last_action))gtk_widget_grab_focus(last_action);
+        last_action=NULL;
+    }
+    GtkTextBuffer *buf=gtk_text_view_get_buffer(GTK_TEXT_VIEW(output));
+    gtk_text_buffer_set_text(buf,d,-1);
+    GtkTextIter start;
+    gtk_text_buffer_get_start_iter(buf,&start);
+    gtk_text_view_scroll_to_iter(GTK_TEXT_VIEW(output),&start,0,TRUE,0,0);
 }
 static gboolean expire(gpointer d){gtk_dialog_response(GTK_DIALOG(d),GTK_RESPONSE_CANCEL);return G_SOURCE_REMOVE;}
 void show_qr(const char *value,const char *description,const unsigned char *data,int size,int verify){
@@ -150,53 +230,71 @@ static GtkWidget *art(int role){
 static void theme(void){
     GtkCssProvider *css=gtk_css_provider_new();
     gtk_css_provider_load_from_data(css,
-      "#desqlo, #desqlo notebook, #desqlo stack {background:#10151f;color:#eff5ff;border:none;}"
-      "#desqlo .rail {background:#0b1019;}"
-      "#desqlo label {font:14px 'DejaVu Sans';color:#a2b2c8;}"
-      "#desqlo .brand {font-size:23px;font-weight:bold;color:#eff5ff;}"
-      "#desqlo .title {font-size:29px;font-weight:bold;color:#eff5ff;}"
-      "#desqlo .subhead {font-size:19px;font-weight:bold;color:#eff5ff;}"
-      "#desqlo .section {font-size:11px;font-weight:bold;}"
-      "#desqlo .mint {color:#72e6c0;}"
-      "#desqlo .field-title, #desqlo button label {color:#eff5ff;font-size:13px;font-weight:bold;}"
-      "#desqlo entry, #desqlo button {background:#1c2533;color:#eff5ff;border:none;"
-      "box-shadow:none;text-shadow:none;border-radius:3px;min-height:40px;padding:0 15px;}"
-      "#desqlo entry {caret-color:#72e6c0;}"
-      "#desqlo .nav {background:transparent;min-height:47px;}"
-      "#desqlo .nav label {color:#a2b2c8;font-size:14px;}"
-      "#desqlo button:hover {background:#29384a;}"
-      "#desqlo .nav.active {background:#173436;}"
-      "#desqlo .nav.active label {color:#72e6c0;}"
-      "#desqlo button.suggested-action {background:#72e6c0;}"
-      "#desqlo button.suggested-action:hover {background:#92f6d6;}"
-      "#desqlo button.suggested-action label {color:#0b1019;}"
-      "#desqlo entry:focus,#desqlo button:focus {outline:2px solid #42a6b6;outline-offset:-2px;}"
-      "#desqlo textview, #desqlo text {color:#a2b2c8;background:#0b1019;font:14px 'DejaVu Sans';}",-1,NULL);
+      "#desqlo, #desqlo notebook, #desqlo stack {background:#101827;color:#eff5ff;border:none;}"
+      "#desqlo .rail {background:#0a111f;border-right:1px solid #223046;}"
+      "#desqlo label {font-size:14px;color:#adc0d7;}"
+      "#desqlo .brand {font-size:23px;font-weight:bold;color:#f5f9ff;}"
+      "#desqlo .title {font-size:29px;font-weight:bold;color:#f5f9ff;}"
+      "#desqlo .subhead {font-size:18px;font-weight:bold;color:#eff5ff;}"
+      "#desqlo .section {font-size:11px;font-weight:bold;color:#8ea4c2;}"
+      "#desqlo .mint {color:#60edcd;}"
+      "#desqlo .field-title, #desqlo button label {color:#e2edf9;font-size:13px;font-weight:bold;}"
+      "#desqlo entry, #desqlo button {background:#1e2b3e;color:#eff5ff;border:1px solid #31435c;"
+      "box-shadow:none;text-shadow:none;border-radius:10px;min-height:36px;padding:0 13px;}"
+      "#desqlo entry {background:#0d1523;caret-color:#60edcd;}"
+      "#desqlo entry selection {background:#285a62;color:#ffffff;}"
+      "#desqlo entry:focus {border-color:#60edcd;}"
+      "#desqlo button.nav {background:transparent;border-color:transparent;min-height:45px;color:#93abc7;}"
+      "#desqlo button.nav label {color:#a8bbd3;font-size:14px;}"
+      "#desqlo button:hover {background:#293b52;border-color:#485e78;}"
+      "#desqlo button.nav:hover {background:#162338;}"
+      "#desqlo button.nav.active {background:#103633;border-color:#20524e;color:#60edcd;}"
+      "#desqlo button.nav.active label {color:#76f2d9;}"
+      "#desqlo button.suggested-action {background:#60edcd;border-color:#60edcd;}"
+      "#desqlo button.suggested-action:hover {background:#91f8e1;border-color:#91f8e1;}"
+      "#desqlo button.suggested-action label {color:#071d24;}"
+      "#desqlo button.remove label {color:#ffb4b8;}"
+      "#desqlo button.remove:hover {background:#442433;border-color:#844252;}"
+      "#desqlo entry:focus,#desqlo button:focus {outline:2px solid #8dcfff;outline-offset:-3px;}"
+      "#desqlo button.suggested-action:focus {outline-color:#075064;}"
+      "#desqlo notebook:disabled {opacity:0.63;}"
+      "#desqlo .connection,#desqlo .notice {background:#152134;border:1px solid #273950;"
+      "border-radius:13px;padding:10px 15px;color:#93abc7;}"
+      "#desqlo .connection.online {color:#60edcd;}"
+      "#desqlo .address {font-size:13px;color:#b3c5dd;}"
+      "#desqlo .online .address {color:#60edcd;}"
+      "#desqlo .notice {background:#0d1625;}"
+      "#desqlo .notice.problem {background:#281b29;color:#ffb4b8;border-color:#754054;}"
+      "#desqlo .notice.problem label {color:#ffb4b8;}"
+      "#desqlo .notice.pending {border-color:#287065;}"
+      "#desqlo .notice.pending label,#desqlo spinner {color:#60edcd;}"
+      "#desqlo textview, #desqlo text {color:#c6d5e9;background:transparent;font-size:14px;}"
+      "#desqlo text selection {background:#285a62;color:#ffffff;}",-1,NULL);
     gtk_style_context_add_provider_for_screen(gtk_widget_get_screen(window),GTK_STYLE_PROVIDER(css),
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(css);
 }
 void show_panel(void *data,int agent,const char *h,const char *id,const char *port,const char *initial){
     if(!gtk_init_check(NULL,NULL))return;
-    context=data;
+    context=data;is_agent=agent;
     window=gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_widget_set_name(window,"desqlo");theme();
     gtk_window_set_title(GTK_WINDOW(window),agent?"Desqlo Agent":"Desqlo Server");
-    gtk_window_set_default_size(GTK_WINDOW(window),990,716);
+    gtk_window_set_default_size(GTK_WINDOW(window),1024,730);
     GtkWidget *root=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,0);
     gtk_container_add(GTK_CONTAINER(window),root);
     rail=gtk_box_new(GTK_ORIENTATION_VERTICAL,6);style(rail,"rail");
-    gtk_widget_set_size_request(rail,205,-1);add(root,rail,0);
+    gtk_widget_set_size_request(rail,215,-1);add(root,rail,0);
     GtkWidget *brand=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,9);
     gtk_widget_set_margin_top(brand,26);gtk_widget_set_margin_start(brand,25);
     add(brand,art(BRAND),0);
     GtkWidget *logo=label("Desqlo");style(logo,"brand");add(brand,logo,0);add(rail,brand,0);
-    GtkWidget *config=label("CONFIGURATION");style(config,"section");
+    GtkWidget *config=label(agent?"AGENT SETTINGS":"SERVER SETTINGS");style(config,"section");
     gtk_widget_set_margin_start(config,25);gtk_widget_set_margin_top(config,37);
     gtk_widget_set_margin_bottom(config,10);add(rail,config,0);
-    GtkWidget *body=gtk_box_new(GTK_ORIENTATION_VERTICAL,12);
-    gtk_widget_set_margin_start(body,40);gtk_widget_set_margin_end(body,40);
-    gtk_widget_set_margin_top(body,26);gtk_widget_set_margin_bottom(body,24);
+    GtkWidget *body=gtk_box_new(GTK_ORIENTATION_VERTICAL,14);
+    gtk_widget_set_margin_start(body,32);gtk_widget_set_margin_end(body,32);
+    gtk_widget_set_margin_top(body,23);gtk_widget_set_margin_bottom(body,20);
     add(root,body,1);
     GtkWidget *intro=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,16);
     GtkWidget *copy=gtk_box_new(GTK_ORIENTATION_VERTICAL,6);
@@ -205,23 +303,41 @@ void show_panel(void *data,int agent,const char *h,const char *id,const char *po
     gtk_label_set_max_width_chars(GTK_LABEL(description),54);
     add(copy,role,0);add(copy,title,0);add(copy,description,0);
     add(intro,copy,1);add(intro,art(agent?MONITOR:SERVER),0);add(body,intro,0);
-    state=label("Checking…");style(state,"field-title");add(body,state,0);
-    url=label("");style(url,"mint");gtk_label_set_selectable(GTK_LABEL(url),TRUE);
-    gtk_label_set_ellipsize(GTK_LABEL(url),PANGO_ELLIPSIZE_MIDDLE);add(body,url,0);
+    connection=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,12);style(connection,"connection");
+    connection_icon=icon("content-loading-symbolic");add(connection,connection_icon,0);
+    GtkWidget *details=gtk_box_new(GTK_ORIENTATION_VERTICAL,3);
+    state=label("Checking…");style(state,"field-title");add(details,state,0);
+    atk_object_set_role(gtk_widget_get_accessible(state),ATK_ROLE_STATUSBAR);
+    url=label("");style(url,"address");gtk_label_set_selectable(GTK_LABEL(url),TRUE);
+    gtk_label_set_ellipsize(GTK_LABEL(url),PANGO_ELLIPSIZE_MIDDLE);add(details,url,0);
+    add(connection,details,1);add(body,connection,0);
     book=gtk_notebook_new();gtk_notebook_set_show_tabs(GTK_NOTEBOOK(book),FALSE);
-    gtk_notebook_set_show_border(GTK_NOTEBOOK(book),FALSE);add(body,book,0);
+    gtk_notebook_set_show_border(GTK_NOTEBOOK(book),FALSE);
+    GtkWidget *form=gtk_scrolled_window_new(NULL,NULL);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(form),GTK_POLICY_AUTOMATIC,GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(form),185);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(form),TRUE);
+    gtk_container_add(GTK_CONTAINER(form),book);add(body,form,0);
     layout(agent,h,id,port);
     for(int i=0;i<=page;i++){
         gtk_widget_set_margin_start(nav[i],12);gtk_widget_set_margin_end(nav[i],12);
     }
-    GtkWidget *local=label("●   Local controls");style(local,"mint");
+    GtkWidget *local=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,9);
+    add(local,icon("computer-symbolic"),0);add(local,label("Local controls"),0);
     gtk_widget_set_margin_start(local,25);gtk_widget_set_margin_bottom(local,24);
     gtk_box_pack_end(GTK_BOX(rail),local,FALSE,FALSE,0);
+    notice=gtk_box_new(GTK_ORIENTATION_VERTICAL,7);style(notice,"notice");
+    GtkWidget *feedback=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,8);
+    notice_icon=icon("dialog-information-symbolic");add(feedback,notice_icon,0);
+    spinner=gtk_spinner_new();gtk_widget_set_no_show_all(spinner,TRUE);
+    add(feedback,spinner,0);
+    notice_title=label("Activity");style(notice_title,"field-title");add(feedback,notice_title,1);
+    add(notice,feedback,0);
     GtkWidget *pane=gtk_scrolled_window_new(NULL,NULL);
-    gtk_widget_set_size_request(pane,-1,96);add(body,pane,1);
+    gtk_widget_set_size_request(pane,-1,56);add(notice,pane,1);add(body,notice,1);
     output=gtk_text_view_new();gtk_text_view_set_editable(GTK_TEXT_VIEW(output),FALSE);
     gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(output),GTK_WRAP_WORD_CHAR);
-    gtk_text_view_set_left_margin(GTK_TEXT_VIEW(output),16);gtk_text_view_set_top_margin(GTK_TEXT_VIEW(output),14);
+    atk_object_set_name(gtk_widget_get_accessible(output),"Current activity");
     gtk_container_add(GTK_CONTAINER(pane),output);
     g_signal_connect(window,"destroy",G_CALLBACK(gtk_main_quit),NULL);
     gtk_widget_show_all(window);navigate(NULL,GINT_TO_POINTER(startPage(names,initial)));
