@@ -4,6 +4,8 @@ Desqlo is a self-hosted remote access & agentic computing platform written in Ru
 
 [Graphical setup](#graphical-setup-and-pairing) · [Monitor-off access](#can-i-turn-off-the-monitor) · [Verify a release](#verify-a-release)
 
+**Testing a physical bench?** In the development checkout, [rehearse a failed test and verify its rerun](docs/bench-walkthrough.md) with two disposable observer Agents on one computer. No tunnel, provider or existing installation is required.
+
 ## Which app do I need?
 
 | What you want to do | Where to start |

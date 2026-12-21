@@ -2,6 +2,8 @@
 
 **Pilot scope** · One operator, two customer-owned test benches, one existing CI pipeline. Use observer Agents and an authenticated gateway. The owner records a decision and checks the resulting report. Desqlo never starts a rerun in this flow.
 
+Try the [disposable two-bench drill](bench-walkthrough.md) first. It includes a local scorecard for comparing your current workflow with Desqlo.
+
 ## Walkthrough
 
 1. Follow [Publish test results](command-center.md#publish-test-results) on both benches. Use the full tested Git revision and an accurate clock. The XML modification time is the reported finish time. Copying a file can change that time. Keep a stable suite name and publish through the existing pipeline.
@@ -17,7 +19,7 @@
 | Matched passing report | A distinct summary from the expected device and suite was checked against the recorded action and commit. All expected tests by count passed with zero skips. | Check the underlying jobs before signing off. A match cannot attest to test identities, hardware, honest reporting or root cause. |
 | Dismissed | The operator closed the check without confirming a passing report. | Preserve the reason in the lab's existing investigation log. |
 
-The gateway can read report metadata and the recovery note. It stores the opening failure separately from the evidence reviewed when the owner recorded the action. Report IDs identify equal summary content on one device. Two identical runs in the same second cannot be distinguished. The latest snapshot holds 20 reports per device. Bounded receipt history and retained cases can outlive that snapshot. Never send logs, credentials or desktop data to the publisher. See the [contract](incident-contract.md).
+The gateway can read report metadata and the recovery note. It stores the opening failure separately from the evidence reviewed when the owner recorded the action. Report IDs identify equal summary content on one device. Two identical runs in the same second cannot be distinguished. The latest snapshot holds 20 reports per device. Bounded receipt history and retained cases can outlive that snapshot. While a receipt is retained, replaying a failure first received during an open incident does not count as another opening after clearance. For incidents cleared before upgrade, only receipt times strictly between opening and clearance can safely be attributed by time. Never send logs, credentials or desktop data to the publisher. See the [contract](incident-contract.md).
 
 ## Demonstration and acceptance
 

@@ -1,0 +1,7 @@
+[
+  {"operator":"demo1","case":"fixtureA","workflow":"usual","seconds":120,"correct":true,"false_recovery":false,"setup_seconds":30,"support_seconds":0},
+  {"operator":"demo1","case":"fixtureA","workflow":"manual","seconds":90,"correct":true,"false_recovery":false,"setup_seconds":60,"support_seconds":0},
+  {"operator":"demo2","case":"fixtureB","workflow":"usual","seconds":30,"correct":false,"false_recovery":true,"setup_seconds":10,"support_seconds":0},
+  {"operator":"demo2","case":"fixtureB","workflow":"manual","seconds":75,"correct":true,"false_recovery":false,"setup_seconds":60,"support_seconds":15},
+  {"operator":"demo3","case":"fixtureC","workflow":"manual","seconds":45,"correct":false,"false_recovery":false,"setup_seconds":60,"support_seconds":20}
+]

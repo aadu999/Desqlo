@@ -89,10 +89,30 @@ test("phone incident survives gateway restart and refuses an old passing JUnit r
     const first=await primary();
     await expect(page.locator(".incident-panel")).toContainText("Pi B");
     await frame("incident",page.locator(".incident-panel"));
+    const compare=async (cells,label)=>{
+      const details=page.locator(".bench-comparison");
+      if(!await details.evaluate(el=>el.open)) await details.locator("summary").tap();
+      const matrix=details.getByRole("table",{name:"Bench results by revision"});
+      await expect(matrix.locator("td")).toHaveText(cells);
+      await frame(label,matrix);
+    };
+    await compare(["Fail","Missing","Next","Pass"],"before-check");
     const openings=first.incidents.filter(i=>i.alert.failed==="E");
     expect(openings).toHaveLength(1);
     expect(openings[0].failure.run.finished_at).toBe(failure);
     expect(JSON.stringify(first)).not.toContain("private-marker");
+    // A cross-check on the peer informs the decision. It cannot fix Pi A.
+    const pass=fixture.cases.find(c=>c.name==="matched").reports[0].run;
+    const peerTime=now();
+    publish(pass,peerTime,otherEnv);
+    await expect.poll(async()=>(await get("devices")).find(d=>d.label==="Pi B")?.test_runs[0]?.finished_at,
+      {timeout:45000}).toBe(peerTime);
+    await button("Refresh evidence").click();
+    await expect(button("Refresh evidence")).toBeEnabled();
+    await compare(["Fail","Next","Pass","Pass"],"after-check");
+    expect((await primary()).incidents.find(i=>i.opened===openings[0].opened &&
+      i.alert.failed==="E")?.cleared).toBeNull();
+    expect(await get("recoveries")).toEqual([]);
     await page.getByLabel("Corrective action").fill("Reseated the fixture. Rerun through lab CI.");
     await page.getByLabel("Expected rerun commit").fill(fixture.expected);
     await button("Record action").click();
@@ -103,7 +123,6 @@ test("phone incident survives gateway restart and refuses an old passing JUnit r
     await start();
     await page.reload();
     await expect(outcome).toContainText(/inconclusive/i);
-    const pass=fixture.cases.find(c=>c.name==="matched").reports[0].run;
     const report=async (timestamp,row=pass)=>{
       publish(row,timestamp);
       await expect.poll(async()=>(await primary()).test_runs[0]?.finished_at,{timeout:45000}).toBe(timestamp);
