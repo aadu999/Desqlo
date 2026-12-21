@@ -157,11 +157,12 @@ static int current(void){return selected;}
 - (void)click:(NSButton *)sender{
     if(busy)return;
     int n=(int)sender.tag,tab=current();
-    if(n==50){
+    if(n==49||n==50){
         NSAlert *alert=[NSAlert new];
-        BOOL screen=CGPreflightScreenCaptureAccess(),input=AXIsProcessTrusted();
+        BOOL screen=CGPreflightScreenCaptureAccess(),input=n==49||AXIsProcessTrusted();
         alert.messageText=@"Mac permissions";
-        alert.informativeText=screen&&input?@"Screen Recording and Accessibility are enabled.":
+        alert.informativeText=n==49?(screen?@"Screen Recording is enabled.":@"Enable Screen & System Audio Recording for Desqlo Server, then reopen it."):
+            screen&&input?@"Screen Recording and Accessibility are enabled.":
             screen?@"Enable Accessibility for Desqlo Agent, then reopen it.":@"Enable Screen & System Audio Recording for Desqlo Agent, then reopen it.";
         [alert addButtonWithTitle:@"Done"];
         if(!screen||!input)[alert addButtonWithTitle:@"Open Settings"];

@@ -9,7 +9,7 @@ static void field(int,const char *,const char *,int);
 static void choice(int,const char *,const char *);
 static void row(void);
 static void section(const char *heading,const char *note);
-// The gateway shortcut shares the same validated enrollment action as Devices.
+// Gateway uses field 0 for the port and field 1 for a new remote device.
 static void submit(int action,int index,const char *fields[5]){
     if(action==10 && index==0)fields[0]=fields[1];
     perform(context,action,fields);
@@ -17,6 +17,7 @@ static void submit(int action,int index,const char *fields[5]){
 static void button(int,const char *);
 static const char *confirmation(int n){
     switch(n){
+    case 45:return "Start the local gateway and share this screen with signed-in viewers? This computer will be enrolled if needed. Viewers can see private windows but cannot control this computer.";
     case 14:return "Share this gateway privately on your Tailscale network? All peers permitted by tailnet policy can reach the login page.";
     case 15:return "Stop private sharing and the server? Connected viewers will disconnect.";
     case 3:case 5:return "Share this gateway over HTTPS? Signed-in viewers can see enrolled devices. The agent determines control permissions.";
@@ -36,17 +37,23 @@ static const char *confirmation(int n){
 static void layout(int agent,const char *host,const char *uuid,const char *port){
     page=-1;
     if(!agent){
-        tab("Gateway","Create your admin password in Account, then start the server. Use Devices to pair a computer or Cloudflare for remote access.");
+        tab("Gateway","Start the server and open the dashboard in any browser. To share this screen, choose This computer. For remote access, choose Tailscale or Cloudflare.");
         field(0,"Loopback port",port,0);
         row();button(1,"Start server");button(2,"Stop server");button(8,"Open dashboard");button(19,"Activity log");
-        section("Pair a device","Create a private code for another computer or workspace. Each code works once and expires after five minutes.");
+        section("Add another computer","Install Agent only on the computer you want to share. Enter its name below, then use the code in Agent → Enroll within five minutes.");
         field(1,"Device name","",0);
         row();button(10,"Create pairing code");
+        tab("This computer","Share this screen from Server. No separate app is needed for viewing. If this computer is already enrolled, its name stays the same.");
+        field(0,"Name for first setup","This computer",0);
+        row();button(45,"Share view only");button(46,"Stop sharing");button(47,"Fingerprint");
+        row();button(8,"Open dashboard");
+#ifdef __APPLE__
+        button(49,"Screen permission");
+#endif
+        section("Need keyboard control or tasks?","Stop sharing here. Keep Server open, then use Desqlo Agent → Browser MFA on this computer. Only one app can share the screen at a time.");
         tab("Cloudflare","Leave both fields empty for a Quick Tunnel. Stop pauses Quick sharing while preserving the URL. A named tunnel keeps its hostname across exits.");
         field(0,"DNS hostname",host,0);field(1,"Tunnel UUID",uuid,0);
         row();button(3,"Start tunnel");button(4,"Stop tunnel");button(5,"Restart tunnel");button(6,"End test");
-        tab("Devices","Issue one private enrollment code per computer. Codes expire after five minutes. Open the dashboard for connected devices and their live status.");
-        field(0,"Device name","",0);row();button(10,"Create pairing code");button(8,"Open dashboard");
         tab("Account","Stop the server before resetting. Use at least 12 characters. Reset signs out all browsers and preserves device enrollment.");
         field(0,"New password","",1);field(1,"Confirm password","",1);
         row();button(9,"Create admin");button(7,"Reset admin password");
@@ -58,7 +65,7 @@ static void layout(int agent,const char *host,const char *uuid,const char *port)
         row();button(14,"Start sharing");button(15,"Stop sharing");button(16,"Check network");
         row();button(17,"Dashboard QR");button(8,"Open dashboard");
     }else{
-        tab("Session","Choose what to share. MFA unlocks control for 30 minutes. Leave the agent and install lists empty to disable remote launches and installs.");
+        tab("Session","New computer? Choose Enroll first. Stop sharing in Server before starting here. View only blocks control. For 30-minute control, pair in Browser MFA.");
         choice(0,"Tool discovery","Local only|Encrypted Aether|Dashboard and Aether");
         field(1,"Project folder","",2);field(2,"Tool folders (:)","",2);
         field(3,"Agents (comma list)","",0);field(4,"Installs (comma list)","",0);
@@ -67,7 +74,7 @@ static void layout(int agent,const char *host,const char *uuid,const char *port)
 #ifdef __APPLE__
         button(50,"Permissions");
 #endif
-        tab("Enroll","Use your trusted gateway URL and a one-time device code. Existing identities cannot be replaced here.");
+        tab("Enroll","In Server → Gateway, create a pairing code for this computer. Enter the HTTPS address and code below, then choose Session → View only.");
         field(0,"Gateway address","http://localhost:8090",0);field(1,"Pairing code","",1);field(2,"Device name","",0);
         row();button(20,"Pair this computer");button(21,"Fingerprint");button(44,"Tailscale peers");
         tab("Browser MFA","After verifying the fingerprint, disconnect and copy Operator key. Stop sharing, paste the Base64 code or public JSON below, compare the groups and scan the QR locally.");

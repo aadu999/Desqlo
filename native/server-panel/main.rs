@@ -257,7 +257,7 @@ impl Panel {
             server: None,
             tunnel: None,
             proxy: None,
-            message: "Local access only. Start a tunnel to share this gateway.".into(),
+            message: "Open the dashboard to view computers. Viewing needs only a browser.".into(),
         }
     }
     fn db(&self) -> PathBuf {
@@ -470,7 +470,9 @@ impl Panel {
             }
             1 => {
                 self.start()?;
-                Ok("Server running on loopback.")
+                Ok(
+                    "Server ready. Open the dashboard to view computers or choose This computer to share this screen.",
+                )
             }
             2 => {
                 self.halt();
@@ -700,6 +702,39 @@ mod tests {
         }
         let mut p = Panel::new();
         p.bin = p.home.join("bin");
+        let cfg = config(&p.home);
+        let marker = p.folder.join("ubuntu-pair");
+        let args = ["Lab".to_owned(), String::new(), String::new()];
+        let mut app = desktop::App::new(p, false);
+        assert!(app.act(45, &args).is_err()); // stale marker, no config
+        assert!(!cfg.exists());
+        fs::remove_file(&marker).unwrap();
+        let other = app.panel.owner("agent").unwrap();
+        assert!(app.act(45, &args).is_err());
+        drop(other);
+        app.act(45, &args).unwrap();
+        for _ in 0..100 {
+            if app.panel.home.join("observer").exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(app.panel.home.join("observer").exists());
+        assert!(app.snapshot()[0].contains("Sharing view only"));
+        assert!(app.act(10, &args).is_err());
+        assert!(app.act(23, &args).is_err());
+        let enrolled = fs::read(&cfg).unwrap();
+        app.act(46, &args).unwrap();
+        assert!(app.panel.server.is_some());
+        app.act(45, &args).unwrap();
+        assert_eq!(fs::read(&cfg).unwrap(), enrolled);
+        app.act(2, &args).unwrap();
+        assert!(!app.snapshot()[0].contains("Sharing view only"));
+        let remote = br#"{"server_url":"https://other.example.org"}"#;
+        fs::write(&cfg, remote).unwrap();
+        assert!(app.act(45, &args).is_err());
+        assert_eq!(fs::read(&cfg).unwrap(), remote);
+        let mut p = app.panel;
         let run = |p: &mut Panel, n| p.action(n, "", "").unwrap();
         run(&mut p, 1);
         assert!(

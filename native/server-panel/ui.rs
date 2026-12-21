@@ -121,6 +121,8 @@ pub fn run(panel: Panel) {
             app.panel.message =
                 "Use View only for your first connection. Stop sharing before pairing a browser."
                     .into();
+        } else if !private(&app.panel.db(), false) {
+            app.panel.message = "First setup: open Account and create your admin password. Then start Server in Gateway.".into();
         } else if args == ["--tailscale"] {
             app.panel.message =
                 "Open Tailscale and choose Start sharing for private access.".into();
@@ -175,6 +177,9 @@ pub fn run(panel: Panel) {
                         29 => "Stop login service",
                         30..=36 => "Engineering tools",
                         40..=43 => "Workspace",
+                        45 => "Share this computer",
+                        46 => "Stop local sharing",
+                        47 => "Local fingerprint",
                         _ => "Activity",
                     };
                     if n != 19 {

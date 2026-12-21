@@ -16,6 +16,30 @@ with tempfile.TemporaryDirectory() as base:
     bin_dir.mkdir()
     server = bin_dir / "desqlo-server"
     server.symlink_to(Path(sys.argv[1]).resolve())
+    # Never start a capture backend in this fixture.
+    agent = bin_dir / "desqlo-agent"
+    agent.write_text(r'''#!/bin/sh
+set -eu
+test "$1" = --config
+case "$3" in
+  enroll)
+    test "$4" = --server
+    test "$6" = --token-stdin
+    case "$(cat)" in DESQLO_ENROLL_*) ;; *) exit 1 ;; esac
+    printf '{"server_url":"%s"}' "$5" >"$2"
+    ;;
+  fingerprint) test -f "$2"; echo "fixture" ;;
+  run)
+    test "$DESQLO_HOST_PROFILE" = observer
+    test "$DESQLO_DISCOVER_AGENTS" = 0
+    test -z "${DESQLO_OPERATOR_KEY_FILE-}"
+    touch "$HOME/observer"
+    exec sleep 130
+    ;;
+  *) exit 1 ;;
+esac
+''')
+    agent.chmod(0o700)
     stub = bin_dir / "cloudflared"
     stub.write_text('#!/bin/sh\necho "| https://fixture.trycloudflare.com |" >&2\necho "Registered tunnel connection" >&2\nexec sleep 130\n')
     stub.chmod(0o700)

@@ -2,7 +2,7 @@
 static const char *heading(const char *section){
     if(!strcmp(section,"Gateway")) return "Your gateway";
     if(!strcmp(section,"Session")) return "Share this computer";
-    if(!strcmp(section,"Devices")) return "Pair a device";
+    if(!strcmp(section,"This computer")) return "Share this computer";
     if(!strcmp(section,"Cloudflare")) return "Cloudflare Tunnel";
     if(!strcmp(section,"Account")) return "Admin account";
     if(!strcmp(section,"Enroll")) return "Pair this computer";
@@ -13,7 +13,7 @@ static const char *heading(const char *section){
 static int primary(int action){
     switch(action){
         case 1:case 3:case 9:case 10:case 12:case 14:case 20:case 22:case 25:
-        case 30:case 33:case 40:return 1;
+        case 30:case 33:case 40:case 45:return 1;
         default:return 0;
     }
 }

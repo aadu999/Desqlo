@@ -101,18 +101,29 @@ pub fn bootstrap(p: &mut Panel, args: &[String]) -> Result<()> {
     }
     let _lock = p.owner("agent")?;
     p.start()?;
+    let fp = enroll_here(p, name, &cfg)?;
+    p.halt();
+    println!("Enrolled {name}. Fingerprint {fp}");
+    Ok(())
+}
+
+// The caller owns both the agent and the running gateway. Keep the single-use
+// code on the local pipe and never expose it in the UI or process arguments.
+fn enroll_here(p: &Panel, name: &str, cfg: &Path) -> Result<String> {
     let secret = token(p, name)?;
     let fp = enroll(
         &p.bin,
-        &cfg,
+        cfg,
         &format!("http://127.0.0.1:{}", p.port),
         &secret,
         name,
     )?;
-    write(&marker, format!("{}\n{fp}\n", p.port).as_bytes(), false)?;
-    p.halt();
-    println!("Enrolled {name}. Fingerprint {fp}");
-    Ok(())
+    write(
+        &p.folder.join("ubuntu-pair"),
+        format!("{}\n{fp}\n", p.port).as_bytes(),
+        false,
+    )?;
+    Ok(fp)
 }
 
 pub struct App {
@@ -148,6 +159,9 @@ impl App {
     }
     pub fn tick(&mut self) {
         self.panel.tick();
+        if !self.agent && self.panel.server.is_none() {
+            self.process = None;
+        }
         if self.pending.as_ref().is_some_and(|(p, _)| p.expired()) {
             self.pending = None;
         }
@@ -164,7 +178,11 @@ impl App {
     }
     pub fn snapshot(&self) -> [String; 3] {
         if !self.agent {
-            return self.panel.snapshot();
+            let mut status = self.panel.snapshot();
+            if self.process.is_some() {
+                status[0].push_str("    •    Sharing view only");
+            }
+            return status;
         }
         let profile = self
             .process
@@ -188,6 +206,47 @@ impl App {
             self.panel.message.clone(),
         ]
     }
+    fn share_here(&mut self, name: &str) -> Result<String> {
+        if self.process.is_some() {
+            return Err("Already sharing from this window.".into());
+        }
+        let p = &mut self.panel;
+        let lock = p
+            .owner("agent")
+            .map_err(|e| format!("Cannot start sharing. {e}"))?;
+        let cfg = config(&p.home);
+        let marker = p.folder.join("ubuntu-pair");
+        let local = format!("http://127.0.0.1:{}", p.port);
+        if cfg.symlink_metadata().is_ok()
+            || marker.symlink_metadata().is_ok()
+            || p.folder.join("agent-location").symlink_metadata().is_ok()
+        {
+            // Only launch an identity explicitly bound to this loopback port.
+            // Old upgraded installations may have a location file instead of a pair marker.
+            let fp = fingerprint(&p.bin, &cfg)?;
+            let value: serde_json::Value = serde_json::from_reader(
+                File::open(&cfg).map_err(|_| "Cannot read the existing enrollment.")?,
+            )
+            .map_err(|_| "Invalid enrollment. Existing identity preserved.")?;
+            if value["server_url"].as_str() != Some(local.as_str())
+                || (marker.symlink_metadata().is_ok()
+                    && (!private(&marker, false)
+                        || fs::read_to_string(marker).unwrap_or_default()
+                            != format!("{}\n{fp}\n", p.port)))
+            {
+                return Err("This enrollment does not match the local gateway. Use Agent with its original server.".into());
+            }
+            p.start()?;
+        } else {
+            if !valid_label(name) {
+                return Err("Enter this computer’s name for first setup.".into());
+            }
+            p.start()?;
+            enroll_here(p, name, &cfg)?;
+        }
+        self.launch_agent(lock, false, &[])?;
+        Ok("View only started. Open the dashboard to check this computer. Stop sharing before displaying private codes.".into())
+    }
     fn start_agent(&mut self, paired: bool, fields: &[String]) -> Result<String> {
         let pin = self.pin();
         let p = &self.panel;
@@ -196,6 +255,11 @@ impl App {
             return Err("Pair this browser on the MFA tab first.".into());
         }
         let lock = p.owner("agent")?;
+        self.launch_agent(lock, paired, fields)
+    }
+    fn launch_agent(&mut self, lock: File, paired: bool, fields: &[String]) -> Result<String> {
+        let pin = self.pin();
+        let p = &self.panel;
         let mut cmd = Command::new(p.bin.join("desqlo-agent"));
         clean(&mut cmd)
             .arg("--config")
@@ -207,7 +271,7 @@ impl App {
             )
             .env(
                 "DESQLO_DISCOVER_AGENTS",
-                match fields[0].as_str() {
+                match fields.first().map(String::as_str).unwrap_or_default() {
                     "Encrypted Aether" => "encrypted",
                     "Dashboard and Aether" => "1",
                     _ => "0",
@@ -255,10 +319,19 @@ impl App {
         let p = &mut self.panel;
         let (a, b, c) = (&f[0], &f[1], &f[2]);
         let cfg = config(&p.home);
-        if self.agent != (n >= 20) && !matches!(n, 19 | 28) {
+        let agent_command = n >= 20 && !matches!(n, 45..=47 | 51..=55);
+        if self.agent != agent_command && !matches!(n, 19 | 28) {
             return Err("Choose the appropriate app.".into());
         }
         match n {
+            45 => self.share_here(a),
+            46 => {
+                self.process.take().ok_or(
+                    "This Server window is not sharing. If Agent is running, stop it there.",
+                )?;
+                Ok("Screen sharing stopped. The gateway and enrollment are unchanged.".into())
+            }
+            47 => fingerprint(&p.bin, &cfg),
             1 | 3 | 5 => {
                 if n == 1 {
                     let port = a
@@ -289,12 +362,23 @@ impl App {
                 ));
                 Ok("Dashboard address only. Sign in as usual.".into())
             }
-            2 | 4 | 6 | 7 | 8 | 14 | 15 => p.action(n, a, b).map(str::to_owned),
+            2 | 4 | 6 | 7 | 8 | 14 | 15 => {
+                let message = p.action(n, a, b)?;
+                if p.server.is_none() {
+                    self.process = None;
+                }
+                Ok(message.into())
+            }
             9 => {
                 admin(p, a, b)?;
                 Ok("Account created. Start the gateway.".into())
             }
             10 => {
+                if self.process.is_some() {
+                    return Err(
+                        "Stop sharing in This computer before displaying a private code.".into(),
+                    );
+                }
                 let _lock = p.owner("agent")?;
                 self.qr = Some((
                     token(p, a)?,
