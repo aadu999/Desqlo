@@ -155,7 +155,7 @@ pub fn run(p: &Panel, args: &[String]) -> Result<()> {
         )
     };
     let mut child = Command::new("/bin/bash")
-        .arg(p.bin.join("desqlo-virtual-desktop"))
+        .arg(host_tool(&p.bin, "desqlo-virtual-desktop"))
         .arg(size)
         .env_clear()
         .env("PATH", env::var_os("PATH").unwrap_or_default())
@@ -163,7 +163,7 @@ pub fn run(p: &Panel, args: &[String]) -> Result<()> {
         .env("HOME", &home)
         .env("XDG_RUNTIME_DIR", &runtime)
         .env("TMPDIR", &runtime)
-        .env("DESQLO_AGENT_BIN", p.bin.join("desqlo-agent"))
+        .env("DESQLO_AGENT_BIN", host_tool(&p.bin, "desqlo-agent"))
         .env("DESQLO_AGENT_CONFIG", dir.join("identity/config.json"))
         .env("DESQLO_NAMED_WORKSPACE", "1")
         .env("DESQLO_WORKSPACE_TOOL", tool)

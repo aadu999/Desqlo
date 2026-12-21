@@ -94,12 +94,46 @@ pub fn input(cmd: &mut Command, secret: &str) -> Result<String> {
     }
     Ok(String::from_utf8_lossy(&result.stdout).trim().to_string())
 }
+// A system Server installation owns a private copy of its matching host.
+// An independently installed Agent can be upgraded on a different schedule.
+pub fn host_tool(bin: &Path, name: &str) -> PathBuf {
+    let exe = env::current_exe().ok();
+    host_path(bin, name, exe.as_deref())
+}
+
+fn host_path(bin: &Path, name: &str, exe: Option<&Path>) -> PathBuf {
+    if bin == Path::new("/usr/bin") && exe == Some(Path::new("/usr/bin/desqlo-server-setup")) {
+        Path::new("/usr/lib/desqlo-server").join(name)
+    } else {
+        bin.join(name)
+    }
+}
+
+#[test]
+fn packaged_host_is_private_to_server() {
+    let bin = Path::new("/usr/bin");
+    let name = "desqlo-agent";
+    assert_eq!(
+        host_path(bin, name, Some(&bin.join("desqlo-server-setup"))),
+        Path::new("/usr/lib/desqlo-server/desqlo-agent")
+    );
+    assert_eq!(
+        host_path(bin, name, Some(&bin.join("desqlo-agent-setup"))),
+        bin.join(name)
+    );
+    let personal = Path::new("/home/synthetic/.local/bin");
+    assert_eq!(
+        host_path(personal, name, Some(&personal.join("desqlo-server-setup"))),
+        personal.join(name)
+    );
+}
+
 pub fn fingerprint(bin: &Path, cfg: &Path) -> Result<String> {
     if !private(cfg, false) {
         return Err("Enroll this computer first. Check private configuration permissions.".into());
     }
     input(
-        Command::new(bin.join("desqlo-agent"))
+        Command::new(host_tool(bin, "desqlo-agent"))
             .arg("--config")
             .arg(cfg)
             .arg("fingerprint"),
@@ -119,7 +153,7 @@ pub fn enroll(bin: &Path, cfg: &Path, origin: &str, token: &str, name: &str) -> 
         return Err("Already enrolled. Existing identity retained.".into());
     }
     mkdir(cfg.parent().unwrap())?;
-    let mut cmd = Command::new(bin.join("desqlo-agent"));
+    let mut cmd = Command::new(host_tool(bin, "desqlo-agent"));
     cmd.arg("--config")
         .arg(cfg)
         .args(["enroll", "--server", &origin, "--token-stdin"]);

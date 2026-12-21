@@ -135,6 +135,9 @@ jobs:
           done
           tar -tzf dist/*.tar.gz
           if [ -z "${{ matrix.rust_target }}" ]; then
+            dpkg-deb -x dist/desqlo-server_*.deb "$RUNNER_TEMP/server-deb"
+            "$RUNNER_TEMP/server-deb/usr/lib/desqlo-server/desqlo-agent" --help >/dev/null
+            test -x "$RUNNER_TEMP/server-deb/usr/lib/desqlo-server/desqlo-virtual-desktop"
             target/release/desqlo-server --help >/dev/null
             target/release/desqlo-agent --help >/dev/null
             target/release/desqlo-agent-headless --help >/dev/null

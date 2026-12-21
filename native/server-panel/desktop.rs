@@ -281,7 +281,7 @@ impl App {
     fn launch_agent(&mut self, lock: File, paired: bool, fields: &[String]) -> Result<String> {
         let pin = self.pin();
         let p = &self.panel;
-        let mut cmd = Command::new(p.bin.join("desqlo-agent"));
+        let mut cmd = Command::new(host_tool(&p.bin, "desqlo-agent"));
         clean(&mut cmd)
             .arg("--config")
             .arg(config(&p.home))

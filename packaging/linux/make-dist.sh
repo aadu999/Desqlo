@@ -120,6 +120,7 @@ for b in $bins; do
 done
 if [ "$headless_only" != 1 ]; then
     native/server-panel/build.sh
+    install -m 0755 "$rel/desqlo-agent" target/native/desqlo-agent
     cp "target/native/$(uname -m)-unknown-linux-gnu" target/native/desqlo-desktop
     install -m 0755 target/native/desqlo-desktop "$stage/bin/"
     install -m 0755 scripts/virtual-desktop.sh "$stage/bin/desqlo-virtual-desktop"
