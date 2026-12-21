@@ -74,5 +74,114 @@ class ModelWorkerTest(unittest.TestCase):
             worker.cycle(call, "review", lambda _: self.fail("no inference after rejection"))
 
 
+class IncidentWorkerTest(unittest.TestCase):
+    def setUp(self):
+        mock = patch("model_worker.endpoint")
+        self.client = mock.start().return_value
+        self.addCleanup(mock.stop)
+        self.response = self.client.getresponse.return_value
+        self.response.status = 200
+        self.packet = {"version": 1, "reports": [
+            {"ref": "R1", "host": "H1", "build": "B1", "failed": 1, "passed": 9,
+             "skipped": 0, "age_seconds": 12, "delay_seconds": 1},
+            {"ref": "R2", "host": "H2", "build": "B2", "failed": 0, "passed": 10,
+             "skipped": 0, "age_seconds": 0, "delay_seconds": 2}]}
+        self.finding = {"hypothesis": "Possible regression", "evidence_refs": ["R1", "R2"],
+                        "missing_evidence": "Fixture parity", "next_check": "Try B1 on H2",
+                        "expected_outcomes": "A pass weakens a build-only explanation."}
+        self.verdict = {"verdict": "supported", "reason": "Useful next comparison",
+                        "next_check": "Compare B1 on H2", "evidence_refs": ["R1"]}
+
+    def task(self, focus):
+        return {"title": worker.INCIDENT_TITLES[focus], "id": str(uuid4()), "revision": 1,
+                "role": "review" if focus == "reviewer" else "analysis", "status": "running",
+                "instructions": json.dumps({"kind": "incident_v1", "role": focus, "packet": self.packet}),
+                "inputs": [], "snapshot": "private-local"}
+
+    def parent(self, focus):
+        return {"title": worker.INCIDENT_TITLES[focus], "result": json.dumps(self.finding),
+                "id": "private-parent"}
+
+    def invoke(self, task, content, **options):
+        msg = {"content": content, **options}
+        self.response.read.return_value = json.dumps({"choices": [
+            {"finish_reason": "stop", "message": msg}]}).encode()
+        updates = []
+
+        def call(path, data):
+            updates.append(data)
+            return {"task": task}
+
+        worker.cycle(call, task["role"], lambda t: worker.generate(
+            "http://127.0.0.1", "fixture", "model", t["role"], t))
+        return updates[-1]
+
+    def sent(self):
+        body = self.client.request.call_args.kwargs["body"]
+        self.assertNotIn("private-", body)
+        request = json.loads(body)
+        self.assertNotIn("tools", request)
+        system, user = request["messages"]
+        data = json.loads(user["content"])
+        self.assertEqual(json.loads(data["instructions"])["packet"], self.packet)
+        return system["content"], data["inputs"]
+
+    def test_parallel_analysts_independent_inputs(self):
+        for focus, purpose in [("revision", "build or dependency"), ("host", "host or fixture")]:
+            update = self.invoke(self.task(focus), json.dumps(self.finding))
+            self.assertEqual(update["status"], "completed")
+            self.assertEqual(json.loads(update["result"]), self.finding)
+            system, inputs = self.sent()
+            self.assertIn(purpose, system)
+            self.assertEqual(inputs, [])
+
+    def test_independent_review_preserves_reasons(self):
+        task = self.task("reviewer")
+        for focus in ("revision", "host"):
+            task["inputs"].append(self.parent(focus))
+            for verdict in ("supported", "reject", "insufficient"):
+                obj = dict(self.verdict, verdict=verdict)
+                update = self.invoke(task, json.dumps(obj))
+                self.assertEqual(update["status"], "completed" if verdict == "supported" else "failed")
+                self.assertEqual(json.loads(update["result"]), obj)
+                system, inputs = self.sent()
+                self.assertIn("Independently assess", system)
+                self.assertEqual(len(inputs), len(task["inputs"]))
+
+    def test_unapproved_packet_or_parent_never_sent(self):
+        task = self.task("reviewer")
+        task["inputs"] = [self.parent("revision")]
+        task["inputs"][0]["result"] = json.dumps(dict(self.finding, evidence_refs=["R1", "R3"]))
+        self.assertEqual(self.invoke(task, json.dumps(self.verdict))["status"], "failed")
+        task = self.task("revision")
+        task["inputs"] = [self.parent("host")]
+        self.assertEqual(self.invoke(task, json.dumps(self.finding))["status"], "failed")
+        for field, value in [("suite", "private-suite"), ("host", "private-name"),
+                             ("build", "sha"), ("failed", True), ("age_seconds", -1)]:
+            row = self.packet["reports"][0]
+            self.packet["reports"][0] = {**row, field: value}
+            self.assertEqual(self.invoke(self.task("host"), json.dumps(self.finding))["status"], "failed")
+            self.packet["reports"][0] = row
+        self.client.request.assert_not_called()
+
+    def test_invalid_answer_fails_once_without_disclosing_text(self):
+        task = self.task("revision")
+        bad = [dict(self.finding, evidence_refs=refs) for refs in
+               [[], ["R2"], ["R1", "R1"], ["R1", "R3"], ["R1", {}], "R1"]]
+        bad += [dict(self.finding, hypothesis=text) for text in
+                ["", "  ", "private-\n", "é" * 241, 42]]
+        bad += [dict(self.finding, tool="private-action"), self.verdict]
+        raw = [json.dumps(obj) for obj in bad]
+        raw += [" " * 4001 + json.dumps(self.finding),
+                '{"hypothesis":"private-duplicate",' + json.dumps(self.finding)[1:]]
+        for answer in raw:
+            result = self.invoke(task, answer)
+            self.assertEqual(result["status"], "failed")
+            self.assertNotIn("private-", result["result"])
+        for key in ("function_call", "tool_calls", "refusal"):
+            self.assertEqual(self.invoke(task, json.dumps(self.finding), **{key: "bad"})["status"], "failed")
+        self.assertEqual(self.client.request.call_count, len(raw) + 3)
+
+
 if __name__ == "__main__":
     unittest.main()
