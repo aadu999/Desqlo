@@ -937,3 +937,36 @@ body.mobile-fullscreen .desktop-stage.fullscreen {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* The next step is prominent until the first computer is verified. */
+.activation-empty .fleet-stats, .activation-empty .jump-devices { display: none; }
+.activation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  margin-bottom: 18px;
+  padding: clamp(14px, 2vw, 22px);
+  background: linear-gradient(110deg, #163336, var(--bg-elev) 75%);
+  border: 1px solid #2f5559;
+  border-radius: var(--radius);
+}
+.activation-copy { min-width: 0; max-width: 76ch; overflow-wrap: anywhere; }
+.activation-stage {
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+}
+.activation h2 { margin: 5px 0; font-size: 18px; }
+.activation p { margin: 0; font-size: 14px; color: var(--text-muted); line-height: 1.5; }
+.activation .btn { min-height: 44px; white-space: normal; flex-shrink: 0; }
+.activation[data-step="blocked"], .activation[data-step="retry"] {
+  background: var(--bg-elev);
+  border-color: var(--border-strong);
+}
+.activation:is([data-step="blocked"], [data-step="retry"]) .activation-stage { color: var(--warn); }
+@media (max-width: 680px) {
+  .activation { flex-direction: column; align-items: stretch; gap: 12px; }
+}

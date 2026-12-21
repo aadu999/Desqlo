@@ -1,3 +1,4 @@
+import { activationPanel } from "./activation.js";
 import { AllocationPanel } from "./allocation.js";
 import { labels as launchers, knownTools } from "./catalog.js";
 import { EnvironmentPanel } from "./environment.js";
@@ -213,6 +214,15 @@ function showDashboard() {
     (device, prompt) => connectDevice(device, false, prompt));
   let fleet = [];
   const center = commandCenter(filters.reset, tasks.investigate, data=>askDesqlo(ensureStepUp,data,tasks.fromAdvice),incident=>recoveryLog(ensureStepUp,tasks,incident));
+  const activation = activationPanel({
+    guide: connectionGuide,
+    connect: device => connectDevice(device),
+    jump: () => {
+      filters.reset();
+      document.getElementById("devices-title")?.focus();
+    },
+  });
+  center.root.querySelector(".section-head").after(activation.root);
   center.root.querySelector(".fleet-actions").prepend(tasks.root,
     h("button",{class:"btn btn-sm btn-ghost",type:"button",onclick:connectionGuide},"Connect computers"),
     h("button",{class:"btn btn-sm btn-ghost",onclick:async()=>{
@@ -251,8 +261,11 @@ function showDashboard() {
       if (!grid.isConnected) return;
       center.freshness(true);
       if (stale) toast("Fleet updates resumed.", "success");
+      activation.update(devices);
+      center.root.classList.toggle("activation-empty", devices.length === 0);
+      filters.root.classList.toggle("hidden", devices.length === 0);
       stale = false;
-      const json = JSON.stringify(devices) + Math.floor(Date.now() / 30000);
+      const json = JSON.stringify([devices, devices.map(pinStatus)]) + Math.floor(Date.now() / 30000);
       if (json === state.lastDevicesJson) return;
       state.lastDevicesJson = json;
       fleet = devices;
@@ -270,6 +283,7 @@ function showDashboard() {
       if (!grid.isConnected) return;
       if (isAuthError(err)) return showLogin("Your session expired. Please sign in again.");
       center.freshness(false);
+      activation.update([], true);
       if (!stale) toast(`Could not load devices. ${err.message} Retrying automatically.`);
       stale = true;
     } finally {
@@ -288,10 +302,7 @@ async function renderDevices(grid, banner, devices) {
   const mismatched = devices.filter((d) => pinStatus(d) === "mismatch");
   banner.replaceChildren(...mismatched.map((d) => mismatchBanner(d)));
   if (!devices.length) {
-    grid.replaceChildren(
-      h("div", { class: "empty" }, h("p", {}, "No devices enrolled yet."), h("p", { class: "muted" }, "On the gateway computer, open Server → This computer → Share view only."),
-        h("button",{type:"button",class:"btn btn-primary",onclick:connectionGuide},"Set up your first computer")),
-    );
+    grid.replaceChildren();
     return;
   }
   const sorted = devices.slice().sort((a, b) => Number(b.online) - Number(a.online) || a.label.localeCompare(b.label));
