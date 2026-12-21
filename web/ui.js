@@ -27,20 +27,43 @@ export function clear(el) {
 }
 
 let toastHost = null;
+const notices = new Map();
 
 export function toast(message, kind = "error", timeoutMs = 5000) {
   if (!toastHost) {
-    toastHost = h("div", { class: "toast-host", role: "status", "aria-live": "polite" });
-    document.body.append(toastHost);
+    toastHost = h("div", {class:"toast-host", "aria-label":"Notifications"});
+    const mount = () => (document.fullscreenElement || document.body).append(toastHost);
+    mount();
+    document.addEventListener("fullscreenchange", mount);
   }
-  const item = h("div", { class: `toast toast-${kind}` }, message);
+  const key = JSON.stringify([kind, String(message)]);
+  if (notices.has(key)) return;
+  const symbol = ({info:"i", success:"✓", warn:"!"})[kind] || "!";
+  const close = h("button", {type:"button", class:"icon-btn", "aria-label":"Dismiss notification"}, "×");
+  const item = h("div", {class:`toast toast-${kind}`},
+    h("span", {class:"toast-symbol","aria-hidden":"true"}, symbol),
+    h("span", {role:kind === "error" ? "alert" : "status"}, String(message)), close);
+  let timer;
   const dismiss = () => {
-    item.classList.add("toast-out");
-    setTimeout(() => item.remove(), 200);
+    clearTimeout(timer);
+    notices.delete(key);
+    item.remove();
   };
-  item.addEventListener("click", dismiss);
+  const resume = () => {
+    clearTimeout(timer);
+    if (!item.matches(":hover, :focus-within")) timer = setTimeout(dismiss, timeoutMs);
+  };
+  close.addEventListener("click", dismiss);
+  for (const type of ["mouseenter", "focusin"]) item.addEventListener(type, () => clearTimeout(timer));
+  for (const type of ["mouseleave", "focusout"]) item.addEventListener(type, resume);
+  // Bound polling errors without taking focus away from someone reading a notice.
+  if (notices.size >= 4) {
+    const oldest = [...notices.values()].find(n => !n.item.matches(":focus-within"));
+    oldest?.dismiss();
+  }
+  notices.set(key, {item, dismiss});
   toastHost.append(item);
-  setTimeout(dismiss, timeoutMs);
+  resume();
 }
 
 /**
@@ -59,6 +82,18 @@ export function modal({ title, body, actions = [{ label: "OK", value: true, kind
       resolve(value);
     };
     const onKey = (e) => {
+      const overlays = document.querySelectorAll(".modal-backdrop");
+      if (overlays[overlays.length - 1] !== backdrop) return;
+      if (e.key === "Tab") {
+        const targets = [...dialog.querySelectorAll("button, input, textarea, select, a[href], [tabindex]")]
+          .filter(el => el.tabIndex >= 0 && !el.matches(":disabled") && el.getClientRects().length);
+        if (!targets.length) return;
+        const edge = e.shiftKey ? targets[0] : targets.at(-1);
+        if (document.activeElement === edge || !dialog.contains(document.activeElement)) {
+          e.preventDefault();
+          (e.shiftKey ? targets.at(-1) : targets[0]).focus();
+        }
+      }
       if (e.key === "Escape" && dismissable) {
         e.stopPropagation();
         close(null);
@@ -82,7 +117,7 @@ export function modal({ title, body, actions = [{ label: "OK", value: true, kind
     (document.fullscreenElement || document.body).append(backdrop);
     if (signal?.aborted) return cancel();
     signal?.addEventListener("abort",cancel,{once:true});
-    const autofocus = dialog.querySelector("[autofocus]") || buttons[buttons.length - 1];
+    const autofocus = dialog.querySelector("[autofocus]") || (actions.at(-1)?.kind === "danger" ? buttons[0] : buttons.at(-1));
     autofocus?.focus();
   });
 }

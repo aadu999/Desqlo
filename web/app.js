@@ -86,6 +86,8 @@ function showLogin(message) {
   const error = h("div", { class: "form-error", role: "alert" }, message || "");
   const submit = h("button", { class: "btn btn-primary btn-block", type: "submit" }, "Sign in");
   const setBusy = (busy) => {
+    form.setAttribute("aria-busy",String(busy));
+    submit.textContent = busy ? "Signing in…" : "Sign in";
     submit.disabled = busy;
     keyButton.disabled = busy;
   };
@@ -133,7 +135,9 @@ function showLogin(message) {
         "div",
         { class: "login-card" },
         brand(),
-        h("h1", {}, "Sign in to your fleet"),
+        h("div", {class:"login-intro"},
+          h("h1", {}, "Sign in to your fleet"),
+          h("p", {class:"login-origin"}, icon("monitor"), location.host)),
         form,
         webauthn ? h("div", { class: "divider" }, h("span", {}, "or")) : null,
         webauthn ? keyButton : null,
@@ -237,7 +241,7 @@ function showDashboard() {
       grid,
     ),
   );
-  let polling = false;
+  let polling = false, stale = false;
   const refresh = async () => {
     tasks.refresh();
     if (polling) return;
@@ -246,6 +250,8 @@ function showDashboard() {
       const devices = await api.devices();
       if (!grid.isConnected) return;
       center.freshness(true);
+      if (stale) toast("Fleet updates resumed.", "success");
+      stale = false;
       const json = JSON.stringify(devices) + Math.floor(Date.now() / 30000);
       if (json === state.lastDevicesJson) return;
       state.lastDevicesJson = json;
@@ -264,7 +270,8 @@ function showDashboard() {
       if (!grid.isConnected) return;
       if (isAuthError(err)) return showLogin("Your session expired. Please sign in again.");
       center.freshness(false);
-      toast(`Could not load devices: ${err.message}`);
+      if (!stale) toast(`Could not load devices. ${err.message} Retrying automatically.`);
+      stale = true;
     } finally {
       polling = false;
     }
@@ -594,7 +601,18 @@ class Workspace {
     );
     const disconnect = h("button", { class: "btn btn-danger btn-sm", type: "button", onclick: () => showDashboard() }, "Disconnect");
     this.banner = h("div", { class: "ws-banner hidden" });
-    this.tabBar = h("div", { class: "tabs", role: "tablist" });
+    this.tabBar = h("div", {class:"tabs", role:"tablist", "aria-label":"Remote workspace",
+      onkeydown:e => {
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
+        const tabs = [...this.tabBar.children];
+        const i = tabs.indexOf(e.target);
+        const next = {ArrowRight:(i + 1) % tabs.length, ArrowLeft:(i + tabs.length - 1) % tabs.length,
+          Home:0, End:tabs.length - 1}[e.key];
+        if (!Number.isInteger(next)) return;
+        e.preventDefault();
+        tabs[next].focus();
+      },
+    });
     this.panelHost = h("div", { class: "panel-host" });
     clear(appRoot).append(
       appHeader([titleBlock, disconnect]), this.network,
@@ -621,16 +639,18 @@ class Workspace {
       },
       onActivity: (message, busy) => this.panels.aether?.activity(message, busy) };
     const wanted = [
-      ["desktop", "🖥 Desktop", () => new DesktopPanel(ctx)],
-      ["shell", "⌨ Shell", () => new ShellPanel(ctx)],
-      ["environment", "Environment", () => new EnvironmentPanel({...ctx, onActivity:(message,busy=false)=>ctx.onActivity(message,busy)})],
+      ["desktop", "Desktop", () => new DesktopPanel(ctx)],
+      ["shell", "Shell", () => new ShellPanel(ctx)],
+      ["environment", "Configure", () => new EnvironmentPanel({...ctx, onActivity:(message,busy=false)=>ctx.onActivity(message,busy)})],
       ["agents", "Agents", () => new AgentWorkspace(ctx, this.agentTools)],
       ["allocation", "Task manager", () => new AllocationPanel(ctx,this.device,
         (device,manager)=>connectDevice(device,false,null,device.capabilities?.includes("operator-mfa:v1"),manager),
         ()=>this.selectTab("agents"))],
-      ["files", "📁 Files", () => new FilesPanel(ctx)],
-      ["aether", "🤖 Aether", () => new AetherPanel(ctx)],
+      ["files", "Files", () => new FilesPanel(ctx)],
+      ["aether", "Aether", () => new AetherPanel(ctx)],
     ];
+    const symbols = {desktop:"monitor", shell:"terminal", files:"folder", environment:"settings",
+      agents:"grid", allocation:"tests", aether:"pulse"};
     const tabs = [];
     for (const [name, label, create] of wanted) {
       const enabled = name === "environment" ? this.canProvision && this.has("shell") && !this.has("observer")
@@ -649,12 +669,18 @@ class Workspace {
         delete this.panels[name];
       }
       if (enabled) {
-        tabs.push(
-          h("button", { class: `tab ${this.activeTab === name ? "active" : ""}`, type: "button", role: "tab", "aria-selected": String(this.activeTab === name), dataset: { tab: name }, onclick: () => this.selectTab(name) }, label),
-        );
+        const selected = this.activeTab === name;
+        const panel = this.panels[name].root;
+        panel.id = "workspace-" + name;
+        panel.setAttribute("role","tabpanel");
+        panel.setAttribute("aria-labelledby","tab-" + name);
+        tabs.push(h("button", {class:selected ? "tab active" : "tab", id:"tab-" + name, type:"button",
+          role:"tab", tabIndex:selected ? 0 : -1, "aria-selected":String(selected), "aria-controls":panel.id,
+          dataset:{tab:name}, onclick:()=>this.selectTab(name)}, icon(symbols[name]), label));
       }
     }
     if (this.panels.desktop) this.panels.desktop.setDisplays(this.device.displays || []);
+    if (tabs.length && !tabs.some(tab => tab.tabIndex === 0)) tabs[0].tabIndex = 0;
     this.tabBar.replaceChildren(...tabs);
     if (!this.activeTab && this.configure) {
       if (this.accessConfirmed) {
@@ -676,7 +702,10 @@ class Workspace {
     }
     this.activeTab = name;
     for (const tab of this.tabBar.children) {
-      tab.classList.toggle("active", tab.dataset.tab === name);
+      const selected = tab.dataset.tab === name;
+      tab.tabIndex = selected ? 0 : -1;
+      if (selected) tab.scrollIntoView({block:"nearest",inline:"nearest"});
+      tab.classList.toggle("active", selected);
       tab.setAttribute("aria-selected", String(tab.dataset.tab === name));
     }
     this.panels[name].root.classList.remove("hidden");

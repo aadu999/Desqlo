@@ -118,10 +118,10 @@ export class AetherPanel {
     this.inventory = h("section",{class:"aether-card","aria-label":"Coding tools"});
     this.outputs = new Map();
     this.results = h("select",{class:"input","aria-label":"Task output",onchange:()=>this.renderOutput()});
-    this.taskControls = h("div", {class:"env-line"});
+    this.taskControls = h("div", {class:"env-line task-controls",role:"group","aria-label":"Task actions"});
     this.taskStatus = h("span",{class:"muted small",role:"status"});
     this.taskText = h("pre",{class:"codex-output",tabindex:"0","aria-label":"Codex output"});
-    this.taskCard = h("section",{class:"aether-card hidden"},
+    this.taskCard = h("section",{class:"aether-card task-output hidden"},
       h("div",{class:"env-line"},h("h3",{class:"aether-card-title"},"Task output"),this.results,this.taskStatus),
       this.taskText);
     this.activityList = h("div", {class:"host-activity",role:"log","aria-label":"Host activity"});
