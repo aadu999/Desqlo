@@ -160,13 +160,27 @@ export function taskBoard(stepUp, devices = () => [], reviewHostTask) {
     const help = h("small",{class:"muted"}, delegates.length
       ? "Delegates collect work from their own inbox. Keep secrets out of tasks."
       : "Save a draft now. Register a delegate with desqlo-server add-delegate on the gateway.");
+    const updateAction = () => {
+      const choice = choices[mode.value];
+      if (t) return;
+      submit.textContent = choice?.mission ? "Launch mission" : choice?.role && due.value ? "Schedule task" :
+        choice || select.value ? "Queue task" : "Save draft";
+      if (!choice) help.textContent = select.value
+        ? "Queues work for "+select.value+". It starts when the delegate claims it."
+        : "Saving keeps this draft on the gateway. No computer or model will run it."+
+          (hosts.length ? " Choose Review on computer to run it on a host." :
+           delegates.length ? " Select a delegate to queue it." : " Add a delegate or unlock a task computer to run work.");
+      const computer = direct.closest("fieldset");
+      if (computer) computer.classList.toggle("hidden", Boolean(choice || select.value));
+    };
+    select.onchange=due.oninput=updateAction;
     mode.onchange = () => {
       const choice = choices[mode.value];
       help.classList.toggle("hidden", !!choice);
       manual.classList.toggle("hidden",!!choice);
       dependencies.classList.toggle("hidden",!choice?.role);
       mission.show(choice?.mission);
-      submit.textContent = choice?.mission ? "Launch mission" : "Create task";
+      updateAction();
       schedule.classList.toggle("hidden",!(choice?.role || choice?.mission));
       due.disabled = !(choice?.role || choice?.mission);
       instructions.required = !choice?.image;
@@ -229,6 +243,7 @@ export function taskBoard(stepUp, devices = () => [], reviewHostTask) {
       error,
       h("div",{class:"modal-actions"}, t?.role && !t.mission && t.status==="running" && retry,t && active(t) && (t.mission ? stop : cancel),close,assignable && submit));
     const dialog = h("dialog", {class:"task-dialog","aria-labelledby":"task-heading",onclose:()=>dialog.remove()},form);
+    updateAction();
     if (t) {
       dialog.dataset.id = t.id;
       dialog.dataset.revision = String(t.revision);

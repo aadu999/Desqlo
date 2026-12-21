@@ -3,7 +3,7 @@ import { test, expect } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -63,7 +63,8 @@ test("review parallel MFA tasks across two hosts and two tools on one host",asyn
       const dir=join(home,name), project=join(dir,"project");
       mkdirSync(project,{recursive:true});
       for(const tool of ["codex","claude"]) writeFileSync(join(dir,tool),
-        "#!/bin/sh\necho "+name+"-"+tool+' "$@"\nwhile read -r line; do echo "$line"; done\n',{mode:0o700});
+        "#!/bin/sh\necho "+name+"-"+tool+' "$@"\n'+
+        (name==="Juniper" && tool==="claude" ? "exit 0\n" : 'while read -r line; do echo "$line"; done\n'),{mode:0o700});
       const token=execFileSync(server,[...db,"add-device","--pair",name],{env});
       const config=["--config",join(dir,"agent.json")];
       execFileSync(agent,[...config,"enroll","--server",local,"--token-stdin"],{input:token,env});
@@ -108,6 +109,17 @@ test("review parallel MFA tasks across two hosts and two tools on one host",asyn
     expect(config.providers).toHaveLength(6);
     expect(JSON.stringify(config)).not.toContain("private-fixture-key");
     await page.getByLabel("Work to split").fill("Prepare a release");
+    await btn("Plan locally").click();
+    const parts=page.getByLabel("Part instructions");
+    await expect(parts).toHaveCount(4);
+    await expect(parts.first()).toHaveValue(/Readiness/);
+    await expect(page.locator(".allocation-job")).toHaveCount(0);
+    expect(requests).toHaveLength(0);
+    const assignments=page.getByLabel("Assigned agent");
+    await assignments.nth(1).selectOption(await assignments.first().inputValue());
+    await expect(btn("Review assignments")).toBeDisabled();
+    await btn("Rebalance").click();
+    await expect(btn("Review assignments")).toBeEnabled();
     await btn("Suggest with AI").click();
     await expect(page.getByLabel("AI provider").locator("option")).toHaveCount(6);
     expect(requests).toHaveLength(0);
@@ -134,11 +146,48 @@ test("review parallel MFA tasks across two hosts and two tools on one host",asyn
     }
     await btn("Open terminal",page.locator(".allocation-job").filter({hasText:"Check server"})).click();
     await expect(page.locator(".allocation-remote .agent-workspace")).toBeVisible();
+    const summary=page.locator(".outcome-summary");
+    await expect(summary).toContainText("3 active");
+    for(const part of ["Check server","Review docs"]) {
+      const job=page.locator(".allocation-job").filter({hasText:part});
+      await btn("Stop task",job).click();
+      await expect(job).toContainText("cancelled");
+      await job.getByLabel("Select result").check();
+    }
+    await page.getByLabel("Filter session activity").selectOption("attention");
+    await expect(page.locator(".allocation-job:visible")).toHaveCount(2);
+    await btn("Save results").click();
+    await page.getByLabel("Operator decision").selectOption({label:"Needs changes"});
+    const saving=page.waitForEvent("download");
+    await btn("Download JSON").click();
+    const evidence=JSON.parse(readFileSync(await (await saving).path(),"utf8"));
+    expect(evidence.results).toHaveLength(2);
+    expect(evidence.decision).toBe("Needs changes");
+    await btn("Review results (2)").click();
+    await expect(page.getByLabel("Review agent").locator("option")).toHaveCount(1);
+    const review=page.getByLabel("Review instructions");
+    await expect(review).toBeFocused();
+    await btn("Cancel").click();
+    await expect(page.locator(".allocation-job")).toHaveCount(3);
+    await btn("Review results (2)").click();
+    await expect(review).toHaveValue(/Juniper-codex/);
+    await expect(review).toHaveValue(/Orchid-claude/);
+    await review.fill("Review the selected findings");
+    await btn("Start review task").click();
+    await expect(page.getByLabel("Filter session activity")).toHaveValue("all");
+    await expect(page.locator(".allocation-job").first()).toBeVisible();
+    await expect(page.locator(".allocation-job").first().locator("pre")).toContainText("Juniper-claude");
+    expect(requests).toHaveLength(1);
+    await expect(summary).toContainText("1 completed");
+    await page.locator(".allocation-job").first().getByLabel("Select result").check();
+    await btn("Save results").click();
+    await expect(page.getByRole("dialog")).toContainText("Juniper-claude");
     rmSync(join(home,"Juniper","pin"));
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.locator(".allocation-host")).toHaveCount(1);
     await expect(page.locator(".allocation-job")).toHaveCount(2);
     await btn("Stop task").first().click();
-    await expect(page.locator(".allocation-job").first()).toContainText("cancelled");
+    await expect(page.locator(".allocation-job").filter({hasText:"Inspect frontend"})).toContainText("cancelled");
     rmSync(join(home,"Orchid","pin"));
     await expect(page.locator('[data-tab="allocation"]')).toHaveCount(0);
   }finally{

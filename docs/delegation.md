@@ -1,6 +1,6 @@
 # Delegate work without connecting to a device
 
-Sign in to the web command center. Select **+ New task**, enter a title and instructions, and choose **Create task**. Leave **Delegate** unassigned to save a draft. You can do this on an empty gateway. The owner needs no enrolled device, viewer session, desktop privileges or agent connection.
+Sign in to the web command center. Select **+ New task**, and enter a title and instructions. Leave **Delegate** unassigned for **Save draft** or choose a delegate and select **Queue task**. You can do this on an empty gateway. The owner needs no enrolled device, viewer session, desktop privileges or agent connection.
 
 ![Creating a task in the command center with the synthetic freehand-lab inbox selected](images/new-task.png)
 

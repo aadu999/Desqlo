@@ -1,6 +1,6 @@
 # Desqlo product assessment and delivery plan
 
-Assessment base `f2d228ef383d05dfa5fb83c28132dcefc7f5d04b`. This is a founder-oriented assessment of the checked-out product, not a YC endorsement. The recommendations use repository evidence and the owner's reported setup difficulties. No customer interviews, revenue data, retention cohort or market-size study accompanied this review. All commercial targets below are proposed experiments.
+Assessment base `f2d228ef383d05dfa5fb83c28132dcefc7f5d04b`. This is a founder-oriented assessment of the checked-out product. YC has no involvement in this review. The recommendations use repository evidence and the owner's reported setup difficulties. No customer interviews, revenue data, retention cohort or market-size study accompanied this review. All commercial targets below are proposed experiments.
 
 **The strongest starting proposition is to help one technical operator complete and verify work across the Mac, Ubuntu and Pi computers they already own.** The product already combines remote observation, reviewed CLI tasks, several model workers and its own relay. The commercial question is whether that combination resolves a repeated, costly problem with less setup and supervision than the customer's current workflow.
 
@@ -17,6 +17,12 @@ The principal weakness is the distance between available capabilities and a reli
 | [Allocation](../web/allocation.js) already selects unlocked, verified, idle tools and alternates hosts. | Add a useful editable plan and actionable preflight checks while preserving these checks at dispatch. |
 | [Model missions](model-workflows.md) support dependencies, independent named review, budgets and bounded recovery. | Describe the available orchestration honestly. A reviewer response and an exit code each need evidence before an outcome is accepted. |
 | [Single-owner database](../crates/desqlo-server/src/db.rs) and [agent security review](agent-security-review.md) describe current boundaries. | A team SaaS offering requires additional authorization, operational and distribution work. |
+
+## Implementation status
+
+This branch adds guided browser setup, explicit draft and queue actions, and a [local planner and results workflow](agent-workspace.md#plan-and-review-across-computers). It checks eligible agents, separates attempted starts from host acknowledgement, filters by task state and lets the operator review selected output with a different tool. A manual export records a decision and excerpts. Durable recovery after Agent restart, verification of a fix on hardware and isolated write access remain open.
+
+## Priority register
 
 The following register covers the major gaps identifiable in this review. It is a prioritized engineering backlog, with acceptance evidence required before changing the product claim. Effort is relative and assumes familiarity with the current code. Exact estimates belong to the owning engineer after design review.
 
@@ -43,6 +49,8 @@ The following register covers the major gaps identifiable in this review. It is 
 | P2 · Broader desktop support | Customers may require platforms beyond the tested native matrix. | Publish the support matrix and require installer, permission, capture, input and lifecycle evidence for each added target. | Large, follows demonstrated customer demand. |
 | P2 · Integrations and distribution | Every workflow needs manual movement between tools. | Start with the most-used pilot issue tracker or CI artifact source. Link evidence and deep-link to the exact device outcome without granting execution. | Medium, stable task identity first. |
 
+## Delivery sequence
+
 Build the current release increment around activation, a reviewed allocation plan and visible outcomes. Dashboard onboarding and deterministic planning can ship independently with focused tests. Explicit outcome presentation can improve immediately where existing records support it. Durable host storage, worktree isolation and unified workflows need their own designs and migrations. Current parallel implementation must not label those larger items complete merely because the interface has a new card or plan button.
 
 Use the existing six engineering responsibilities with one integration owner. Viewer owns onboarding, mobile and plan review. Host owns lifecycle, local outcomes and isolation. Autonomy owns workflow identity, dependencies and budgets. Relay owns connectivity and gateway authorization. Stream owns measured capture and transport behavior. Review checks the combined diff and acceptance evidence. Each concurrent writer uses an independent worktree from the recorded base. The integration owner resolves shared contracts and runs the repository's required checks. Adding agents should increase independent coverage and implementation throughput only where ownership is clear.
@@ -53,6 +61,10 @@ A four-stage delivery sequence limits dependencies.
 2. **Reliability.** Design and implement durable host outcomes, safe interruption semantics, isolated coding workspaces, provider status and a restore drill. Gate release on supported Mac and Ubuntu acceptance. Keep the user's current engineering network tests on loopback. Run separate-network staging only when that environment is explicitly available and authorized.
 3. **Repeat use.** Add durable workflow coordination, the highest-value integration and resource controls around the workflow customers actually repeat. Compare observed triage time and support effort with each customer's baseline.
 4. **Scale.** Consider team authorization and managed relay hosting after repeat use, willingness to pay and operational costs are measured. A broad enterprise feature set has a high cost before these signals exist.
+
+## Customer test
+
+Compare against the operator's current workflow of remote access, a terminal and issue tracking. Ask for the last three incidents and observe a repeatable failure. Count elapsed time to an accepted result, manual handoffs, wrong-host actions, approvals and support requests. Do not count a generated answer as a resolved incident. The [positioning and pricing experiments](product-strategy.md) give a starting point for the offer.
 
 Run a two-week learning pilot with five operators from the chosen segment. Observe their baseline on one real recurring workflow, then have each enroll up to three owned machines and repeat that workflow. Offer a clearly scoped paid pilot and record actual payment separately from stated interest. The founder owns recruitment and pricing. Engineering owns reliability measurements. The operator decides whether the returned evidence solved their original problem.
 

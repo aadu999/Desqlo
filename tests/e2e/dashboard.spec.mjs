@@ -216,3 +216,40 @@ test("command center search, keyboard controls and responsive layout", async ({ 
   await panel.locator(".risk-row").click();
   await expect(page.getByRole("dialog")).toContainText("Stop mission");
 });
+
+test("first connection explains each next step without changing trust", async ({page})=>{
+  await page.setViewportSize({width:320,height:680});
+  const device={id:"sample",label:"Lab Mac",ed25519_pk_b64:Buffer.alloc(32,17).toString("base64"),
+    capabilities:["desktop"],displays:[{}],alerts:[],test_runs:[],online:false,access_revision:0};
+  let inventory=[];
+  await page.route("http://localhost:3099/**",route=>{
+    const url=new URL(route.request().url());
+    if (url.pathname==="/api/auth/me") return route.fulfill({json:{username:"fixture"}});
+    if (url.pathname==="/api/tasks") return route.fulfill({json:{delegates:[],runners:[],tasks:[]}});
+    if (url.pathname==="/api/devices") return route.fulfill({json:inventory});
+    if (!/^\/(?:[a-z]+\.(?:js|css|svg))?$/.test(url.pathname)) return route.abort();
+    return route.fulfill({path:path.join(root,"web",url.pathname==="/"?"index.html":url.pathname)});
+  });
+  const check=async step=>{
+    await page.goto("http://localhost:3099/");
+    await expect(page.locator(".activation")).toHaveAttribute("data-step",step);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  };
+  await check("setup");
+  await page.getByRole("button",{name:"Set up your first computer"}).click();
+  await expect(page.getByRole("dialog")).toContainText("Share view only");
+  inventory=[device];
+  await check("offline");
+  device.online=true;
+  await check("verify");
+  await page.getByRole("button",{name:"Compare fingerprint"}).press("Enter");
+  await expect(page.getByRole("dialog")).toContainText("Verify device identity");
+  await page.getByRole("button",{name:"Cancel"}).click();
+  expect(await page.evaluate(()=>localStorage.getItem("desqlo.pin.sample"))).toBeNull();
+  await page.evaluate(key=>localStorage.setItem("desqlo.pin.sample",key),device.ed25519_pk_b64);
+  await check("ready");
+  device.quarantined=true;
+  await check("blocked");
+  await page.getByRole("button",{name:"Review devices"}).click();
+  await expect(page.locator("#devices-title")).toBeFocused();
+});

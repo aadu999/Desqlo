@@ -1,4 +1,5 @@
 // Terminal assignments stay in this viewer. Only explicit AI requests send a goal to the gateway.
+import { Outcomes, sameDevice } from "./outcomes.js";
 import { h, modal, toast } from "./ui.js";
 import { labels, knownTools } from "./catalog.js";
 import { AgentWorkspace } from "./terminal.js";
@@ -51,6 +52,7 @@ export class AllocationPanel {
     this.input = h("textarea",{class:"input",rows:3,"aria-label":"Work to split",
       placeholder:"Review the API changes\nCheck keyboard navigation\nDraft release notes"});
     this.editor = h("div",{class:"allocation-rows"});
+    this.outcomes = new Outcomes(this);
     this.history = h("div",{class:"allocation-rows"});
     this.remote = h("div",{class:"allocation-remote"});
     this.notice = h("span",{role:"status",class:"muted"});
@@ -66,7 +68,7 @@ export class AllocationPanel {
           button("Suggest with AI",()=>this.suggest()),button("Add part",()=>this.addRow(""))),
         this.editor,this.preflight,h("div",{class:"allocation-bar"},this.rebalance,this.review),
         h("h3",{},"Session activity"),h("small",{class:"muted"},"Unlock a computer to retrieve its retained task results. Unsent plans stay in this browser until disconnect."),
-        this.history,this.remote));
+        this.outcomes.root,this.history,this.remote));
     ctx.container.append(this.root);
     this.editor.addEventListener("input",()=>{
       this.version++;
@@ -84,11 +86,15 @@ export class AllocationPanel {
     this.refresh();
   }
 
+  authorized(host) {
+    return this.hosts.get(host.device.id)===host && host.agents && !host.agents.syncing &&
+      host.session.ready && !host.session.observer && host.until>Date.now() && pinStatus(host.device)==="match";
+  }
+
   slots() {
     const slots = [];
     for (const host of this.hosts.values()) {
-      if (!host.agents || host.agents.syncing || !host.session.ready || host.session.observer ||
-          !(host.until > Date.now()) || pinStatus(host.device)!=="match") continue;
+      if (!this.authorized(host)) continue;
       for (const tool of host.tools) {
         if (host.agents.sessions.has(tool)) continue;
         slots.push({host,tool,key:JSON.stringify([host.device.id,tool]),name:describe(host)+" / "+labels[tool]});
@@ -103,12 +109,16 @@ export class AllocationPanel {
     return slots.sort((a,b)=>a.rank-b.rank);
   }
 
+  attached(device) {
+    return Array.from(this.hosts.values()).some(host=>sameDevice(host.device,device));
+  }
+
   async addComputer() {
     if (this.destroyed || this.adding) return;
     this.adding = true;
     try {
       const devices = (await api.devices()).filter(d=>d.online && !d.quarantined &&
-        !this.hosts.has(d.id) && pinStatus(d)==="match");
+        !this.attached(d) && pinStatus(d)==="match");
       if (this.destroyed) return;
       if (!devices.length) {
         this.notice.textContent="No other verified computers online. Pair another computer from Devices before starting this session.";
@@ -132,7 +142,7 @@ export class AllocationPanel {
   }
 
   attach(device,session) {
-    if (this.destroyed || this.hosts.has(device.id) || pinStatus(device)!=="match") return session.stop();
+    if (this.destroyed || this.attached(device) || pinStatus(device)!=="match") return session.stop();
     const host = {device,session,tools:[]};
     this.hosts.set(device.id,host);
     const drop = message=>this.drop(host,message);
@@ -188,6 +198,8 @@ export class AllocationPanel {
       row.select.value=row.key;
     }
     this.checkDraft(slots);
+    this.outcomes.invalidate();
+    this.outcomes.update();
     this.history.replaceChildren(...this.jobs.map(job=>job.card));
   }
 
@@ -313,13 +325,14 @@ export class AllocationPanel {
         body:h("div",{class:"allocation-rows"},
           h("p",{},"These tasks run concurrently with normal CLI approvals. Agents on one computer share a project. Avoid overlapping edits. Providers may receive prompts."),
           plan.map(item=>h("section",{},h("strong",{},item.name),
-            h("p",{},item.host.agents.feed ? "Continues after disconnect until stopped, revoked or timed out." : "Ends on disconnect."),
+            h("p",{},item.host.agents.feed ? "Continues after disconnect. Stopping Agent loses history. Save results before upgrading." : "Ends on disconnect."),
             h("pre",{},item.prompt)))),
         className:"allocation-review",
         actions:[{label:"Cancel",value:false},{label:"Run "+plan.length+" tasks",value:true,kind:"primary"}]});
       if (!ok || this.destroyed) return;
       const checked=checkPlan(rows,this.slots());
       if (checked.some((item,i)=>item.host!==plan[i].host)) throw Error("Computer session changed. Review again.");
+      this.outcomes.filter.value="all";
       for (const item of plan) this.start(item);
       this.version++;
       this.editor.replaceChildren();
@@ -337,9 +350,15 @@ export class AllocationPanel {
     agents.picker.value=tool;
     agents.launch(false,item.prompt);
     job.panel=agents.sessions.get(tool);
-    if (!job.panel) job.status.textContent="Not started";
+    if (!job.panel) {
+      job.status.textContent="Not started";
+      job.state="rejected";
+      job.closed=true;
+      job.view.disabled=job.stop.disabled=true;
+    }
     if (!host.primary) agents.hide();
-    this.ctx.onActivity?.(item.name+" · dispatched");
+    this.ctx.onActivity?.(item.name+(job.panel ? " · start requested" : " · not started"));
+    return job;
   }
 
   card(item) {
@@ -360,6 +379,8 @@ export class AllocationPanel {
     job.stop=button("Close task",()=>{if(current()) agents.close(tool);this.refresh();});
     job.card=h("article",{class:"allocation-job"},h("div",{class:"allocation-bar"},h("strong",{},item.name),job.status),
       h("p",{},item.prompt),job.result,h("div",{class:"allocation-bar"},job.view,job.stop));
+    job.state="starting";
+    this.outcomes.attach(job);
     this.jobs.unshift(job);
     if (this.jobs.length>60) this.jobs=this.jobs.filter((j,i)=>i<60 || !j.closed);
     return job;
@@ -391,14 +412,24 @@ export class AllocationPanel {
       if (record.closed || panel !== job.panel) job.panel = null;
       job.view.disabled = job.stop.disabled = !job.panel;
       job.stop.textContent = live ? "Stop task" : "Close terminal";
+      if (live) job.closed=false;
       if (!live && !job.closed) {
         job.closed=true;
         this.refresh();
       }
     }
     if (!job) return;
+    if (record) {
+      job.state=record.state;
+      job.code=record.code;
+      job.synced=Number.isSafeInteger(record.position) && record.position>=record.offset;
+      job.trimmed=record.truncated || (text?.length||0)>4000;
+    } else if (status==="Session closed" || status.startsWith("Process exited")) {
+      job.state="unconfirmed";
+    } else if (status!=="Starting…") job.state="running";
     job.status.textContent=status;
     if (text!==undefined) job.result.textContent=text.slice(-4000);
+    this.outcomes.update();
     if (status==="Session closed") {
       job.closed=true;
       job.view.disabled=job.stop.disabled=true;
@@ -411,6 +442,7 @@ export class AllocationPanel {
   onSessionLost() {this.destroy();}
   destroy() {
     this.destroyed=true;
+    this.outcomes.invalidate();
     this.controller?.abort();
     for (const host of this.hosts.values()) if (!host.primary) this.drop(host);
     this.jobs=[];

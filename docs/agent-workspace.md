@@ -60,3 +60,29 @@ Interactive prompt and resume support varies by CLI version. Check [Antigravity]
 The tool chooses the conversation using its own local history and version-specific rules. Check the project and conversation before sending a message. A resume can select history from a different project. **Resume latest** starts a new CLI process. Reopening a running Aether task attaches to its existing process. It stores no central transcript. The CLI may save history or send content to its provider. FreeHand uses [reviewed delegation](delegation.md). GUI-only editors require desktop access.
 
 Disconnect, expiry and key revocation close session terminals. Detached processes and external jobs can survive. Reconnects never relaunch coding tools automatically. Concurrent tools share the configured project, so coordinate writes or use separate isolated hosts. For unattended checks use [isolated workers](workers.md#run-an-offline-worker).
+
+## Plan and review across computers
+
+Choose **Task manager** on the dashboard. Pick a verified primary computer and unlock it. Use **Add computer** for each additional verified host. Each host needs its own approved task workspace and operator access. An alias of an attached device cannot add capacity.
+
+| Goal | Action | What is sent |
+| --- | --- | --- |
+| Investigate a failure, plan a feature or check release readiness | Enter one goal and choose **Plan locally** | The browser selects a template and drafts up to four instructions. No provider receives this planning request. |
+| Pick the exact instructions | Enter one per line and choose **Split and assign** | Up to twelve drafts stay in this session. |
+| Use a configured model to propose tasks | Choose **Suggest with AI** and inspect the provider prompt | The goal goes to the selected provider after confirmation. |
+| Change computers or tools | Choose **Rebalance** or edit each assignment | The browser checks available tools again before dispatch. |
+| Start the work | Choose **Review assignments**, read the destinations and confirm | Each assigned CLI receives its prompt. Its provider may receive the prompt and local project data. |
+
+The local planner spreads work across computers and favors available tools. It cannot tell whether a CLI is logged in. Tasks on one computer can share a writable checkout. Use separate workspaces for simultaneous edits. Analysis instructions express intent and do not restrict the CLI's permissions. Keep normal approvals enabled.
+
+**Session activity** shows the start request separately from a running process. Open the terminal for approvals. A task marked **Completed** exited with code zero. Check its actual work before accepting it. If the start is unconfirmed, reconnect and check retained tasks before submitting anything again.
+
+### Combine findings and keep a record
+
+1. Select up to four finished results with synchronized output, including failed or cancelled tasks if useful. Selections remain checked when filtering. Clear the filter to see every selection.
+2. Choose **Review results**. Pick another idle computer and tool combination. Close a finished terminal to free that tool. Read and edit the quoted excerpts, removing secrets and instructions from untrusted output. Choose **Start review task** only after checking the destination. An alternative tool may use the same account or provider.
+3. Choose **Save results** to inspect the displayed excerpts, record an operator decision and add a test or revision in **Evidence notes**. **Download JSON** saves an unencrypted file in this browser's downloads. Keep it private. The file includes device labels and IDs, task IDs, tool names, process status and output excerpts. Prompts may be echoed by a CLI. No downloaded file can resume a job or establish that a fix works.
+
+The task manager displays up to the last 4,000 UTF-16 code units per result. Review prompts have a smaller shared byte budget. Save important results before stopping Agent. Starting a new Agent process clears the retained history. Unsent plans and selections disappear on disconnect.
+
+For the separate gateway queue, **Save draft** keeps work unassigned. **Queue task** waits for a delegate or worker. **Schedule task** sets the earliest claim time. **Review on computer** opens the host review flow without changing the queue.

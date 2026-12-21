@@ -85,7 +85,7 @@ test("create and delegate a task without any devices", async ({page}) => {
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Title").fill("Review integration failures");
     await dialog.getByLabel("Instructions").fill("Identify affected modules and suggest tests. Do not modify files.");
-    await dialog.getByRole("button",{name:"Create task"}).click();
+    await dialog.getByRole("button",{name:"Save draft"}).click();
     const row = page.locator(".task-row").first();
     await expect(row).toContainText("draft");
     await row.click();
@@ -116,7 +116,7 @@ test("create and delegate a task without any devices", async ({page}) => {
       await page.getByRole("button",{name:"New task"}).click();
       await dialog.getByLabel("Title").fill("Offline isolation fixture");
       await dialog.getByLabel("Execution").selectOption("0");
-      await dialog.getByRole("button",{name:"Create task"}).click();
+      await dialog.getByRole("button",{name:"Queue task"}).click();
       await expect(row).toContainText("queued");
       worker();
       await expect(row).toContainText("completed");
@@ -167,7 +167,7 @@ test("create and delegate a task without any devices", async ({page}) => {
     await dialog.getByLabel("Execution").selectOption({label:"AI analysis · Automatic"});
     const later = new Date(Date.now()+86400000);
     await dialog.getByLabel("Earliest start").fill(new Date(later.getTime()-later.getTimezoneOffset()*60000).toISOString().slice(0,16));
-    await dialog.getByRole("button",{name:"Create task"}).click();
+    await dialog.getByRole("button",{name:"Schedule task"}).click();
     await expect(row.locator(".task-state")).toHaveText("scheduled");
     for (const title of ["Risk assessment","Coverage plan","Independent review"]) {
       await page.getByRole("button",{name:"New task"}).click();
@@ -183,7 +183,7 @@ test("create and delegate a task without any devices", async ({page}) => {
           await dialog.screenshot({path:path.join(root,"docs/images/review-task.png")});
         }
       }
-      await dialog.getByRole("button",{name:"Create task"}).click();
+      await dialog.getByRole("button",{name:"Queue task"}).click();
       await expect(row).toContainText(title);
     }
     await run("auditor");

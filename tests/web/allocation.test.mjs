@@ -22,7 +22,7 @@ test("a completed task exposes Close terminal until detached",async()=>{
   const host={agents:{sessions:new Map([["codex",panel]])}};
   const job={host,id:"job",tool:"codex",stop:{},view:{},status:{}};
   const manager=Object.assign(Object.create(AllocationPanel.prototype),{
-    hosts:new Map([["device",host]]),jobs:[job],refresh(){},
+    hosts:new Map([["device",host]]),jobs:[job],outcomes:{update(){}},refresh(){},
   });
   const entry={shell_id:"job",state:"completed"};
   manager.output("device","codex","completed",undefined,entry);

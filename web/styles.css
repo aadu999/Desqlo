@@ -970,3 +970,15 @@ body.mobile-fullscreen .desktop-stage.fullscreen {
 @media (max-width: 680px) {
   .activation { flex-direction: column; align-items: stretch; gap: 12px; }
 }
+
+/* Host-reported task state remains distinct from human assessment. */
+.outcome-summary, .outcome-choice { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.outcome-summary { padding:12px; background:var(--bg-elev); border-radius:12px; }
+.outcome-summary span { flex:1 1 220px; font-variant-numeric:tabular-nums; }
+.outcome-summary .input { width:auto; max-width:100%; }
+.outcome-summary p { flex-basis:100%; }
+.outcome-choice { cursor:pointer; font-size:13px; }
+.outcome-choice input { accent-color:var(--accent); width:18px; height:18px; }
+.allocation [hidden] { display:none !important; }
+.allocation-job[data-phase="attention"] .allocation-bar strong:last-child { color:var(--warn, #dc903a); }
+.allocation-review textarea { width:100%; resize:vertical; line-height:1.5; }
