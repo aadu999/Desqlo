@@ -236,6 +236,11 @@ impl Database {
                 task_id TEXT UNIQUE NOT NULL REFERENCES model_jobs(task_id) ON DELETE CASCADE,
                 PRIMARY KEY (mission,step)
             );
+            CREATE TABLE IF NOT EXISTS incident_jobs (
+                task_id TEXT PRIMARY KEY REFERENCES model_jobs(task_id) ON DELETE CASCADE,
+                device TEXT NOT NULL, suite TEXT NOT NULL, opened INTEGER NOT NULL,
+                evidence TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS mission_backup (
                 mission TEXT PRIMARY KEY, brief TEXT UNIQUE NOT NULL REFERENCES model_jobs(task_id) ON DELETE CASCADE,
                 backup TEXT NOT NULL, retried TEXT, original TEXT, failed_at INTEGER

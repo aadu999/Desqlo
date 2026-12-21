@@ -14,6 +14,8 @@ use sha2::{Digest, Sha256};
 use sqlx::{Row, sqlite::SqliteRow};
 use uuid::Uuid;
 
+mod incident;
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route(
@@ -24,6 +26,8 @@ pub fn routes() -> Router<AppState> {
             "/api/recoveries",
             get(crate::recovery::list).post(crate::recovery::change),
         )
+        .route("/api/missions/evidence/preview", post(incident::preview))
+        .route("/api/missions/evidence", post(incident::launch))
         .route("/api/missions", post(launch))
         .route("/api/missions/{id}/stop", post(stop_mission))
         .route("/api/tasks", get(board).post(create))
@@ -229,7 +233,7 @@ async fn board(
             SELECT i.task_id FROM job_inputs i JOIN blocked b ON i.source=b.id
             JOIN work_items child ON child.id=i.task_id WHERE child.status='waiting'
          )
-         SELECT w.*,m.role,m.target,s.due,bk.backup,bk.retried,bk.original AS original_worker,
+         SELECT w.*,m.role,m.target,s.due,(SELECT evidence FROM incident_jobs WHERE task_id=w.id) AS local_evidence,bk.backup,bk.retried,bk.original AS original_worker,
          (f.task_id IS NOT NULL AND w.status IN ('completed','failed')) AS rateable, f.useful,(SELECT mission FROM mission_steps WHERE task_id=w.id) AS mission,COALESCE(w.status='waiting' AND s.due>?,0) AS scheduled,
          (m.role IS NOT NULL AND w.status='running' AND w.updated<=?) AS stalled,(SELECT image FROM isolated_jobs WHERE task_id=w.id) AS image,
          (SELECT group_concat(source) FROM job_inputs WHERE task_id=w.id) AS deps,
@@ -253,7 +257,7 @@ async fn board(
         .bind(now/86400-29).bind(now/86400).fetch_all(s.db.pool()).await.map_err(DbError::from)?
         .into_iter().map(|(day,role,claims)|json!({"day":day,"role":role,"claims":claims})).collect::<Vec<_>>();
     Ok(Json(
-        json!({"routing":routing,"risks":risks,"usage":usage,"day":now/86400,"models":models,"runners":runners,"delegates":workers,"tasks":rows.into_iter().map(task).collect::<Vec<_>>()}),
+        json!({"routing":routing,"risks":risks,"usage":usage,"day":now/86400,"models":models,"runners":runners,"delegates":workers,"tasks":rows.into_iter().map(incident::owner_task).collect::<Vec<_>>()}),
     ))
 }
 
@@ -346,6 +350,7 @@ async fn launch(
             .await
             .map_err(DbError::from)?;
     let now = unix_now_secs();
+    incident::unused(&mut tx, &id).await?;
     if let Some(backup) = &plan.backup
         && (plan.analysts.contains(backup) || backup == &plan.reviewer ||
             !backup_allowed(&s, backup) ||
@@ -740,11 +745,13 @@ async fn progress(
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(DbError::from)?;
+    let secret = credential(&headers)?;
+    let result = incident::result(&mut tx, &id, after, input.result, &secret, now).await?;
     let row = sqlx::query(
         "UPDATE work_items SET status=?,result=?,updated=?,revision=revision+1
         WHERE id=? AND revision=? AND status=? AND (SELECT image FROM isolated_jobs WHERE task_id=id) IS ? AND assignee=(SELECT name FROM delegates WHERE secret_hash=? AND expires>?) RETURNING *")
-        .bind(after).bind(input.result).bind(now).bind(&id).bind(input.revision).bind(before).bind(input.image)
-        .bind(credential(&headers)?).bind(now).fetch_optional(&mut *tx).await.map_err(DbError::from)?.ok_or_else(changed)?;
+        .bind(after).bind(result).bind(now).bind(&id).bind(input.revision).bind(before).bind(input.image)
+        .bind(secret).bind(now).fetch_optional(&mut *tx).await.map_err(DbError::from)?.ok_or_else(changed)?;
     if after == "failed" {
         recover_analysis(&s, &mut tx, &id, now)
             .await
@@ -871,6 +878,7 @@ async fn next_model_job(
            SELECT w.id FROM work_items w JOIN model_jobs j ON j.task_id=w.id
            WHERE w.status='waiting' AND NOT EXISTS(SELECT 1 FROM model_schedule WHERE task_id=w.id AND due>?2)
              AND j.role=?3 AND (j.target IS NULL OR j.target=?4)
+             AND (?1 IS NOT NULL OR NOT EXISTS(SELECT 1 FROM incident_jobs WHERE task_id=w.id))
              AND (?1 IS NOT NULL OR NOT EXISTS(SELECT 1 FROM mission_backup WHERE retried=w.id))
              AND NOT EXISTS (SELECT 1 FROM work_items WHERE assignee=?4 AND status='running')
              AND NOT EXISTS (
