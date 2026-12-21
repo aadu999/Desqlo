@@ -1,5 +1,6 @@
 // One viewer WebSocket + one E2EE session, with keepalives and auto-reconnect.
 
+import { UdpDownlink } from "./udp.js";
 import { ViewerHandshake, operatorProof } from "./crypto.js";
 import { Channel, Kind, decodeBinaryEnvelope, decodePacket, encodeBinaryEnvelope, encodePacket } from "./protocol.js";
 
@@ -348,6 +349,8 @@ export class RemoteSession extends EventTarget {
         this.samples.push(ms);
         if (this.samples.length > 24) this.samples.shift();
         this.reportNetwork();
+      } else if (packet.kind === Kind.UDP_OFFER && this.ready) {
+        this.udp?.accept(packet.meta?.sdp);
       } else if (packet.kind === Kind.DIRECT_BARRIER) {
         this.switchDownlink();
       } else if (packet.kind === Kind.AGENT_INVENTORY && this.ready) {
@@ -373,7 +376,8 @@ export class RemoteSession extends EventTarget {
           this.emit("ready");
           this.sendKeepalives();
         }
-        if (direct && this.observer) this.tryDownlink(direct);
+        if (initial && info.udp === true && !this.directDisabled) this.tryUdp();
+        else if (!this.udp && direct && this.observer) this.tryDownlink(direct);
       }
       return;
     }
@@ -384,12 +388,29 @@ export class RemoteSession extends EventTarget {
     this.measureTraffic();
     const sorted = [...this.samples].sort((a,b) => a-b);
     this.emit("latency", {
-      route: this.switched ? "Direct ↓" : "Relay",
+      route: this.switched ? (this.udp ? "Direct UDP" : "Direct ↓") : "Relay",
       ms: this.samples.at(-1),
       p95: sorted[Math.ceil(sorted.length * .95) - 1],
       count: sorted.length, queued: this.bufferedAmount,
       rates: this.rates, recoveries: this.recoveries, recoveryMs: this.recoveryMs,
     });
+  }
+
+  tryUdp() {
+    if (!globalThis.RTCPeerConnection || this.udp || this.direct || !this.ready) return;
+    try {
+      const peer = new UdpDownlink(
+        sdp => this.udp === peer && this.send(Channel.Control, Kind.UDP_ANSWER, {sdp}),
+        bytes => { if (this.udp === peer && this.switched) this.onEnvelope(bytes); },
+        () => {
+          if (this.udp !== peer) return;
+          this.udp = null;
+          if (this.switched) this.relayFallback();
+        },
+      );
+      this.udp = peer;
+      if (!this.send(Channel.Control, Kind.UDP_REQUEST)) peer.close();
+    } catch { this.udp?.close(); }
   }
 
   tryDownlink({url, ticket}) {
@@ -420,13 +441,16 @@ export class RemoteSession extends EventTarget {
   }
 
   switchDownlink() {
-    if (!this.direct || this.direct.readyState !== WebSocket.OPEN || this.switched) {
+    if ((!this.udp && (!this.direct || this.direct.readyState !== WebSocket.OPEN)) || this.switched) {
       this.relayFallback();
       return;
     }
     clearTimeout(this.directTimer);
     this.switched = true;
-    this.direct.send("ready");
+    if (this.udp) {
+      this.udp.fenced = true;
+      this.udp.activate();
+    } else this.direct.send("ready");
     this.probes.clear();
     this.samples = [];
     this.reportNetwork();
@@ -503,6 +527,9 @@ export class RemoteSession extends EventTarget {
 
   cleanupSocket() {
     clearTimeout(this.directTimer);
+    const peer = this.udp;
+    this.udp = null;
+    peer?.close();
     const direct = this.direct;
     this.direct = null;
     this.switched = false;

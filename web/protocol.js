@@ -61,6 +61,9 @@ export const Kind = Object.freeze({
   DIRECT_HEARTBEAT: 8,
   OPERATOR_PROOF: 9,
   AGENT_INVENTORY: 10,
+  UDP_REQUEST: 200,
+  UDP_OFFER: 201,
+  UDP_ANSWER: 202,
   // Semantic (6)
   SEMANTIC_SNAPSHOT: 1,
   SEMANTIC_DELTA: 2,
