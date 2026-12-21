@@ -1,0 +1,296 @@
+{
+  "now": 1800000000,
+  "opened": 1799999855,
+  "created": 1799999910,
+  "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "baseline": {
+    "device": "pi-a",
+    "received_at": 1799999852,
+    "run": {
+      "suite": "E",
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "finished_at": 1799999850,
+      "passed": 9,
+      "failed": 1,
+      "skipped": 0
+    }
+  },
+  "comparison": {
+    "device": "pi-b",
+    "received_at": 1799999835,
+    "run": {
+      "suite": "E",
+      "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "finished_at": 1799999830,
+      "passed": 10,
+      "failed": 0,
+      "skipped": 0
+    }
+  },
+  "cases": [
+    {
+      "name": "matched",
+      "online": true,
+      "reports": [
+        {
+          "device": "pi-a",
+          "received_at": 1799999982,
+          "run": {
+            "suite": "E",
+            "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "finished_at": 1799999980,
+            "passed": 10,
+            "failed": 0,
+            "skipped": 0
+          }
+        }
+      ],
+      "outcome": "matched"
+    },
+    {
+      "name": "duplicate",
+      "online": true,
+      "reports": [
+        {
+          "device": "pi-a",
+          "received_at": 1799999852,
+          "run": {
+            "suite": "E",
+            "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "finished_at": 1799999850,
+            "passed": 9,
+            "failed": 1,
+            "skipped": 0
+          }
+        },
+        {
+          "device": "pi-a",
+          "received_at": 1799999852,
+          "run": {
+            "suite": "E",
+            "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "finished_at": 1799999850,
+            "passed": 9,
+            "failed": 1,
+            "skipped": 0
+          }
+        }
+      ],
+      "outcome": "inconclusive"
+    },
+    {
+      "name": "stale",
+      "online": true,
+      "reports": [
+        {
+          "device": "pi-a",
+          "received_at": 1799999882,
+          "run": {
+            "suite": "E",
+            "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "finished_at": 1799999880,
+            "passed": 10,
+            "failed": 0,
+            "skipped": 0
+          }
+        }
+      ],
+      "outcome": "inconclusive"
+    },
+    {
+      "name": "wrong_revision",
+      "online": true,
+      "reports": [
+        {
+          "device": "pi-a",
+          "received_at": 1799999982,
+          "run": {
+            "suite": "E",
+            "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "finished_at": 1799999980,
+            "passed": 10,
+            "failed": 0,
+            "skipped": 0
+          }
+        }
+      ],
+      "outcome": "mismatch"
+    },
+    {
+      "name": "wrong_host",
+      "online": true,
+      "reports": [
+        {
+          "device": "pi-b",
+          "received_at": 1799999982,
+          "run": {
+            "suite": "E",
+            "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "finished_at": 1799999980,
+            "passed": 10,
+            "failed": 0,
+            "skipped": 0
+          }
+        }
+      ],
+      "outcome": "inconclusive"
+    },
+    {
+      "name": "wrong_suite",
+      "online": true,
+      "reports": [
+        {
+          "device": "pi-a",
+          "received_at": 1799999982,
+          "run": {
+            "suite": "F",
+            "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "finished_at": 1799999980,
+            "passed": 10,
+            "failed": 0,
+            "skipped": 0
+          }
+        }
+      ],
+      "outcome": "inconclusive"
+    },
+    {
+      "name": "incomplete",
+      "online": true,
+      "reports": [
+        {
+          "device": "pi-a",
+          "received_at": 1799999982,
+          "run": {
+            "suite": "E",
+            "revision": null,
+            "finished_at": 1799999980,
+            "passed": 10,
+            "failed": 0,
+            "skipped": 0
+          }
+        }
+      ],
+      "outcome": "inconclusive"
+    },
+    {
+      "name": "skipped",
+      "online": true,
+      "reports": [
+        {
+          "device": "pi-a",
+          "received_at": 1799999982,
+          "run": {
+            "suite": "E",
+            "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "finished_at": 1799999980,
+            "passed": 9,
+            "failed": 0,
+            "skipped": 1
+          }
+        }
+      ],
+      "outcome": "mismatch"
+    },
+    {
+      "name": "wrong_count",
+      "online": true,
+      "reports": [
+        {
+          "device": "pi-a",
+          "received_at": 1799999982,
+          "run": {
+            "suite": "E",
+            "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "finished_at": 1799999980,
+            "passed": 9,
+            "failed": 0,
+            "skipped": 0
+          }
+        }
+      ],
+      "outcome": "mismatch"
+    },
+    {
+      "name": "future",
+      "online": true,
+      "reports": [
+        {
+          "device": "pi-a",
+          "received_at": 1799999982,
+          "run": {
+            "suite": "E",
+            "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "finished_at": 1800000030,
+            "passed": 10,
+            "failed": 0,
+            "skipped": 0
+          }
+        }
+      ],
+      "outcome": "inconclusive"
+    },
+    {
+      "name": "future_at_receipt",
+      "online": true,
+      "reports": [
+        {
+          "device": "pi-a",
+          "received_at": 1799999970,
+          "run": {
+            "suite": "E",
+            "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "finished_at": 1799999980,
+            "passed": 10,
+            "failed": 0,
+            "skipped": 0
+          }
+        }
+      ],
+      "outcome": "inconclusive"
+    },
+    {
+      "name": "ambiguous",
+      "online": true,
+      "reports": [
+        {
+          "device": "pi-a",
+          "received_at": 1799999982,
+          "run": {
+            "suite": "E",
+            "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "finished_at": 1799999980,
+            "passed": 10,
+            "failed": 0,
+            "skipped": 0
+          }
+        },
+        {
+          "device": "pi-a",
+          "received_at": 1799999982,
+          "run": {
+            "suite": "E",
+            "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "finished_at": 1799999980,
+            "passed": 10,
+            "failed": 0,
+            "skipped": 0
+          }
+        }
+      ],
+      "outcome": "inconclusive"
+    },
+    {
+      "name": "offline",
+      "online": false,
+      "reports": [],
+      "outcome": "inconclusive"
+    },
+    {
+      "name": "evicted",
+      "online": true,
+      "reports": [],
+      "outcome": "inconclusive"
+    }
+  ]
+}
