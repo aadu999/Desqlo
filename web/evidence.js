@@ -46,10 +46,15 @@ export function finding(t) {
   } catch { return null; }
 }
 
+export function reviewStatus(task) {
+  if (task.evidence && task.role==="review" && finding(task)) return "reviewed";
+  return task.status;
+}
+
 function step(t) {
   const result=finding(t);
   const review=t.role==="review";
-  const status=t.blocked?"Blocked by a failed input":t.stalled?"Stalled":t.status;
+  const status=t.blocked?"Blocked by a failed input":t.stalled?"Stalled":reviewStatus(t);
   const item=h("article",{class:"evidence-step"},
     h("strong",{},t.title+" · "+(t.target||t.assignee)),hint(status));
   if (!result) {
@@ -57,10 +62,12 @@ function step(t) {
     if (["completed","failed"].includes(t.status)) item.append(hint("No valid finding. Continue with the manual check."));
     return item;
   }
-  if (review) item.append(h("strong",{class:"evidence-verdict"},verdict[result.verdict]),
-    result.verdict==="supported" && hint("The reviewer supports only the proposed check. Verify every claim against the reports."),
-    h("p",{},result.reason));
-  else item.append(hint("Analyst hypothesis · unverified"),h("p",{},result.hypothesis),
+  if (review) {
+    item.append(h("strong",{class:"evidence-verdict"},verdict[result.verdict]));
+    if (result.verdict==="supported")
+      item.append(hint("The reviewer supports only the proposed check. Verify every claim against the reports."));
+    item.append(h("p",{},result.reason));
+  } else item.append(hint("Analyst hypothesis · unverified"),h("p",{},result.hypothesis),
     h("b",{},"Missing evidence"),h("p",{},result.missing_evidence));
   item.append(h("small",{},"Sources · "+result.evidence_refs.join(", ")));
   if (!review || result.verdict==="supported")

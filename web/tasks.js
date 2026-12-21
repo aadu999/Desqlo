@@ -1,4 +1,4 @@
-import { evidenceOutput } from "./evidence.js";
+import { evidenceOutput, reviewStatus } from "./evidence.js";
 import { supervisor, permitted } from "./supervision.js";
 import { missionPicker, workflows, ratingLabel } from "./mission.js";
 import { api } from "./api.js";
@@ -20,7 +20,7 @@ export function taskBoard(stepUp, devices = () => [], reviewHostTask) {
     if (t.stalled) return "stalled";
     if (t.scheduled) return "scheduled";
     if (!t.evidence && t.role === "review" && t.status === "completed") return "approved";
-    return t.status;
+    return reviewStatus(t);
   };
   const headline = t => [state(t), t.role, assignment(t), t.not_before && "Earliest start " + new Date(t.not_before*1000).toLocaleString(), new Date(t.updated*1000).toLocaleString()].filter(Boolean).join(" · ");
   let delegates = [], previous, generation = 0;

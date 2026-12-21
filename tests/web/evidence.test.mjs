@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {estimateReview,workersFor,finding,incidentSteps,reportLines} from "../../web/evidence.js";
+import {estimateReview,workersFor,finding,incidentSteps,reportLines,reviewStatus} from "../../web/evidence.js";
 
 const reports=[{ref:"R1"},{ref:"R2"}];
 const key={device:"A",suite:"integration",opened:123};
@@ -53,4 +53,13 @@ test("show all frozen reports, including contrary host results outside AI refere
     {ref:"R1",host:"H1",build:"B1",passed:9,failed:1,skipped:0},
     {ref:"R2",host:"H2",build:"B1",passed:10,failed:0,skipped:0}
   ]}),["R1 H1/B1 · 9 passed · 1 failed · 0 skipped","R2 H2/B1 · 10 passed · 0 failed · 0 skipped"]);
+});
+
+test("a negative reviewer decision is reviewed while a worker error stays failed",()=>{
+  for(const verdict of ["insufficient","reject"]){
+    const result=JSON.stringify({...supported,verdict});
+    assert.equal(reviewStatus({...task,status:"failed",result}),"reviewed");
+    assert.equal(reviewStatus({...task,evidence:null,status:"failed",result}),"failed");
+  }
+  assert.equal(reviewStatus({...task,status:"failed",result:"Request failed"}),"failed");
 });
