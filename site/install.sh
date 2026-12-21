@@ -164,7 +164,8 @@ bootstrap(){
     archive=desqlo-$version-$target.tar.gz
     fetch "$archive" "$base" "$checksum"
     mkdir "$tmp/app"
-    tar -xzf "$tmp/$archive" -C "$tmp/app"
+    # The 0.5.0 Linux bundle installer copies this retired helper if present.
+    tar -xzf "$tmp/$archive" --exclude='*/desqlo-tailnet.sh' -C "$tmp/app"
     if [ "$os" = Linux ] && [ "$desktop" = yes ]; then
       case "$target" in
         *24.04*) set -- libgtk-3-0t64 libpipewire-0.3-0t64 wl-clipboard ;;
@@ -179,14 +180,19 @@ bootstrap(){
     fi
     set -- --local
     if [ "$mode" = 1 ]; then
-      printf 'Access [1 local, 2 Cloudflare Quick, 3 existing named tunnel, 4 private Tailscale]: '; read -r access
+      printf 'Access [1 local, 2 Cloudflare Quick, 3 existing named tunnel, 4 Direct HTTPS]: '; read -r access
+      if [ "$access" = 4 ] && ! grep -qx '# direct-https-v1' "$tmp/app/install.sh"; then
+        printf 'Direct HTTPS needs a newer release. Enter 1 for local setup or press Enter to cancel: '
+        read -r access
+        [ "$access" = 1 ] || return 0
+      fi
       case "$access" in
         1|'') ;;
         2) connector; set -- --quick ;;
         3) printf 'DNS hostname: '; read -r host; printf 'Tunnel UUID: '; read -r uuid
            printf '%s\n' "$uuid" | grep -Eq '^[a-fA-F0-9-]{36}$' && [ -f "$HOME/.cloudflared/$uuid.json" ] || fail "Local tunnel credentials missing."
            connector; set -- --named "$host" "$uuid" ;;
-        4) set -- --tailscale ;;
+        4) set -- --direct-https ;;
         *) fail "Invalid selection." ;;
       esac
     fi
@@ -221,15 +227,11 @@ bootstrap(){
       printf '%s\n%s\n' "$first" "$second" | "$ui" --bootstrap "$name"
       unset first second
       case "$1" in
-        --tailscale) echo "Sign in to the Tailscale CLI separately. In Server, open Tailscale and check the network before sharing privately." ;;
+        --direct-https) echo "In Server, open Direct HTTPS and configure your address before sharing." ;;
         --named|--quick) echo "In Server, open Cloudflare and confirm Start tunnel." ;;
       esac
       if [ "$install_mode" = 6 ]; then
-        if [ "$1" = --tailscale ]; then
-          echo "Choose Share this PC for a private desktop, or Start gateway for the dashboard only."
-        else
-          echo "Open Server → This computer to start sharing. Other computers can connect in a browser."
-        fi
+        echo "Open Server → This computer to start sharing. Other computers can connect in a browser."
       else
         echo "This release uses the Agent window for sharing. Choose View only or pair a browser."
       fi

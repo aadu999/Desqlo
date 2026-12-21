@@ -11,6 +11,7 @@ menu=$share/applications
 full=yes
 desktop=yes
 # integrated-host-v1
+# direct-https-v1
 agent_ui=yes
 case "$1" in
   1) ;; 2) full=no ;; 3) desktop=no ;; 4) full=no desktop=no ;;
@@ -61,7 +62,6 @@ if [ -d "Desqlo Agent.app" ]; then
 else
   if [ "$full" = yes ]; then
     put "$bin/desqlo-server" bin/desqlo-server
-    if [ -f bin/desqlo-tailnet.sh ]; then put "$bin/desqlo-tailnet.sh" bin/desqlo-tailnet.sh; fi
   fi
   if [ "$desktop" = no ]; then
     put "$bin/desqlo-agent-headless" bin/desqlo-agent-headless

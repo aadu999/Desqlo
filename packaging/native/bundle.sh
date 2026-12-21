@@ -50,7 +50,6 @@ PLIST
      codesign --verify --deep --strict "$b"
    done ;;
  linux-*)
-   cp scripts/desqlo-tailnet.sh "$root/bin/"
    cp "$src/desqlo-server" "$src/desqlo-agent-headless" "$root/bin/"
    case "$platform" in
     *ubuntu*)

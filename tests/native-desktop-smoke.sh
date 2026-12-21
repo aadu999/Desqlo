@@ -27,7 +27,8 @@ if [ "$(uname)" = Darwin ]; then
   agent="$HOME/Applications/Desqlo Agent.app/Contents/Resources/bin/desqlo-agent"
 else
   b=$HOME/.local/bin
-  test -x "$b/desqlo-tailnet.sh"
+  test ! -e "$b/desqlo-tailnet.sh"
+  test ! -e bin/desqlo-tailnet.sh
   s=$b/desqlo-server-setup
   a=$b/desqlo-agent-setup
   agent=$b/desqlo-agent
