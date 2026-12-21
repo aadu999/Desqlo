@@ -1,3 +1,4 @@
+import { evidenceOutput } from "./evidence.js";
 import { supervisor, permitted } from "./supervision.js";
 import { missionPicker, workflows, ratingLabel } from "./mission.js";
 import { api } from "./api.js";
@@ -18,12 +19,21 @@ export function taskBoard(stepUp, devices = () => [], reviewHostTask) {
     if (t.status === "waiting" && t.blocked) return "blocked";
     if (t.stalled) return "stalled";
     if (t.scheduled) return "scheduled";
-    if (t.role === "review" && t.status === "completed") return "approved";
+    if (!t.evidence && t.role === "review" && t.status === "completed") return "approved";
     return t.status;
   };
   const headline = t => [state(t), t.role, assignment(t), t.not_before && "Earliest start " + new Date(t.not_before*1000).toLocaleString(), new Date(t.updated*1000).toLocaleString()].filter(Boolean).join(" · ");
   let delegates = [], previous, generation = 0;
-  let waiting = false;
+  let waiting = false, snapshot=null;
+  const events=new EventTarget();
+  function observe(listener,signal){
+    events.addEventListener("inventory",()=>listener(snapshot),{signal});
+    listener(snapshot);
+  }
+  function publish(data){
+    snapshot=data;
+    events.dispatchEvent(new Event("inventory"));
+  }
   async function refresh(force = false) {
     if (waiting && !force) return;
     waiting = true;
@@ -35,6 +45,7 @@ export function taskBoard(stepUp, devices = () => [], reviewHostTask) {
       runners = data.runners || [];
       models = permitted(data.models || [],data.routing);
       const tasks = inventory = data.tasks;
+      publish(data);
       const key = JSON.stringify(data);
       if (key === previous) return;
       previous = key;
@@ -60,7 +71,12 @@ export function taskBoard(stepUp, devices = () => [], reviewHostTask) {
           if (source) li.textContent = source.title + " · " + state(source);
         });
         openTask.querySelector(".task-meta").textContent = headline(current);
-        openTask.querySelector(".task-output").textContent = current.result;
+        const output=openTask.querySelector(".task-output");
+        if (!current.evidence) output.textContent=current.result;
+        else if(output.dataset.revision!==String(current.revision)){
+          output.replaceChildren(evidenceOutput(current));
+          output.dataset.revision=String(current.revision);
+        }
         const retry = openTask.querySelector("[data-requeue]");
         if (retry) retry.classList.toggle("hidden",!current.stalled);
         if (openTask.dataset.revision !== String(current.revision)) {
@@ -72,6 +88,13 @@ export function taskBoard(stepUp, devices = () => [], reviewHostTask) {
       if (name) Array.from(list.children).find(row => row.dataset.task === name)?.focus({ preventScroll:true });
     } catch {
       if (request !== generation || !root.isConnected) return;
+      const stale=document.querySelector("dialog.task-dialog[data-id] .evidence-output");
+      if(stale){
+        const output=stale.closest(".task-output");
+        output.replaceChildren("Evidence unavailable until task refresh.");
+        delete output.dataset.revision;
+      }
+      publish(null);
       previous = null;
       delegates = [];
       runners = [];
@@ -215,12 +238,12 @@ export function taskBoard(stepUp, devices = () => [], reviewHostTask) {
       h("h2", {id:"task-heading"}, t ? t.title : plan ? "Review mission" : "New task"),
       plan && guidance,
       t ? [h("div",{class:"muted task-meta","aria-live":"polite"},headline(t)),
-        h("p",{},t.instructions), t.depends_on?.length > 0 && h("div",{},h("strong",{},"Inputs"),
+        !t.evidence && h("p",{},t.instructions), t.depends_on?.length > 0 && h("div",{},h("strong",{},"Inputs"),
           h("ul",{},t.depends_on.map(id=>{
             const source=inventory.find(i=>i.id===id);
             return h("li",{dataset:{source:id}},source ? source.title+" · "+state(source) : "Retained reference "+id);
           }))),
-        h("p",{class:"task-output","aria-live":"polite"},t.result)]
+        h(t.evidence?"div":"p",{class:"task-output","aria-live":"polite",dataset:{revision:t.revision}},t.evidence?evidenceOutput(t):t.result)]
         : [field("Title",title),field("Instructions",instructions)],
       feedback,
       advice && h("small",{class:"muted"},"Review before sharing. Edit the suggestion to fit within 4000 bytes."),
@@ -313,5 +336,5 @@ export function taskBoard(stepUp, devices = () => [], reviewHostTask) {
       }
     }
   }
-  return { root, create, refresh, investigate, view:open, inventory:()=>inventory, fromAdvice:(text,plan)=>open(null,null,null,text,plan) };
+  return { root, create, observe, refresh, investigate, view:open, inventory:()=>inventory, fromAdvice:(text,plan)=>open(null,null,null,text,plan) };
 }

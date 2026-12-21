@@ -1022,3 +1022,24 @@ body.mobile-fullscreen .desktop-stage.fullscreen {
 .bench-comparison [data-state="next"] { background:var(--accent); color:var(--bg); font-weight:650; }
 .bench-comparison small, .bench-comparison code { display:block; margin-top:6px; }
 .incident-panel .bench-comparison p { font-size:13px; margin:10px 0; }
+
+/* Incident reviews have no control or recovery authority. */
+.evidence-review:empty,.evidence-review :empty:is(small,div) {display:none}
+.evidence-review,.evidence-plan,.evidence-step,.evidence-review > div,.evidence-history section,.evidence-output {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:10px; overflow-wrap:anywhere;
+}
+.evidence-review {border:1px solid var(--border);border-radius:14px;padding:14px;}
+.evidence-review > strong,.evidence-sources summary {color:var(--accent)}
+.evidence-review small,.evidence-output small {line-height:1.5}
+.evidence-plan output,.evidence-verdict {font-weight:650;color:#a8caff}
+.evidence-step,.evidence-sources > div {border-top:1px solid var(--border);padding-top:10px}
+.evidence-step {gap:5px}
+.evidence-step p {margin:0 0 6px}
+.evidence-sources summary {cursor:pointer;padding-block:10px;min-height:42px}
+.evidence-sources > div {display:grid;gap:6px;margin-bottom:10px}
+.evidence-packet,.evidence-sources code {
+  font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere;
+  background:var(--term-bg);padding:10px;border-radius:8px;margin:0;
+}
+.evidence-packet {max-height:13rem;overflow:auto}
+.evidence-review select {max-width:100%}

@@ -1,3 +1,4 @@
+import { reviewPanel } from "./evidence.js";
 import { identity, resolveIncident, incidentView, latest, freshness, evidence } from "./incident.js";
 import { api } from "./api.js";
 import { h, toast } from "./ui.js";
@@ -41,7 +42,14 @@ export async function recoveryLog(stepUp,tasks,incident=null) {
   }
   // Native close events are queued. Release ownership before navigation can
   // reload this entry, and never clear a newer dialog's resume state.
+  const ai=h("section",{class:"evidence-review","aria-label":"AI evidence review"});
+  let review;
+  function clearReview(){
+    review?.abort();
+    ai.replaceChildren();
+  }
   function release(){
+    clearReview();
     scope.abort();
     if (resumeOwner===scope) {
       resumeOwner=null;
@@ -63,12 +71,13 @@ export async function recoveryLog(stepUp,tasks,incident=null) {
   const snapshot=h("div",{class:"incident-snapshot"});
   const reload=h("button",{class:"btn btn-sm",onclick:()=>refresh()},"Refresh evidence");
   if (key) heading.insertBefore(reload,close);
-  dialog.append(h("div",{class:"task-form"},heading,status,snapshot,action,search,list));
+  dialog.append(h("div",{class:"task-form"},heading,status,snapshot,ai,action,search,list));
   document.body.append(dialog);
   dialog.showModal();
   let cases=[],busy=false,connection=0;
   function disconnected(){
     connection++;
+    clearReview();
     action.inert=list.inert=true;
     status.textContent="Connection lost. Evidence unavailable until refresh.";
     snapshot.replaceChildren();
@@ -173,18 +182,21 @@ export async function recoveryLog(stepUp,tasks,incident=null) {
     const oldTask=oldForm?.querySelector("select").value;
     const previous=incident && latest(incident.device,incident.alert.failed).first?.report_id;
     const generation=connection;
+    clearReview();
     loading=reload.disabled=true;
     action.inert=list.inert=true;
     status.textContent="Refreshing evidence…";
     try {
       const [records,devices]=await Promise.all([api.recoveries(),key?api.devices():[]]);
-      if (!dialog.open || generation!==connection) return;
+      if (scope.signal.aborted || !dialog.open || generation!==connection) return;
       if (key) {
         const next=resolveIncident(devices,key);
         if (!next) throw Error("Incident unavailable. Check the full Recovery log for retained records.");
         incident={...next,recurring:incident.recurring};
         const matched=matchingCases(records,"",incident).some(r=>r.opened===incident.opened && corroborated(r));
         snapshot.replaceChildren(incidentView(incident,devices,matched));
+        review=new AbortController();
+        reviewPanel(ai,incident,tasks,stepUp,review.signal);
       }
       cases=records;
       prepare();
