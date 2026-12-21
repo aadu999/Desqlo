@@ -74,7 +74,7 @@ test("the desktop access menu offers Direct HTTPS only for capable packages and 
   const menu = installer.slice(installer.indexOf('set -- --local'), installer.indexOf('sh "$tmp/app/install.sh"'));
   for (const [input, expected, archive] of [
     ["", "--local 6", "current"], ["1", "--local 6", "current"],
-    ["4", "--direct-https 6", "current"], ["4\n1", "--local 1", "legacy"],
+    ["5", "--anywhere 6", "current"], ["4", "--direct-https 6", "current"], ["4\n1", "--local 1", "legacy"],
   ]) {
     const result = spawnSync("sh", ["-ec", `
       mode=1

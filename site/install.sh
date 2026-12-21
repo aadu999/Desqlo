@@ -180,7 +180,12 @@ bootstrap(){
     fi
     set -- --local
     if [ "$mode" = 1 ]; then
-      printf 'Access [1 local, 2 Cloudflare Quick, 3 existing named tunnel, 4 Direct HTTPS]: '; read -r access
+      if grep -qx '# anywhere-v1' "$tmp/app/install.sh"; then
+        printf 'Access [Enter local, 5 Anywhere with relay file, 2 Quick tunnel, 3 named tunnel, 4 Direct HTTPS]: '
+      else
+        printf 'Access [Enter local, 2 Cloudflare Quick, 3 existing named tunnel, 4 Direct HTTPS]: '
+      fi
+      read -r access
       if [ "$access" = 4 ] && ! grep -qx '# direct-https-v1' "$tmp/app/install.sh"; then
         printf 'Direct HTTPS needs a newer release. Enter 1 for local setup or press Enter to cancel: '
         read -r access
@@ -193,6 +198,8 @@ bootstrap(){
            printf '%s\n' "$uuid" | grep -Eq '^[a-fA-F0-9-]{36}$' && [ -f "$HOME/.cloudflared/$uuid.json" ] || fail "Local tunnel credentials missing."
            connector; set -- --named "$host" "$uuid" ;;
         4) set -- --direct-https ;;
+        5) grep -qx '# anywhere-v1' "$tmp/app/install.sh" || fail "Anywhere requires an updated Server package."
+           set -- --anywhere ;;
         *) fail "Invalid selection." ;;
       esac
     fi
@@ -227,12 +234,13 @@ bootstrap(){
       printf '%s\n%s\n' "$first" "$second" | "$ui" --bootstrap "$name"
       unset first second
       case "$1" in
+        --anywhere) echo "Choose the private anywhere.json file in Server, then Share this PC." ;;
         --direct-https) echo "In Server, open Direct HTTPS and configure your address before sharing." ;;
         --named|--quick) echo "In Server, open Cloudflare and confirm Start tunnel." ;;
       esac
-      if [ "$install_mode" = 6 ]; then
+      if [ "$install_mode" = 6 ] && [ "$1" = --local ]; then
         echo "Open Server → This computer to start sharing. Other computers can connect in a browser."
-      else
+      elif [ "$install_mode" != 6 ]; then
         echo "This release uses the Agent window for sharing. Choose View only or pair a browser."
       fi
       nohup "$ui" "$@" </dev/null >/dev/null 2>&1 &

@@ -183,7 +183,7 @@ function connectionGuide() {
   const remote = location.protocol === "https:";
   const destination = remote
     ? h("code", {class:"gateway-address"}, location.origin)
-    : h("span", {}, "Local only. For access from another device, set up Direct HTTPS in Server or use an existing HTTPS gateway.");
+    : h("span", {}, "Local only. For remote access, choose Server → Anywhere and import your private relay setup file once. Direct HTTPS is also available.");
   const step = (name, ...text) => h("li", {}, h("strong", {}, name), h("p", {}, ...text));
   return modal({
     title: "Connect computers",

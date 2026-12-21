@@ -101,10 +101,22 @@ def check(binary_dir, work, browser):
             enrollment = sp.check_output([*cmd, "enroll","--server",f"http://{IP}:{local}",
                                           "--token-stdin","--name","fixture"], input=ticket, **opts)
             fp = re.search(rb"(?:[0-9a-f]{2}:){31}[0-9a-f]{2}",enrollment).group().decode()
-            start([*cmd, "run", "--headless"])
+            fixture = start([*cmd, "run", "--headless"])
             script = Path(__file__).resolve().parent / "e2e/anywhere.mjs"
-            sp.run(["node",script,HOST,str(public),cert,fp],check=True, timeout=80,
-                   env={**os.environ, "DESQLO_TEST_PASSWORD":password})
+            viewer = sp.Popen(["node", script, HOST, str(public), cert, fp, work],
+                              env={**os.environ, "DESQLO_TEST_PASSWORD": password})
+            cleanup.callback(stop, viewer)
+            deadline = time.monotonic() + 75
+            while not (work / "connected").exists():
+                assert viewer.poll() is None and time.monotonic() < deadline
+                time.sleep(.2)
+            stop(edge)
+            assert edge.returncode == 0
+            edge = start(relay)
+            wait_for_gateway()
+            (work / "restored").touch()
+            assert viewer.wait(timeout=60) == 0
+            stop(fixture)
         stop(gateway)
         assert gateway.returncode == 0
 

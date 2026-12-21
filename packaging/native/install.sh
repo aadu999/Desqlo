@@ -12,6 +12,7 @@ full=yes
 desktop=yes
 # integrated-host-v1
 # direct-https-v1
+# anywhere-v1
 agent_ui=yes
 case "$1" in
   1) ;; 2) full=no ;; 3) desktop=no ;; 4) full=no desktop=no ;;

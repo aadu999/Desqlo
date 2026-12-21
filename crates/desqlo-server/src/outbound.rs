@@ -24,16 +24,18 @@ const MAX_CONNECTIONS: usize = 96;
 
 struct Status {
     count: usize,
+    empty_since: Option<Instant>,
     ready: Option<oneshot::Sender<()>>,
 }
 
-// A socket stays connected while handed off from the idle pool to a browser.
+// Only authenticated standby sockets have a heartbeat. An assigned stream
+// can remain half-open after a network change and must not keep the QR active.
 struct Connected(Arc<Mutex<Status>>);
 impl Connected {
     fn new(status: &Arc<Mutex<Status>>) -> Self {
         let mut s = status.lock().unwrap();
         s.count += 1;
-        if s.count == 1 {
+        if s.count == 1 && s.empty_since.take().is_none() {
             println!("desqlo-relay connected");
             if let Some(ready) = s.ready.take() {
                 let _ = ready.send(());
@@ -48,7 +50,7 @@ impl Drop for Connected {
         let mut s = self.0.lock().unwrap();
         s.count -= 1;
         if s.count == 0 {
-            println!("desqlo-relay reconnecting");
+            s.empty_since = Some(Instant::now());
         }
     }
 }
@@ -80,14 +82,14 @@ impl Dialer {
         Ok(tls)
     }
 
-    async fn standby(self: Arc<Self>) -> (TlsStream<TcpStream>, Connected) {
+    async fn standby(self: Arc<Self>) -> TlsStream<TcpStream> {
         let mut delay = 500;
         loop {
             let start = Instant::now();
             if let Ok(Ok(mut stream)) = timeout(Duration::from_secs(10), self.login()).await {
-                let connected = Connected::new(&self.status);
+                let _connected = Connected::new(&self.status);
                 if wait_for_browser(&mut stream).await.is_ok() {
-                    return (stream, connected);
+                    return stream;
                 }
                 if start.elapsed() >= Duration::from_secs(30) {
                     delay = 500;
@@ -147,22 +149,31 @@ pub async fn run(
         token,
         status: Arc::new(Mutex::new(Status {
             count: 0,
+            empty_since: None,
             ready: Some(ready),
         })),
     });
     // Dropping either JoinSet cancels all its tasks and closes their sockets.
     let mut idle = JoinSet::new();
     let mut active = JoinSet::new();
+    let mut monitor = tokio::time::interval(Duration::from_millis(500));
     println!("desqlo-relay reconnecting");
     loop {
         while idle.len() < STANDBY && idle.len() + active.len() < MAX_CONNECTIONS {
             idle.spawn(dialer.clone().standby());
         }
         tokio::select! {
+            _=monitor.tick()=>{
+                // A browser can consume the entire standby pool briefly while loading assets.
+                let mut status=dialer.status.lock().unwrap();
+                if status.empty_since.is_some_and(|at| at.elapsed()>=Duration::from_secs(2)) {
+                    status.empty_since=None;
+                    println!("desqlo-relay reconnecting");
+                }
+            }
             Some(assigned)=idle.join_next()=>{
-                let (stream, connected)=assigned.map_err(io::Error::other)?;
+                let stream=assigned.map_err(io::Error::other)?;
                 active.spawn(async move {
-                    let _guard=connected;
                     let _=forward(stream,local).await;
                 });
             }
@@ -206,6 +217,7 @@ mod tests {
         let (tx, mut rx) = oneshot::channel();
         let status = Arc::new(Mutex::new(Status {
             count: 0,
+            empty_since: None,
             ready: Some(tx),
         }));
         assert!(rx.try_recv().is_err());

@@ -133,6 +133,12 @@ jobs:
       - name: Test desktop installation, upgrade and native navigation
         if: matrix.rust_target == ''
         run: |
+          check=$(mktemp -d)
+          tar -xzf dist/*.tar.gz -C "$check"
+          sh -n "$check/setup-relay.sh"
+          printf 'n\n' | sh "$check/setup-relay.sh" desk.example.org
+          sed "s|/usr/local/lib/desqlo-relay/desqlo-server|$check/bin/desqlo-server|" "$check/desqlo-relay.service" > "$check/fixture.service"
+          systemd-analyze verify "$check/fixture.service"
           sh tests/native-desktop-smoke.sh dist/*.tar.gz
           xvfb-run -a sh tests/native-navigation.sh dist/*.tar.gz
       - name: Inspect packages

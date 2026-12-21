@@ -1,9 +1,9 @@
 // Disposable browser profile. Only the generated test certificate is trusted.
 // Chromium routes the public hostname to the loopback relay, never the gateway.
 import {chromium, expect} from "@playwright/test";
-import {readFileSync} from "node:fs";
+import {readFileSync, writeFileSync, existsSync} from "node:fs";
 import {createHash, X509Certificate} from "node:crypto";
-const [host, port, cert, fp] = process.argv.slice(2);
+const [host, port, cert, fp, work] = process.argv.slice(2);
 const leaf = new X509Certificate(readFileSync(cert));
 const pin = createHash("sha256").update(leaf.publicKey.export({format:"der",type:"spki"})).digest("base64");
 const browser = await chromium.launch({
@@ -27,5 +27,13 @@ try {
   await dialog.getByRole("button",{name:"Fingerprints match — trust"}).click();
   await expect(page.locator(".e2ee-badge")).toHaveClass(/\bok\b/,{timeout:20000});
   expect(sockets.some(url=>url.startsWith("wss://"+host+"/ws/viewer/"))).toBe(true);
+  // The public relay can restart without changing the gateway or the browser origin.
+  writeFileSync(work+"/connected", "1");
+  await expect.poll(()=>existsSync(work+"/restored"),{timeout:30000}).toBe(true);
+  await page.reload();
+  await card.getByRole("button",{name:"Connect",exact:true}).click();
+  await expect(page.locator(".e2ee-badge")).toHaveClass(/\bok\b/,{timeout:20000});
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  console.log("Browser reconnected with the same session and device pin after relay restart");
   console.log("Browser authenticated and verified an encrypted host session through Desqlo relay");
 } finally { await browser.close(); }
