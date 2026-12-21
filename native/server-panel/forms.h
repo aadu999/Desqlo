@@ -79,7 +79,7 @@ static void layout(int agent,const char *host,const char *uuid,const char *port)
         row();button(55,"Share this PC");button(14,"Start gateway");button(15,"Stop HTTPS");
         row();button(17,"Dashboard QR");button(8,"Open dashboard");
         section("Connect from another network","Leave the token blank for existing DNS. Share this PC allows viewing only. Start gateway serves the dashboard alone.");
-        tab("Public HTTPS","Use a stable address with your own TLS reverse proxy. Forward HTTPS and WebSockets to the local proxy port. Stop other routes first.");
+        tab("Reverse proxy","Use a stable address with your own TLS reverse proxy. Forward HTTPS and WebSockets to the local proxy port. Stop other routes first.");
         field(0,"Hostname","",0);field(1,"Proxy port","9080",0);field(2,"DuckDNS token","",1);
         row();button(51,"Start HTTPS");button(52,"Stop HTTPS");button(53,"Dashboard QR");button(8,"Open dashboard");
         section("Dynamic DNS is optional","Leave the token empty for existing DNS. For DuckDNS, enter your full hostname and token. The token is kept in memory while running.");

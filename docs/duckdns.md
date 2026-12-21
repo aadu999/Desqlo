@@ -2,7 +2,7 @@
 
 For built-in TLS without a separate proxy, use [Direct HTTPS](direct-https.md). This page describes the alternative for an existing proxy.
 
-Use **Public HTTPS** on the Mac or Linux computer running Server when you own an HTTPS reverse proxy and want a consistent address. A remote viewer only needs a browser. Each computer sharing a desktop still needs a running host process.
+Use **Reverse proxy** on the Mac or Linux computer running Server when you own an HTTPS reverse proxy and want a consistent address. A remote viewer only needs a browser. Each computer sharing a desktop still needs a running host process.
 
 Choose the address before pairing your browser. Switching from a Quick Tunnel to another hostname changes the browser origin and requires a new browser pairing. Keep any existing tunnel you depend on running until you have planned the cutover and have local access.
 
@@ -28,7 +28,7 @@ Use the same port in the proxy and in Server. Reserve it for Desqlo. A proxy lef
 
 ## Start and verify
 
-1. On the gateway computer, open **Server → Public HTTPS**. Enter the lowercase **Hostname** without a scheme, port or path. Set **Proxy port** to `9080` or your matching unused local port.
+1. On the gateway computer, open **Server → Reverse proxy**. Enter the lowercase **Hostname** without a scheme, port or path. Set **Proxy port** to `9080` or your matching unused local port.
 2. For automatic updates, enter your **DuckDNS token** locally. Use a single hostname like `desk.duckdns.org`. Treat the account token as a secret. Keep it out of command lines, screenshots and support messages.
 3. Choose **Start HTTPS**. For DuckDNS, the app uses [the HTTPS update API](https://www.duckdns.org/spec.jsp) to publish your public IPv4 address immediately, then every five minutes while active. This requires `/usr/bin/curl`. The token goes to curl through standard input and is not saved by Desqlo. Enter it again on the next start.
 4. Check that DNS resolves to your expected address and the proxy has a valid certificate. From a different network visit the HTTPS URL or scan **Dashboard QR**. An accepted DNS update alone proves neither certificate validity nor reachability. If you see a certificate warning, stop and check the hostname and proxy.

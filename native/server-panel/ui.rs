@@ -201,7 +201,7 @@ pub fn run(panel: Panel) {
                         40..=43 => "Workspace",
                         48 => "Share with MFA",
                         54 => "Advanced controls",
-                        51..=53 => "Public HTTPS",
+                        51..=53 => "Reverse proxy",
                         45 => "Share this computer",
                         46 => "Stop local sharing",
                         47 => "Local fingerprint",

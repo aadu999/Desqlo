@@ -389,7 +389,7 @@ impl App {
                 Ok("Gateway and DNS refresh stopped. The DNS record remains in place.".into())
             }
             53 => {
-                let (proxy, _) = p.proxy.as_ref().ok_or("Start Public HTTPS first.")?;
+                let (proxy, _) = p.proxy.as_ref().ok_or("Start Reverse proxy first.")?;
                 self.qr = Some((
                     proxy.url.clone(),
                     "Verify the HTTPS hostname before signing in.".into(),
