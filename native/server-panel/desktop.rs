@@ -345,21 +345,21 @@ impl App {
             return Err("Choose the appropriate app.".into());
         }
         match n {
-            18 => tailnet::probe(a),
             45 => self.share_here(a, None),
             48 => self.share_here("", Some(f)),
+            14 => p.start_direct(a, b, c),
             55 => {
                 if self.process.is_some() {
-                    return Err("Stop screen sharing before starting a private desktop.".into());
+                    return Err("Stop screen sharing before starting Direct HTTPS.".into());
                 }
-                p.action(14, "", "")?;
-                let url = p.tunnel.as_ref().unwrap().url.clone();
+                let guide = p.start_direct(a, b, c)?;
+                let url = p.direct.as_ref().unwrap().dns.url.clone();
                 if let Err(e) = self.share_here("This computer", None) {
                     self.panel.halt();
-                    return Err(format!("Private gateway stopped. {e}"));
+                    return Err(format!("Direct HTTPS stopped. {e}"));
                 }
-                self.qr = Some((url,"Scan from another device on your tailnet. The QR contains only the dashboard address. Sign in, connect and compare fingerprints.".into(),false));
-                Ok("Private desktop started in view-only mode. Stop sharing here to close the private gateway.".into())
+                self.qr = Some((url,"Verify the HTTPS address from another network. Never bypass certificate warnings. Sign in and compare fingerprints.".into(),false));
+                Ok(format!("View only started. {guide}"))
             }
             54 => {
                 if self.process.is_some() {
@@ -420,21 +420,13 @@ impl App {
                 }
                 p.action(n, a, b).map(str::to_owned)
             }
-            16 | 44 => tailnet::diagnostics(self.agent, p.tunnel.as_ref()),
             17 => {
-                let tunnel = p
-                    .tunnel
-                    .as_ref()
-                    .filter(|t| t.tailnet && t.active)
-                    .ok_or("Start private sharing first.")?;
-                self.qr = Some((
-                    tunnel.url.clone(),
-                    "Open the dashboard on another device connected to your tailnet.".into(),
-                    false,
-                ));
+                let direct = p.direct.as_ref().ok_or("Start Direct HTTPS first.")?;
+                self.qr = Some((direct.dns.url.clone(),
+                    "Verify the HTTPS address from another network. Never bypass certificate warnings.".into(),false));
                 Ok("Dashboard address only. Sign in as usual.".into())
             }
-            2 | 4 | 6 | 7 | 8 | 14 | 15 => {
+            2 | 4 | 6 | 7 | 8 | 15 => {
                 let message = p.action(n, a, b)?;
                 if p.server.is_none() {
                     self.process = None;

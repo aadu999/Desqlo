@@ -1,5 +1,4 @@
-//! Opt-in update of one DuckDNS A record for an owner-managed HTTPS proxy.
-//! The proxy owns TLS and network exposure. Desqlo still listens on loopback.
+//! Optional DuckDNS A record refresh for direct HTTPS and reverse proxy gateways.
 use std::{
     io::{Read, Write},
     process::{Command, Stdio},
@@ -96,6 +95,12 @@ impl Proxy {
                 healthy,
             }),
         })
+    }
+
+    pub fn refresh_failed(&self) -> bool {
+        self.updater
+            .as_ref()
+            .is_some_and(|u| !u.healthy.load(Ordering::Relaxed))
     }
 
     pub fn status(&self) -> &'static str {

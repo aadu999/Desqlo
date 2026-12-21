@@ -3,7 +3,6 @@ mod ddns;
 mod desktop;
 mod identity;
 mod route;
-mod tailnet;
 mod tools;
 mod workspace;
 use identity::*;
@@ -114,7 +113,6 @@ struct Tunnel {
     route: Route,
     url: String,
     quick: bool,
-    tailnet: bool,
     uuid: String,
     active: bool,
 }
@@ -203,10 +201,14 @@ impl Tunnel {
             },
             quick,
             uuid: id.to_owned(),
-            tailnet: false,
             active: false,
         })
     }
+}
+struct DirectHttps {
+    dns: ddns::Proxy,
+    port: u16,
+    cache: PathBuf,
 }
 struct Panel {
     home: PathBuf,
@@ -217,6 +219,7 @@ struct Panel {
     server: Option<(Process, File)>,
     tunnel: Option<Tunnel>,
     proxy: Option<(ddns::Proxy, Route)>,
+    direct: Option<DirectHttps>,
     message: String,
 }
 fn location(folder: &Path, name: &str) -> Option<PathBuf> {
@@ -257,6 +260,7 @@ impl Panel {
             server: None,
             tunnel: None,
             proxy: None,
+            direct: None,
             message: "Open the dashboard to view computers. Viewing needs only a browser.".into(),
         }
     }
@@ -300,10 +304,49 @@ impl Panel {
             .map_err(|e| e.to_string())?;
         Ok(file)
     }
+    fn start_direct(&mut self, host: &str, port: &str, token: &str) -> Result<String> {
+        if self.server.is_some()
+            || self.tunnel.is_some()
+            || self.proxy.is_some()
+            || self.direct.is_some()
+        {
+            return Err(
+                "Stop the gateway and end other connectors before starting Direct HTTPS.".into(),
+            );
+        }
+        let port = port
+            .parse::<u16>()
+            .ok()
+            .filter(|p| *p >= 1024 && *p != self.port)
+            .ok_or("Use a separate HTTPS port between 1024 and 65535.")?;
+        let lock = self.lock()?;
+        let cache = self.folder.join("acme");
+        if !cache.is_absolute() {
+            return Err("A private absolute certificate directory is required.".into());
+        }
+        mkdir(&cache)?;
+        drop(
+            TcpListener::bind(("127.0.0.1", self.port))
+                .map_err(|_| "Local gateway port is busy.")?,
+        );
+        let dns = ddns::Proxy::start(host, token)?;
+        self.direct = Some(DirectHttps { dns, port, cache });
+        if let Err(e) = self.start_locked(lock) {
+            self.halt();
+            return Err(e);
+        }
+        Ok(format!(
+            "HTTPS verification pending. Forward TCP 443 to this computer on port {port}. Check the dashboard from a different network before pairing. Never bypass certificate warnings."
+        ))
+    }
     // Only the proxy ingress is reachable through the configured reverse proxy.
     // Closing it must never leave a route to a subsequently started local gateway.
     fn start_https(&mut self, host: &str, port: &str, token: &str) -> Result<String> {
-        if self.server.is_some() || self.tunnel.is_some() || self.proxy.is_some() {
+        if self.server.is_some()
+            || self.tunnel.is_some()
+            || self.proxy.is_some()
+            || self.direct.is_some()
+        {
             return Err("Stop the gateway and end any connector before starting HTTPS.".into());
         }
         let port = port
@@ -355,14 +398,19 @@ impl Panel {
             .as_ref()
             .map(|t| t.url.clone())
             .or_else(|| self.proxy.as_ref().map(|(p, _)| p.url.clone()))
+            .or_else(|| self.direct.as_ref().map(|d| d.dns.url.clone()))
             .unwrap_or_else(|| format!("http://localhost:{}", self.port));
         let mut cmd = Command::new(self.bin.join("desqlo-server"));
+        cmd.arg("--db").arg(self.db()).arg("serve");
+        if let Some(direct) = &self.direct {
+            cmd.arg("--direct-https")
+                .arg(format!("0.0.0.0:{}", direct.port))
+                .arg("--acme-cache")
+                .arg(&direct.cache);
+        }
         let mut proc = Process(
             clean(&mut cmd)
-                .arg("--db")
-                .arg(self.db())
                 .args([
-                    "serve",
                     "--listen",
                     &local,
                     "--rp-id",
@@ -398,10 +446,8 @@ impl Panel {
             t.active = false;
             t.route.close();
         }
-        if self.tunnel.as_ref().is_some_and(|t| t.tailnet) {
-            self.tunnel = None;
-        }
         self.server = None;
+        self.direct = None;
     }
     fn share(&mut self, host: &str, id: &str, restart: bool) -> Result<()> {
         if self.tunnel.as_ref().is_some_and(|t| {
@@ -464,36 +510,18 @@ impl Panel {
         Ok(())
     }
     fn action(&mut self, action: i32, a: &str, b: &str) -> Result<&'static str> {
-        let tailnet = self.tunnel.as_ref().is_some_and(|t| t.tailnet);
-        if self.proxy.is_some() && matches!(action, 1 | 3..=6 | 14) {
-            return Err("Stop Public HTTPS first.".into());
-        }
-        if tailnet && matches!(action, 3..=6) {
-            return Err("Stop Tailscale sharing first.".into());
+        if (self.proxy.is_some() || self.direct.is_some()) && matches!(action, 1 | 3..=6) {
+            return Err("Stop the active HTTPS gateway first.".into());
         }
         match action {
-            14 => {
-                if self.tunnel.is_some() || self.server.is_some() {
-                    return Err(
-                        "Stop the server and end any other tunnel before sharing on Tailscale."
-                            .into(),
-                    );
-                }
-                drop(self.lock()?);
-                self.tunnel = Some(tailnet::open()?);
-                if let Err(e) = self.start() {
-                    self.halt();
-                    return Err(e);
-                }
-                self.tunnel.as_mut().unwrap().active = true;
-                Ok("Private sharing started. Use the same HTTPS address on your tailnet.")
-            }
             15 => {
-                if !tailnet {
-                    return Err("No Tailscale connector owned by this window.".into());
+                if self.direct.is_none() {
+                    return Err("No Direct HTTPS gateway is running here.".into());
                 }
                 self.halt();
-                Ok("Private server stopped. Restart sharing to reuse the same Tailscale hostname.")
+                Ok(
+                    "Direct HTTPS stopped. Remove the router forwarding rule if no longer needed. DNS records remain.",
+                )
             }
             1 => {
                 self.start()?;
@@ -542,6 +570,7 @@ impl Panel {
                     .filter(|t| t.active)
                     .map(|t| t.url.clone())
                     .or_else(|| self.proxy.as_ref().map(|(p, _)| p.url.clone()))
+                    .or_else(|| self.direct.as_ref().map(|d| d.dns.url.clone()))
                     .unwrap_or_else(|| format!("http://localhost:{}", self.port));
                 if self.server.is_none() {
                     return Err("Start this server first.".into());
@@ -577,12 +606,6 @@ impl Panel {
         }
         if let Some(t) = &mut self.tunnel {
             if t.process.0.try_wait().ok().flatten().is_some() {
-                if t.tailnet {
-                    self.halt();
-                    self.message =
-                        "Tailscale Serve exited. Check Tailscale and start sharing again.".into();
-                    return;
-                }
                 self.tunnel = None;
                 self.message =
                     "Connector exited. Check Cloudflare. Quick URLs cannot be recovered.".into();
@@ -598,20 +621,24 @@ impl Panel {
             "Stopped"
         };
         let share = match &self.tunnel {
-            Some(t) if t.tailnet => "Tailscale",
             Some(t) if t.active => "Forwarding",
             Some(_) => "Paused",
-            None => self.proxy.as_ref().map_or("Off", |(p, _)| p.status()),
+            None => match &self.direct {
+                Some(d) if d.dns.refresh_failed() => "Direct · DNS retry",
+                Some(_) => "Direct · verify HTTPS",
+                None => self.proxy.as_ref().map_or("Off", |(p, _)| p.status()),
+            },
         };
         [
             format!(
-                "Server   {state}    •    Port {}    •    Tunnel   {share}",
+                "Server   {state}    •    Port {}    •    Route   {share}",
                 self.port
             ),
             self.tunnel
                 .as_ref()
                 .map(|t| t.url.clone())
                 .or_else(|| self.proxy.as_ref().map(|(p, _)| p.url.clone()))
+                .or_else(|| self.direct.as_ref().map(|d| d.dns.url.clone()))
                 .unwrap_or_else(|| format!("http://localhost:{}", self.port)),
             self.message.clone(),
         ]
@@ -783,9 +810,28 @@ mod tests {
         app.act(27, &args).unwrap();
         assert!(!pin.exists());
         app.act(2, &args).unwrap();
-        app.act(55, &args).unwrap();
-        assert_eq!(app.qr.take().unwrap(),("https://desk.lab.ts.net".to_owned(),
-            "Scan from another device on your tailnet. The QR contains only the dashboard address. Sign in, connect and compare fingerprints.".to_owned(),false));
+        let direct = [
+            "desk.example.org".to_owned(),
+            "8443".to_owned(),
+            String::new(),
+        ];
+        assert!(app.act(55, &args).is_err());
+        assert!(
+            app.panel
+                .start_direct("desk.example.org", &app.panel.port.to_string(), "")
+                .is_err()
+        );
+        app.act(14, &direct).unwrap();
+        assert!(app.panel.direct.is_some());
+        assert!(!app.snapshot()[0].contains("Sharing view only"));
+        assert!(app.act(3, &args).is_err());
+        assert!(app.act(55, &direct).is_err());
+        assert!(app.act(51, &direct).is_err());
+        assert!(app.act(17, &args).is_ok());
+        assert_eq!(app.qr.take().unwrap().0, "https://desk.example.org");
+        app.act(15, &args).unwrap();
+        app.act(55, &direct).unwrap();
+        assert_eq!(app.qr.take().unwrap().0, "https://desk.example.org");
         assert!(app.snapshot()[0].contains("Sharing view only"));
         assert_eq!(fs::read(&cfg).unwrap(), enrolled);
         app.act(15, &args).unwrap();
@@ -793,7 +839,8 @@ mod tests {
         let remote = br#"{"server_url":"https://other.example.org"}"#;
         fs::write(&cfg, remote).unwrap();
         assert!(app.act(45, &args).is_err());
-        assert!(app.act(55, &args).is_err());
+        assert!(app.act(55, &direct).is_err());
+        assert!(app.panel.direct.is_none());
         assert!(app.panel.server.is_none() && app.panel.tunnel.is_none());
         assert_eq!(fs::read(&cfg).unwrap(), remote);
         let mut p = app.panel;
@@ -832,7 +879,7 @@ mod tests {
         assert!(p.start_https(host, &p.port.to_string(), "").is_err());
         p.start_https(host, &port.to_string(), "").unwrap();
         assert_eq!(p.snapshot()[1], "https://desk.example.org");
-        assert!(p.action(3, "", "").is_err() && p.action(14, "", "").is_err());
+        assert!(p.action(3, "", "").is_err() && p.start_direct(host, "8443", "").is_err());
         let mut conn = TcpStream::connect(("127.0.0.1", port)).unwrap();
         conn.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
         conn.write_all(b"GET / HTTP/1.1\r\nHost: desk.example.org\r\nConnection: close\r\n\r\n")
@@ -850,25 +897,6 @@ mod tests {
         run(&mut p, 1);
         assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
         run(&mut p, 2);
-        let busy = p.home.join("busy");
-        fs::write(&busy, b"fixture").unwrap();
-        assert!(p.action(14, "", "").is_err());
-        assert!(p.tunnel.is_none() && p.server.is_none());
-        fs::remove_file(busy).unwrap();
-        assert!(
-            tailnet::diagnostics(true, None)
-                .unwrap()
-                .contains("https://peer.lab.ts.net")
-        );
-        run(&mut p, 14);
-        assert_eq!(p.snapshot()[1], "https://desk.lab.ts.net");
-        assert!(p.action(3, "", "").is_err());
-        run(&mut p, 15);
-        assert!(p.tunnel.is_none() && p.server.is_none());
-        run(&mut p, 14);
-        assert_eq!(p.snapshot()[1], "https://desk.lab.ts.net");
-        run(&mut p, 2);
-        assert!(p.tunnel.is_none() && p.server.is_none());
         assert!(p.reset("tiny", "tiny").is_err());
         assert!(p.reset("synthetic-new-admin", "other").is_err());
         p.reset("synthetic-new-admin", "synthetic-new-admin")

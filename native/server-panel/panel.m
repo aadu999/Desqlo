@@ -104,7 +104,7 @@ static void addButton(ClassicButton *b){
     left=NSMaxX(b.frame)+10;[pages[page] addSubview:b];
 }
 static void section(const char *heading,const char *note){
-    top-=50;
+    top-=42;
     NSTextField *l=label(@(heading),19,YES);l.textColor=rgb(TEXT);
     l.frame=NSMakeRect(0,top,700,26);[pages[page] addSubview:l];
     top-=49;

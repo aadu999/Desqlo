@@ -15,7 +15,27 @@ with tempfile.TemporaryDirectory() as base:
     bin_dir = home / "bin"
     bin_dir.mkdir()
     server = bin_dir / "desqlo-server"
-    server.symlink_to(Path(sys.argv[1]).resolve())
+    # Intercept certificate requests unconditionally. The real server only ever
+    # handles loopback operations during the fixture, with no ACME arguments.
+    (bin_dir / "local-server").symlink_to(Path(sys.argv[1]).resolve())
+    server.write_text(r'''#!/bin/sh
+set -eu
+case " $* " in
+  *" --direct-https "*|*" --acme-cache "*)
+    test "$3" = serve
+    test "$4" = --direct-https && test "$5" = 0.0.0.0:8443 || exit 2
+    test "$6" = --acme-cache && test "$7" = "$HOME/.local/share/desqlo/quickstart/acme" || exit 2
+    test -d "$7"
+    test "$8" = --listen
+    test "${10}" = --rp-id && test "${11}" = desk.example.org || exit 2
+    test "${12}" = --rp-origin && test "${13}" = https://desk.example.org || exit 2
+    echo "desqlo-server listening on $9"
+    exec sleep 130
+    ;;
+  *) exec "$HOME/bin/local-server" "$@" ;;
+esac
+''')
+    server.chmod(0o700)
     # Never start a capture backend in this fixture.
     agent = bin_dir / "desqlo-agent"
     agent.write_text(r'''#!/bin/sh
@@ -51,16 +71,6 @@ esac
     stub = bin_dir / "cloudflared"
     stub.write_text('#!/bin/sh\necho "| https://fixture.trycloudflare.com |" >&2\necho "Registered tunnel connection" >&2\nexec sleep 130\n')
     stub.chmod(0o700)
-    tail = bin_dir / "tailscale"
-    tail.write_text("""#!/bin/sh
-case "$*" in
-    'status --json') echo '{"BackendState":"Running","Self":{"DNSName":"desk.lab.ts.net."},"Peer":{"a":{"Online":true,"DNSName":"peer.lab.ts.net."}}}' ;;
-    'serve status --json') if [ -e "$HOME/busy" ]; then echo '{"TCP":{"443":{}}}'; else echo '{}'; fi ;;
-    'serve --https=443 http://127.0.0.1:'*) echo 'Available within your tailnet:'; echo 'https://desk.lab.ts.net/'; exec sleep 130 ;;
-    *) exit 10 ;;
-esac
-""")
-    tail.chmod(0o700)
     creds = home / ".cloudflared"
     creds.mkdir()
     (creds / "de11aaaa-5555-4444-aaaa-bbbbbbbbbbbb.json").write_text("{}")
@@ -76,8 +86,9 @@ esac
     conn.close()
     for key in ("CARGO_HOME", "RUSTUP_HOME"):
         env[key] = os.environ[key]
-    if os.environ.get("CARGO_TARGET_DIR"):
-        env["CARGO_TARGET_DIR"] = os.environ["CARGO_TARGET_DIR"]
+    for key in ("CARGO_TARGET_DIR", "CARGO_PROFILE_DEV_DEBUG"):
+        if key in os.environ:
+            env[key] = os.environ[key]
     sp.run(["cargo","test","--locked","--manifest-path",Path(__file__).with_name("Cargo.toml"),"--","--include-ignored"],env=env,check=True,timeout=180)
     with sqlite3.connect(db) as conn:
         current = conn.execute("SELECT id,password_hash FROM admin_users").fetchone()

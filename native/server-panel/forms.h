@@ -18,9 +18,9 @@ static void button(int,const char *);
 static const char *confirmation(int n){
     switch(n){
     case 45:return "Start the local gateway and share this screen with signed-in viewers? This computer will be enrolled if needed. Viewers can see private windows but cannot control this computer.";
-    case 55:return "Start a private Tailscale gateway and share this screen view-only? This enrolls the computer if needed. Signed-in viewers can see private windows. Stop sharing ends this private gateway.";
-    case 14:return "Share this gateway privately on your Tailscale network? All peers permitted by tailnet policy can reach the login page.";
-    case 15:return "Stop private sharing and the server? Connected viewers will disconnect.";
+    case 55:return "Expose the login page publicly and share this screen view-only? This enrolls this computer if needed. Signed-in users can see private windows. A token sends your public IPv4 to DuckDNS every five minutes. Continue to accept the Let's Encrypt Subscriber Agreement at https://letsencrypt.org/repository/ and request a public certificate.";
+    case 14:return "Expose the login page publicly? A token sends your public IPv4 to DuckDNS every five minutes. Continue to accept the Let's Encrypt Subscriber Agreement at https://letsencrypt.org/repository/ and request a public certificate.";
+    case 15:return "Stop Direct HTTPS, screen sharing managed here and DNS updates? Viewers disconnect. DNS and router settings remain.";
     case 3:case 5:return "Share this gateway over HTTPS? Signed-in viewers can see enrolled devices. The agent determines control permissions.";
     case 6:return "End sharing and close the gateway? A Quick URL cannot be recovered after the connector exits.";
     case 7:return "Reset the local admin password and sign out all browsers? Devices, passkeys and MFA pairing stay intact.";
@@ -44,7 +44,7 @@ static int startPage(const char **names,const char *initial){
 static void layout(int agent,const char *host,const char *uuid,const char *port){
     page=-1;
     if(!agent){
-        tab("Gateway","Start the server and open the dashboard in any browser. To share this screen, choose This computer. For remote access, choose Tailscale or Cloudflare.");
+        tab("Gateway","Start the server and open the dashboard in any browser. To share this screen, choose This computer. For remote access, choose Direct HTTPS or Cloudflare.");
         field(0,"Loopback port",port,0);
         row();button(1,"Start server");button(2,"Stop server");button(8,"Open dashboard");button(19,"Activity log");
         section("Add another computer","Install Agent only on the computer you want to share. Enter its name below, then use the code in Agent → Enroll within five minutes.");
@@ -74,11 +74,11 @@ static void layout(int agent,const char *host,const char *uuid,const char *port)
         tab("AI providers","Keys are stored privately on this gateway. When updating the model, leave the API key empty to keep the existing key.");
         choice(0,"Provider","OpenAI|Anthropic|Gemini|NVIDIA|Groq");field(1,"Model ID","",0);field(2,"API key","",1);
         row();button(11,"Check settings");button(12,"Save provider");button(13,"Remove provider");
-        tab("Tailscale","Use a private HTTPS address on your tailnet. Sign in to Tailscale and enable HTTPS on your network first.");
-        section("Private desktop","With Server stopped, choose Share this PC to view it from another tailnet device. For a gateway alone, use Start gateway. Check network lists peers.");
-        row();button(55,"Share this PC");button(14,"Start gateway");button(15,"Stop sharing");button(16,"Check network");
+        tab("Direct HTTPS","Point your hostname at your public IPv4. Forward router TCP 443 to this computer on the HTTPS port below. Requires inbound access. Does not work behind CGNAT.");
+        field(0,"Hostname","",0);field(1,"HTTPS port","8443",0);field(2,"DuckDNS token","",1);
+        row();button(55,"Share this PC");button(14,"Start gateway");button(15,"Stop HTTPS");
         row();button(17,"Dashboard QR");button(8,"Open dashboard");
-        field(0,"Online peer","",0);row();button(18,"Check path");
+        section("Connect from another network","Leave the token blank for existing DNS. Share this PC allows viewing only. Start gateway serves the dashboard alone.");
         tab("Public HTTPS","Use a stable address with your own TLS reverse proxy. Forward HTTPS and WebSockets to the local proxy port. Stop other routes first.");
         field(0,"Hostname","",0);field(1,"Proxy port","9080",0);field(2,"DuckDNS token","",1);
         row();button(51,"Start HTTPS");button(52,"Stop HTTPS");button(53,"Dashboard QR");button(8,"Open dashboard");
@@ -95,7 +95,7 @@ static void layout(int agent,const char *host,const char *uuid,const char *port)
 #endif
         tab("Enroll","In Server → Gateway, create a pairing code for this computer. Enter the HTTPS address and code below, then choose Session → View only.");
         field(0,"Gateway address","http://localhost:8090",0);field(1,"Pairing code","",1);field(2,"Device name","",0);
-        row();button(20,"Pair this computer");button(21,"Fingerprint");button(44,"Tailscale peers");
+        row();button(20,"Pair this computer");button(21,"Fingerprint");
         tab("Browser MFA","After verifying the fingerprint, disconnect and copy Operator key. Stop sharing, paste the Base64 code or public JSON below, compare the groups and scan the QR locally.");
         field(0,"Browser code","",1);row();button(25,"Pair browser");button(27,"Revoke browser");
         tab("Tools","Scan for tools and project recommendations. Enter available names separated by commas, such as ruff,prettier or token/codex. Review commands before applying.");

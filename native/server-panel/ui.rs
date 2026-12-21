@@ -128,7 +128,7 @@ pub fn run(panel: Panel) {
         "Account"
     } else {
         match args.first().map(String::as_str) {
-            Some("--tailscale") => "Tailscale",
+            Some("--direct-https") => "Direct HTTPS",
             Some("--quick" | "--named") => "Cloudflare",
             Some("--local") => "This computer",
             _ => "Gateway",
@@ -142,7 +142,7 @@ pub fn run(panel: Panel) {
                     .into();
         } else if !private(&app.panel.db(), false) {
             app.panel.message = "First setup: open Account and create your admin password. Then start Server in Gateway.".into();
-        } else if args == ["--tailscale"] {
+        } else if args == ["--direct-https"] {
             app.panel.message =
                 "Choose Share this PC for view-only access or Start gateway for a dashboard only."
                     .into();
@@ -189,7 +189,7 @@ pub fn run(panel: Panel) {
                         9 => "Create account",
                         10 => "Issue pairing code",
                         11..=13 => "Provider settings",
-                        14..=18 | 44 | 55 => "Tailscale",
+                        14 | 15 | 17 | 55 => "Direct HTTPS",
                         20 => "Enroll agent",
                         21 => "Fingerprint",
                         22 => "View only",
