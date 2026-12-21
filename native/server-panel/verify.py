@@ -23,12 +23,14 @@ set -eu
 case " $* " in
   *" --direct-https "*|*" --acme-cache "*)
     test "$3" = serve
-    test "$4" = --direct-https && test "$5" = 0.0.0.0:8443 || exit 2
+    test "$4" = --direct-https && test "$5" = "0.0.0.0:$FIXTURE_TLS_PORT" || exit 2
     test "$6" = --acme-cache && test "$7" = "$HOME/.local/share/desqlo/quickstart/acme" || exit 2
     test -d "$7"
     test "$8" = --listen
     test "${10}" = --rp-id && test "${11}" = desk.example.org || exit 2
     test "${12}" = --rp-origin && test "${13}" = https://desk.example.org || exit 2
+    touch "$HOME/direct-start"
+    if test -f "$HOME/cache-error"; then echo "desqlo-https cache-error"; fi
     echo "desqlo-https certificate-loaded"
     echo "desqlo-server listening on $9"
     exec sleep 130
@@ -79,6 +81,9 @@ esac
         sock.bind(("127.0.0.1", 0))
         (folder / "ubuntu-pair").write_text(f"{sock.getsockname()[1]}\nfixture\n")
     env = dict(HOME=base, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"], DESQLO_PANEL_FIXTURE="isolated")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        env["FIXTURE_TLS_PORT"] = str(sock.getsockname()[1])
     db = folder / "gateway.db"
     sp.run([server, "--db", db, "init-admin"], input=b"synthetic-first-admin\n", env=env, check=True)
     with sqlite3.connect(db) as conn:

@@ -210,14 +210,19 @@ impl App {
             self.panel.message.clone(),
         ]
     }
-    fn share_here(&mut self, name: &str, operator: Option<&[String]>) -> Result<String> {
+    // Hold this lock across startup so another launcher cannot claim the Agent
+    // between enrollment validation and the first public network side effect.
+    fn prepare_share(&self, name: &str, paired: bool) -> Result<(File, Option<PathBuf>)> {
         if self.process.is_some() {
             return Err("Already sharing from this window.".into());
         }
-        if operator.is_some() {
+        if paired {
             self.check_pin()?;
         }
-        let p = &mut self.panel;
+        let p = &self.panel;
+        if !p.bin.join("desqlo-agent").is_file() {
+            return Err("This installation lacks the desktop host. Install the desktop bundle before sharing.".into());
+        }
         let lock = p
             .owner("agent")
             .map_err(|e| format!("Cannot start sharing. {e}"))?;
@@ -243,16 +248,31 @@ impl App {
             {
                 return Err("This enrollment does not match the local gateway. Use Agent with its original server.".into());
             }
-            p.start()?;
+            Ok((lock, None))
         } else {
-            if operator.is_some() {
+            if paired {
                 return Err("Enroll this computer in view-only mode first.".into());
             }
             if !valid_label(name) {
                 return Err("Enter this computer’s name for first setup.".into());
             }
-            p.start()?;
-            enroll_here(p, name, &cfg)?;
+            Ok((lock, Some(cfg)))
+        }
+    }
+    fn share_here(&mut self, name: &str, operator: Option<&[String]>) -> Result<String> {
+        let (lock, enroll) = self.prepare_share(name, operator.is_some())?;
+        self.panel.start()?;
+        self.finish_share(lock, enroll, name, operator)
+    }
+    fn finish_share(
+        &mut self,
+        lock: File,
+        enroll: Option<PathBuf>,
+        name: &str,
+        operator: Option<&[String]>,
+    ) -> Result<String> {
+        if let Some(cfg) = enroll {
+            enroll_here(&self.panel, name, &cfg)?;
         }
         if let Some(fields) = operator {
             let mut settings = fields.to_vec();
@@ -349,16 +369,13 @@ impl App {
             48 => self.share_here("", Some(f)),
             14 => p.start_direct(a, b, c),
             55 => {
-                if self.process.is_some() {
-                    return Err("Stop screen sharing before starting Direct HTTPS.".into());
-                }
-                let guide = p.start_direct(a, b, c)?;
-                let url = p.direct.as_ref().unwrap().dns.url.clone();
-                if let Err(e) = self.share_here("This computer", None) {
+                let name = "This computer";
+                let (lock, enroll) = self.prepare_share(name, false)?;
+                let guide = self.panel.start_direct(a, b, c)?;
+                if let Err(e) = self.finish_share(lock, enroll, name, None) {
                     self.panel.halt();
-                    return Err(format!("Direct HTTPS stopped. {e}"));
+                    return Err(format!("Direct HTTPS stopped. DNS records may remain. {e}"));
                 }
-                self.qr = Some((url,"Verify the HTTPS address from another network. Never bypass certificate warnings. Sign in and compare fingerprints.".into(),false));
                 Ok(format!("View only started. {guide}"))
             }
             54 => {
@@ -422,6 +439,7 @@ impl App {
             }
             17 => {
                 let direct = p.direct.as_ref().ok_or("Start Direct HTTPS first.")?;
+                direct.ready()?;
                 self.qr = Some((direct.dns.url.clone(),
                     "Verify the HTTPS address from another network. Never bypass certificate warnings.".into(),false));
                 Ok("Dashboard address only. Sign in as usual.".into())

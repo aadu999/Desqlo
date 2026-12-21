@@ -205,12 +205,27 @@ impl Tunnel {
         })
     }
 }
+#[derive(Clone, Copy, PartialEq)]
+enum Certificate {
+    Loaded,
+    Retry,
+    StorageError,
+}
 struct DirectHttps {
     dns: ddns::Proxy,
-    certificate: Option<bool>,
-    events: Option<mpsc::Receiver<bool>>,
+    certificate: Option<Certificate>,
+    events: Option<mpsc::Receiver<Certificate>>,
     port: u16,
     cache: PathBuf,
+}
+impl DirectHttps {
+    fn ready(&self) -> Result<()> {
+        match self.certificate {
+            Some(Certificate::Loaded) => Ok(()),
+            Some(Certificate::StorageError) => Err("Check certificate storage permissions and restart Direct HTTPS.".into()),
+            _ => Err("Wait for the certificate to load before opening the dashboard. Check DNS and TCP 443 forwarding if this persists.".into()),
+        }
+    }
 }
 struct Panel {
     home: PathBuf,
@@ -327,10 +342,13 @@ impl Panel {
             return Err("A private absolute certificate directory is required.".into());
         }
         mkdir(&cache)?;
-        drop(
-            TcpListener::bind(("127.0.0.1", self.port))
-                .map_err(|_| "Local gateway port is busy.")?,
-        );
+        self.check_local_port()?;
+        // Verify both requested sockets before publishing any public DNS update.
+        let unavailable =
+            |_| "HTTPS port is busy. Choose another port and update TCP 443 forwarding.";
+        drop(TcpListener::bind(("127.0.0.1", port)).map_err(unavailable)?);
+        #[cfg(not(test))]
+        drop(TcpListener::bind(("0.0.0.0", port)).map_err(unavailable)?);
         let dns = ddns::Proxy::start(host, token)?;
         self.direct = Some(DirectHttps {
             dns,
@@ -341,7 +359,11 @@ impl Panel {
         });
         if let Err(e) = self.start_locked(lock) {
             self.halt();
-            return Err(e);
+            return Err(if token.is_empty() {
+                e
+            } else {
+                format!("{e} DuckDNS was updated. The DNS record remains.")
+            });
         }
         Ok(format!(
             "HTTPS verification pending. Forward TCP 443 to this computer on port {port}. Check the dashboard from a different network before pairing. Never bypass certificate warnings."
@@ -388,7 +410,7 @@ impl Panel {
         }
         self.start_locked(self.lock()?)
     }
-    fn start_locked(&mut self, lock: File) -> Result<()> {
+    fn check_local_port(&self) -> Result<()> {
         if self
             .folder
             .join(format!("proxy-port-{}", self.port))
@@ -399,8 +421,15 @@ impl Panel {
                 "This port is reserved for a reverse proxy. Choose another local port.".into(),
             );
         }
+        drop(
+            TcpListener::bind(("127.0.0.1", self.port))
+                .map_err(|_| "Gateway port is already in use.")?,
+        );
+        Ok(())
+    }
+    fn start_locked(&mut self, lock: File) -> Result<()> {
+        self.check_local_port()?;
         let local = format!("127.0.0.1:{}", self.port);
-        drop(TcpListener::bind(&local).map_err(|_| "Gateway port is already in use.")?);
         let url = self
             .tunnel
             .as_ref()
@@ -442,9 +471,11 @@ impl Panel {
                 if line.starts_with("desqlo-server listening on ") {
                     let _ = tx.send(());
                 } else if line == "desqlo-https certificate-loaded" {
-                    let _ = notify.send(true);
+                    let _ = notify.send(Certificate::Loaded);
+                } else if line == "desqlo-https cache-error" {
+                    let _ = notify.send(Certificate::StorageError);
                 } else if line == "desqlo-https certificate-error" {
-                    let _ = notify.send(false);
+                    let _ = notify.send(Certificate::Retry);
                 }
             }
         });
@@ -580,6 +611,9 @@ impl Panel {
                 Ok("Password reset. Sign in again. Device and MFA pairing preserved.")
             }
             8 => {
+                if let Some(d) = &self.direct {
+                    d.ready()?;
+                }
                 let arg = self
                     .tunnel
                     .as_ref()
@@ -617,16 +651,21 @@ impl Panel {
                 self.message = "Server stopped. Sharing disabled.".into();
             }
         }
-        if let Some(direct) = &mut self.direct {
-            if let Some(event) = direct.events.as_ref().and_then(|rx| rx.try_iter().last()) {
-                if direct.certificate != Some(event) {
-                    direct.certificate = Some(event);
-                    self.message=if event {
-                        "Certificate loaded. Open the dashboard on another network to verify access before pairing."
-                    } else {
-                        "Certificate request failed. Check the DNS address and TCP 443 forwarding. Server will retry."
-                    }.into();
+        if let Some(direct) = &mut self.direct
+            && let Some(events) = &direct.events
+        {
+            for event in events.try_iter() {
+                if direct.certificate == Some(Certificate::StorageError)
+                    || direct.certificate == Some(event)
+                {
+                    continue;
                 }
+                direct.certificate = Some(event);
+                self.message = match event {
+                    Certificate::Loaded => "Certificate loaded. Choose Dashboard QR and verify from another network before pairing.",
+                    Certificate::Retry => "Certificate request failed. Check the DNS address and TCP 443 forwarding. Server will retry.",
+                    Certificate::StorageError => "Cannot save the certificate or account. Check disk space and private cache permissions, then restart Direct HTTPS.",
+                }.into();
             }
         }
         if let Some((_, route)) = &mut self.proxy {
@@ -655,8 +694,9 @@ impl Panel {
                 Some(d) if d.dns.refresh_failed() => "Direct · DNS retry",
                 Some(d) => match d.certificate {
                     None => "Requesting TLS",
-                    Some(false) => "TLS retry",
-                    Some(true) => "Direct HTTPS",
+                    Some(Certificate::Retry) => "TLS retry",
+                    Some(Certificate::StorageError) => "Check TLS storage",
+                    Some(Certificate::Loaded) => "Direct HTTPS",
                 },
                 None => self.proxy.as_ref().map_or("Off", |(p, _)| p.status()),
             },
@@ -844,7 +884,7 @@ mod tests {
         app.act(2, &args).unwrap();
         let direct = [
             "desk.example.org".to_owned(),
-            "8443".to_owned(),
+            env::var("FIXTURE_TLS_PORT").unwrap(),
             String::new(),
         ];
         assert!(app.act(55, &args).is_err());
@@ -853,8 +893,23 @@ mod tests {
                 .start_direct("desk.example.org", &app.panel.port.to_string(), "")
                 .is_err()
         );
+        let busy = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = busy.local_addr().unwrap().port().to_string();
+        assert!(
+            app.panel
+                .start_direct("desk.example.org", &port, "")
+                .unwrap_err()
+                .contains("HTTPS port is busy")
+        );
+        drop(busy);
+        let lock = app.panel.owner("agent").unwrap();
+        assert!(app.act(55, &direct).is_err());
+        assert!(!app.panel.home.join("direct-start").exists());
+        drop(lock);
         app.act(14, &direct).unwrap();
         assert!(app.panel.direct.is_some());
+        assert!(app.act(17, &args).is_err());
+        assert!(app.act(8, &args).is_err());
         app.tick();
         assert!(app.snapshot()[0].contains("Direct HTTPS"));
         assert!(app.snapshot()[2].contains("Certificate loaded"));
@@ -866,16 +921,27 @@ mod tests {
         assert_eq!(app.qr.take().unwrap().0, "https://desk.example.org");
         app.act(15, &args).unwrap();
         app.act(55, &direct).unwrap();
+        assert!(app.qr.is_none());
+        app.tick();
+        app.act(17, &args).unwrap();
         assert_eq!(app.qr.take().unwrap().0, "https://desk.example.org");
         assert!(app.snapshot()[0].contains("Sharing view only"));
         assert_eq!(fs::read(&cfg).unwrap(), enrolled);
         app.act(15, &args).unwrap();
         assert!(app.panel.server.is_none() && app.panel.tunnel.is_none());
+        fs::write(app.panel.home.join("cache-error"), "").unwrap();
+        app.act(14, &direct).unwrap();
+        app.tick();
+        assert!(app.snapshot()[0].contains("Check TLS storage"));
+        assert!(app.act(17, &args).is_err());
+        app.act(15, &args).unwrap();
+        fs::remove_file(app.panel.home.join("direct-start")).unwrap();
         let remote = br#"{"server_url":"https://other.example.org"}"#;
         fs::write(&cfg, remote).unwrap();
         assert!(app.act(45, &args).is_err());
         assert!(app.act(55, &direct).is_err());
         assert!(app.panel.direct.is_none());
+        assert!(!app.panel.home.join("direct-start").exists());
         assert!(app.panel.server.is_none() && app.panel.tunnel.is_none());
         assert_eq!(fs::read(&cfg).unwrap(), remote);
         let mut p = app.panel;

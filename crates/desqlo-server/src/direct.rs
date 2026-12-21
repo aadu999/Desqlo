@@ -222,6 +222,10 @@ impl Gateway {
                         | EventError::CachedCertParse(_))) => {
                         return Err(io::Error::other("Invalid or unreadable ACME cache."));
                     }
+                    Some(Err(EventError::CertCacheStore(_) | EventError::AccountCacheStore(_))) => {
+                        println!("desqlo-https cache-error");
+                        eprintln!("Cannot write ACME cache. Check disk space and directory permissions.");
+                    }
                     Some(Err(_)) => {
                         println!("desqlo-https certificate-error");
                         eprintln!("ACME error. Check DNS, public TCP 443 and cache permissions.");
