@@ -80,8 +80,6 @@ jobs:
           cargo build --locked -p desqlo-server -p desqlo-agent
           python3 tests/ubuntu_pair_smoke.py target/debug
           xvfb-run -a python3 tests/ubuntu_pair_smoke.py target/debug --virtual-display
-      - name: Test private gateway helper with fixtures
-        run: sh tests/tailnet-smoke.sh
       - name: Native launcher tests
         run: cargo test --manifest-path native/server-panel/Cargo.toml --locked
       - name: Setup and worker tests

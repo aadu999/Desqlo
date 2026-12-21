@@ -179,7 +179,7 @@ function connectionGuide() {
   const remote = location.protocol === "https:";
   const destination = remote
     ? h("code", {class:"gateway-address"}, location.origin)
-    : h("span", {}, "Local only. In Server, start Tailscale sharing or configure HTTPS before connecting another computer.");
+    : h("span", {}, "Local only. For access from another device, set up Direct HTTPS in Server or use an existing HTTPS gateway.");
   const step = (name, ...text) => h("li", {}, h("strong", {}, name), h("p", {}, ...text));
   return modal({
     title: "Connect computers",

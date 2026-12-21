@@ -1,6 +1,6 @@
 # Desqlo
 
-Desqlo is a self-hosted remote access & agentic computing platform written in Rust. One small server (`desqlo-server`) runs behind a Cloudflare Tunnel or any TLS reverse proxy, serving an embedded browser UI and relaying opaque end-to-end encrypted (`X25519 + Ed25519 + HKDF-SHA256 + AES-256-GCM`) frames. Agents (`desqlo-agent`) on Ubuntu/Linux, macOS, and Raspberry Pi (`arm64` & `armhf`) connect over outbound WebSockets—so both humans in a browser and AI agents via `aether-mcp` can connect to enrolled machines.
+Desqlo is a self-hosted remote access & agentic computing platform written in Rust. One small server (`desqlo-server`) serves HTTPS directly or runs behind a tunnel or TLS reverse proxy, serving an embedded browser UI and relaying opaque end-to-end encrypted (`X25519 + Ed25519 + HKDF-SHA256 + AES-256-GCM`) frames. Agents (`desqlo-agent`) on Ubuntu/Linux, macOS, and Raspberry Pi (`arm64` & `armhf`) connect over outbound WebSockets—so both humans in a browser and AI agents via `aether-mcp` can connect to enrolled machines.
 
 [Graphical setup](#graphical-setup-and-pairing) · [Monitor-off access](#can-i-turn-off-the-monitor) · [Verify a release](#verify-a-release)
 
@@ -12,11 +12,11 @@ Desqlo is a self-hosted remote access & agentic computing platform written in Ru
 | Run a dashboard and share that computer | Use Server. The [integrated desktop build](docs/one-computer.md) runs the host inside the Server installation. Stable 0.5.0 uses a separate Agent window. |
 | Add another computer to the same dashboard | Install Agent only on the computer you want to share. |
 
-For remote access choose [private Tailscale sharing](docs/tailscale.md) or a stable public HTTPS origin. The development build supports [DuckDNS and existing reverse proxies](docs/duckdns.md).
+For remote access the development build includes [Direct HTTPS with automatic certificates](docs/direct-https.md). Use an existing hostname or optional DuckDNS. A reachable Server can also relay sessions for other enrolled computers.
 
 ## New in 0.5.0
 
-Use [Tailscale private sharing](docs/tailscale.md) from Server on Mac and Linux desktops or use the headless Linux helper. Open the network badge in a connected device to see recent encrypted throughput, acknowledged frame rate, latency and reconnect statistics. The gateway remains the relay.
+Open the network badge in a connected device to see recent encrypted throughput, acknowledged frame rate, latency and reconnect statistics. The gateway remains the relay.
 
 [Reviewed Aether tasks](docs/agent-workspace.md#reconnect-to-a-reviewed-task-in-05) can keep running on the host after the browser closes. Reopen **Aether tasks** on the same device and unlock to see output and results. Keep the Agent running.
 
@@ -30,7 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/aadu999/Desqlo/main/site/install.sh
 
 **Already have a server?** Choose 2 for Agent only or 4 for a headless agent. Choose 1 or 3 for a new local pair. [Illustrated handbook](https://desqlo.pages.dev/docs/) · [Prerequisites, stop controls and restart](docs/guided-install.md) · [Host the landing page](docs/landing-page.md)
 
-**Desktop controls** — Choose 1 for a fresh desktop pair or 5 to upgrade the [native desktop apps](https://desqlo.pages.dev/docs/#server-panel) to a per-user installation. Select local access, Cloudflare Quick or named tunnels, or private Tailscale sharing. Start the Agent separately. Stop the personal gateway before using **Reset admin password**. A named hostname keeps browser pairing across connector exits.
+**Desktop controls** — Choose 1 for a fresh desktop pair or 5 to upgrade the [native desktop apps](https://desqlo.pages.dev/docs/#server-panel) to a per-user installation. Select local access or a Cloudflare Quick or named tunnel. Start the Agent separately. Stop the personal gateway before using **Reset admin password**. A named hostname keeps browser pairing across connector exits.
 
 ## Local setup
 

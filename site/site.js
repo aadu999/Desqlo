@@ -140,7 +140,7 @@ const goals = [
   "Install a local headless Server and observer. Choose 3 and keep the foreground terminal open.",
   "Join my existing HTTPS gateway with a headless observer. Choose 4. Let me enter the one-time code locally. Keep the foreground terminal open.",
   "Upgrade the installed desktop apps. Choose 5. Keep existing processes and the connector running. Leave my pairing and data in place.",
-  "Set up a new Server and Agent for private Tailscale access. Check that the Tailscale CLI is installed and signed in. Choose 1, then 4 in the access menu. Leave the final sharing confirmation to me. See https://desqlo.pages.dev/docs/#tailscale."
+  "Check for built-in Direct HTTPS before installing. Stop if the selected package lacks it. Explain public DNS and TCP 443 forwarding. Choose 1, then 4 in the access menu. Leave certificate consent, credentials and sharing confirmation to me. See https://desqlo.pages.dev/docs/#direct."
 ];
 const feedback = one("#feedback");
 function promptText() {

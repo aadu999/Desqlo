@@ -1,5 +1,7 @@
 # Reach Desqlo at a stable HTTPS address
 
+For built-in TLS without a separate proxy, use [Direct HTTPS](direct-https.md). This page describes the alternative for an existing proxy.
+
 Use **Public HTTPS** on the Mac or Linux computer running Server when you own an HTTPS reverse proxy and want a consistent address. A remote viewer only needs a browser. Each computer sharing a desktop still needs a running host process.
 
 Choose the address before pairing your browser. Switching from a Quick Tunnel to another hostname changes the browser origin and requires a new browser pairing. Keep any existing tunnel you depend on running until you have planned the cutover and have local access.
@@ -8,7 +10,7 @@ Choose the address before pairing your browser. Switching from a Quick Tunnel to
 
 - **Existing DNS** — Enter your hostname and leave the token empty. Your DNS provider or router manages address changes. No request goes to DuckDNS.
 - **DuckDNS** — Register a name with [DuckDNS](https://www.duckdns.org/). Use this option only if the gateway's outbound public IPv4 address is the one your proxy should use. The hostname will publicly identify that address. A VPN or another upstream proxy can cause the wrong address to be published.
-- **No inbound connectivity** — If your ISP uses carrier-grade NAT or you cannot accept inbound HTTPS traffic, use [Tailscale](tailscale.md) or a named Cloudflare Tunnel. Dynamic DNS maps a name to an address. It cannot open ports, traverse NAT or establish direct peer connections. The Desqlo gateway still relays sessions.
+- **No inbound connectivity** — If your ISP uses carrier-grade NAT or you cannot accept inbound HTTPS traffic, run Server on a reachable computer and join it with Agent, or use a named Cloudflare Tunnel. Dynamic DNS maps a name to an address. It cannot open ports, traverse NAT or establish direct peer connections. The Desqlo gateway still relays sessions.
 
 ## Configure the proxy
 
