@@ -47,8 +47,14 @@ export function commandCenter(resetFilters, investigate, ask, recover) {
   const incidentRows=h("div");
   const incidents=h("details",{class:"incident-history"},incidentSummary,incidentRows);
   const status = h("span", { class: "small muted" }, "Checking fleet…");
+  const jumpDevices = h("button", { class: "jump-devices", type: "button", onclick: () => {
+    const heading = document.getElementById("devices-title");
+    heading?.focus({preventScroll:true});
+    heading?.scrollIntoView({block:"start"});
+  }}, "Devices ↓");
   const root = h("section", { class: "fleet" },
-    h("div", { class: "section-head" }, h("div", {class:"fleet-title"}, h("h1", {}, "Command center"), status)),
+    h("div", { class: "section-head" }, h("div", {class:"fleet-title"}, h("h1", {}, "Command center"),
+      h("div", {class:"fleet-links"}, status, jumpDevices))),
     stats, issues, h("div", {class:"fleet-actions"}, incidents, history,
     h("button",{class:"btn btn-sm",onclick:()=>recover()}, icon("clock"), "Recovery log")));
   let previous;
@@ -171,7 +177,7 @@ export function deviceFilters(grid) {
   let initial;
   try { initial = localStorage.getItem("desqlo.layout"); } catch { /* storage blocked */ }
   layout(initial === "list" ? "list" : "grid");
-  const root = h("div", { class: "device-tools" }, h("h2", {}, "Devices"), count, h("span", {class:"spacer"}),
+  const root = h("div", { class: "device-tools" }, h("h2", {id:"devices-title", tabIndex:-1}, "Devices"), count, h("span", {class:"spacer"}),
     h("label", { class: "fleet-search" }, icon("search"), input), select, layouts);
   const empty = h("div", {class:"empty"}, "No matching devices. ", h("button", { class:"btn", onclick: () => { reset(); input.focus(); } }, "Clear filters"));
   let devices = [];
