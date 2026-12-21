@@ -3,10 +3,36 @@
 use super::*;
 use data_encoding::BASE64;
 use std::io::Read;
+use std::time::Instant;
 
 pub(super) struct Relay {
     pub file: PathBuf,
     pub connected: Option<bool>,
+    pub deadline: Option<Instant>,
+}
+
+impl Relay {
+    pub fn expired(&self) -> bool {
+        self.deadline.is_some_and(|until| Instant::now() >= until)
+    }
+    // A listener is local readiness only. The outbound worker reports connected
+    // after the pinned TLS handshake and the edge's authentication reply.
+    pub fn authenticated(&mut self) -> io::Result<()> {
+        if self.deadline.is_some() {
+            let saved = self.file.with_file_name("relay.json");
+            fs::rename(&self.file, &saved)?;
+            self.file = saved;
+            self.deadline = None;
+        }
+        Ok(())
+    }
+}
+impl Drop for Relay {
+    fn drop(&mut self) {
+        if self.deadline.is_some() {
+            let _ = fs::remove_file(&self.file);
+        }
+    }
 }
 
 fn setup(path: &Path) -> Result<(String, Vec<u8>)> {
@@ -93,11 +119,19 @@ impl Panel {
             .map_err(|_| "No free loopback port.")?
             .port();
         drop(local);
-        // Preserve the previous saved setup if the gateway rejects a new file.
-        let replacing = path != file;
-        let stage = self.folder.join("relay-import.json");
-        if replacing {
-            write(&stage, &data, true)?;
+        let mut relay = Relay {
+            file: file.clone(),
+            connected: None,
+            deadline: None,
+        };
+        if !source.is_empty() && path != self.relay_path() {
+            let stage = self.folder.join(format!(
+                "relay-import-{}.json",
+                data_encoding::HEXLOWER.encode(&random::<16>()?)
+            ));
+            write(&stage, &data, false)?;
+            relay.file = stage;
+            relay.deadline = Some(Instant::now() + Duration::from_secs(45));
         }
         self.direct = Some(DirectHttps {
             dns,
@@ -105,26 +139,11 @@ impl Panel {
             events: None,
             port,
             cache,
-            relay: Some(Relay {
-                file: if replacing {
-                    stage.clone()
-                } else {
-                    file.clone()
-                },
-                connected: None,
-            }),
+            relay: Some(relay),
         });
         if self.start_locked(lock).is_err() {
             self.halt();
-            if replacing {
-                let _ = fs::remove_file(stage);
-            }
             return Err("Anywhere could not start. Check the relay file and local gateway.".into());
-        }
-        if replacing && fs::rename(&stage, &file).is_err() {
-            self.halt();
-            let _ = fs::remove_file(stage);
-            return Err("Unable to save the relay file. Sharing stopped.".into());
         }
         Ok("Connecting to your relay. When Anywhere is ready, scan Dashboard QR from another device.".into())
     }

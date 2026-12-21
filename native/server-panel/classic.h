@@ -6,7 +6,7 @@ static int routePending(const char *status){
     return strstr(status,"Connecting relay") || strstr(status,"Requesting TLS")!=NULL;
 }
 static int activityIssue(const char *detail){
-    return strstr(detail,"Cannot save the certificate") || !strncmp(detail,"Unavailable",11) || strstr(detail,"exited") || strstr(detail,"failed");
+    return strstr(detail,"Relay authentication timed out") || strstr(detail,"Cannot save the certificate") || !strncmp(detail,"Unavailable",11) || strstr(detail,"exited") || strstr(detail,"failed");
 }
 // The bridge sends Working… before every result. A queued snapshot from
 // before the click must not unlock the form while the request is in flight.

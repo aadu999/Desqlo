@@ -683,6 +683,16 @@ impl Panel {
                 self.message = "Server stopped. Sharing disabled.".into();
             }
         }
+        if self
+            .direct
+            .as_ref()
+            .and_then(|d| d.relay.as_ref())
+            .is_some_and(anywhere::Relay::expired)
+        {
+            self.halt();
+            self.message="Relay authentication timed out. Sharing stopped and the previous setup was preserved.".into();
+            return;
+        }
         if let Some(direct) = &mut self.direct
             && let Some(events) = &direct.events
         {
@@ -691,6 +701,12 @@ impl Panel {
                     RouteEvent::Tls(event) => event,
                     RouteEvent::Relay(up) => {
                         if let Some(relay) = &mut direct.relay {
+                            if up && relay.authenticated().is_err() {
+                                self.halt();
+                                self.message =
+                                    "Unable to save the relay file. Sharing stopped.".into();
+                                return;
+                            }
                             relay.connected = Some(up);
                             self.message=if !up {"Relay disconnected. Retrying automatically. Check your network and relay setup."}
                             else if direct.certificate==Some(Certificate::Loaded) {"Anywhere ready. Scan Dashboard QR to connect."}
@@ -1008,9 +1024,10 @@ mod tests {
         assert!(!app.panel.has_relay());
         fs::remove_file(fail).unwrap();
         app.act(56, &relay_args).unwrap();
-        assert!(app.panel.has_relay());
+        assert!(!app.panel.has_relay());
         assert!(app.act(17, &reuse).is_err());
         app.tick();
+        assert!(app.panel.has_relay());
         assert!(app.snapshot()[0].contains("Anywhere"));
         assert!(app.snapshot()[0].contains("Sharing view only"));
         assert!(!app.snapshot().join("").contains(&token));
@@ -1018,8 +1035,31 @@ mod tests {
         assert_eq!(app.qr.take().unwrap().0, "https://desk.example.org");
         assert!(app.act(58, &reuse).is_err());
         app.act(15, &reuse).unwrap();
-        fs::remove_file(import).unwrap();
+        let saved = app.panel.folder.join("relay.json");
+        let original = fs::read(&saved).unwrap();
         fs::write(app.panel.home.join("relay-offline"), "").unwrap();
+        let mut replacement = fixture.clone();
+        replacement["port"] = serde_json::json!(9444);
+        write(&import, replacement.to_string().as_bytes(), true).unwrap();
+        for timeout in [false, true] {
+            app.act(56, &relay_args).unwrap();
+            app.tick();
+            assert_eq!(fs::read(&saved).unwrap(), original);
+            let relay = app.panel.direct.as_mut().unwrap().relay.as_mut().unwrap();
+            let stage = relay.file.clone();
+            assert!(private(&stage, false));
+            if timeout {
+                relay.deadline = Some(std::time::Instant::now());
+                app.tick();
+                assert!(app.snapshot()[2].contains("timed out"));
+            } else {
+                app.act(15, &reuse).unwrap();
+            }
+            assert!(app.panel.server.is_none() && !app.snapshot()[0].contains("Sharing view only"));
+            assert!(!stage.exists());
+            assert_eq!(fs::read(&saved).unwrap(), original);
+        }
+        fs::remove_file(import).unwrap();
         app.act(57, &reuse).unwrap();
         app.tick();
         assert!(app.snapshot()[0].contains("Relay retry"));
