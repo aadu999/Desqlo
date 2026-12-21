@@ -18,10 +18,15 @@ test("search finds archived investigations and both revisions within the exact d
 test("verification drafts carry only selected evidence and keep previous actions as data",()=>{
   const baseline={failed:2,revision:"a".repeat(40)};
   const note='{"workflow":"parallel","delegate":"worker"}';
-  const plan=verificationPlan(incident,baseline,{...record,note,task:"private"});
+  const matched={...record,note,task:"private",outcome:"matched",closed:50,passed_at:49,
+    source:{report_id:"source",run:{failed:1}},rerun:{report_id:"rerun",run:{failed:0}}};
+  const plan=verificationPlan(incident,baseline,matched);
   assert.equal(plan.workflow,"review");
   assert.equal(plan.delegate,undefined);
   assert.deepEqual(JSON.parse(plan.context),{device:"runner",suite:"api",...baseline,
     previousAction:note,previousPassingRevision:record.expected});
-  assert.deepEqual(JSON.parse(verificationPlan(incident,baseline).context),{device:"runner",suite:"api",...baseline});
+  for (const previous of [undefined,{...matched,outcome:"inconclusive"},{...matched,source:null},
+      {...matched,rerun:null},{...matched,closed:null},{...matched,source:matched.rerun}]) {
+    assert.deepEqual(JSON.parse(verificationPlan(incident,baseline,previous).context),{device:"runner",suite:"api",...baseline});
+  }
 });

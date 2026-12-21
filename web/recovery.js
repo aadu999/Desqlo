@@ -10,11 +10,18 @@ export function matchingCases(cases, query, incident) {
     [r.label,r.device,r.suite,r.note,r.task,r.title,r.expected,r.original].some(v=>v?.toLowerCase().includes(text)));
 }
 
+function corroborated(record) {
+  return record?.outcome==="matched" && record.closed!=null && record.passed_at!=null &&
+    record.source?.run && record.rerun?.run && record.source.report_id && record.rerun.report_id &&
+    record.source.report_id!==record.rerun.report_id;
+}
+
 export function verificationPlan(incident,baseline,previous) {
+  if (!corroborated(previous)) previous=undefined;
   const suite=incident.alert.failed;
   return {
     workflow:"review",title:"Verify "+suite+" recovery",
-    goal:"Propose a verification plan for the current failure. Check whether the previous action applies. Do not assume the same cause.",
+    goal:"Propose a verification plan for the current failure. "+(previous?"Check whether the previous action applies. ":"")+"Do not assume the same cause.",
     reason:"This suite failed again on the same device. A reviewer can challenge the proposed check.",
     context:JSON.stringify({device:incident.device.id,suite,failed:baseline.failed,revision:baseline.revision,
       previousAction:previous?.note,previousPassingRevision:previous?.expected}),
@@ -75,7 +82,7 @@ export async function recoveryLog(stepUp,tasks,incident=null) {
       const pending=r.closed===null;
       const task=tasks.inventory().find(t=>t.id===r.task);
       const current=!incident || incident.opened===r.opened;
-      const matched=r.outcome==="matched" && r.rerun && r.source && !pending;
+      const matched=corroborated(r);
       const outcome=matched ? "Matched passing report" : r.passed_at ? "Legacy pass · provenance unavailable"
         : !pending ? "Dismissed" : r.outcome==="mismatch" ? "Mismatch" : "Inconclusive";
       return h("article",{dataset:{current:String(current)}},
@@ -106,7 +113,7 @@ export async function recoveryLog(stepUp,tasks,incident=null) {
     const related=matchingCases(cases,"",incident);
     if (incident.cleared!==null) return;
     if(!baseline?.failed || device.quarantined) return;
-    const previous=related.find(r=>r.passed_at && r.opened<opened);
+    const previous=related.find(r=>corroborated(r) && r.opened<opened);
     if(previous || incident.recurring) {
       action.append(h("p",{class:"muted"},previous ? "A previous action was followed by a passing rerun. Check whether it applies again." : "Recurring failure. Check the cause before repeating a fix."),
         h("button",{class:"btn",onclick:()=>{
@@ -176,8 +183,7 @@ export async function recoveryLog(stepUp,tasks,incident=null) {
         const next=resolveIncident(devices,key);
         if (!next) throw Error("Incident unavailable. Check the full Recovery log for retained records.");
         incident={...next,recurring:incident.recurring};
-        const matched=matchingCases(records,"",incident).some(r=>r.opened===incident.opened &&
-          r.outcome==="matched" && r.source && r.rerun && r.closed!==null);
+        const matched=matchingCases(records,"",incident).some(r=>r.opened===incident.opened && corroborated(r));
         snapshot.replaceChildren(incidentView(incident,devices,matched));
       }
       cases=records;

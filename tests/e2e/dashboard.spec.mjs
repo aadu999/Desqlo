@@ -35,7 +35,7 @@ test("command center search, keyboard controls and responsive layout", async ({ 
       : route.request().postDataJSON().plan ? {proposal:{workflow:"revise",title:"Recovery plan",context:"Missing evidence",missing:"Restore results",criteria:"Verify a restore",reason:"A critique can identify gaps."},remaining:8}
       : {answer:"Check Integration on host 1 first. Two tests failed. Host 4 passed on another revision, so the host and commit both changed. Compare the failing revision on host 4 before blaming the patch.",remaining:9,tokens:358}});
     if (url.pathname === "/api/recoveries") return route.fulfill({json:[{
-      id:"past",device:"sample-0",label:"Build runner",suite:"Integration",opened:now-86400,
+      id:"past",outcome:"inconclusive",source:null,rerun:null,device:"sample-0",label:"Build runner",suite:"Integration",opened:now-86400,
       created:now-86000,closed:now-85800,passed_at:now-85801,total:50,failed:2,
       note:"Rebuilt the fixture cache",expected:"a".repeat(40),title:"Investigate flaky integration suite",task:"archived"
     }]});
@@ -83,6 +83,8 @@ test("command center search, keyboard controls and responsive layout", async ({ 
   await page.getByRole("button",{name:"Review recurrence"}).click();
   const log=page.getByRole("dialog",{name:"Recovery log"});
   await expect(log).toContainText("50 passed");
+  await expect(log).toContainText("Legacy pass");
+  await expect(log).not.toContainText("A previous action was followed by a passing rerun");
   await log.getByLabel("Search recovery log").fill("no-match");
   await expect(log).toContainText("No matching");
   await log.getByLabel("Search recovery log").clear();
@@ -92,7 +94,7 @@ test("command center search, keyboard controls and responsive layout", async ({ 
     await page.setViewportSize({width:1280,height:800});
   }
   await log.getByRole("button",{name:"Draft verification mission"}).click();
-  await expect(page.getByRole("dialog").getByLabel("Instructions")).toHaveValue(/fixture cache/);
+  await expect(page.getByRole("dialog").getByLabel("Instructions")).not.toHaveValue(/fixture cache|previousPassingRevision/);
   await expect(page.getByRole("dialog").getByLabel("Delegate")).toHaveValue("");
   await page.keyboard.press("Escape");
   const search = page.getByRole("searchbox");
