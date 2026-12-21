@@ -220,7 +220,7 @@ impl App {
             self.check_pin()?;
         }
         let p = &self.panel;
-        if !p.bin.join("desqlo-agent").is_file() {
+        if !host_tool(&p.bin, "desqlo-agent").is_file() {
             return Err("This installation lacks the desktop host. Install the desktop bundle before sharing.".into());
         }
         let lock = p
