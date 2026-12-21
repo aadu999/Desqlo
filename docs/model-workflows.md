@@ -2,6 +2,8 @@
 
 Use the command center to assign text tasks to authenticated workers, combine results and require a second delegate to review them. No enrolled computer or remote viewer is needed. This workflow sends text to a configured model provider. It has no shell, file, desktop, browser or deployment tools.
 
+For an active failed suite, [preview a redacted Aether evidence review](incident-ai.md) before sharing any reports with model workers.
+
 ## Launch a mission
 
 Start from **+ New task**, **Ask Desqlo → Draft task** or **Test history → Investigate**. Enter a title and goal with the evidence you want the workers to use. Under **Execution** choose a mission, check each worker's name and activity, optionally set the earliest start and choose **Launch mission**. The server queues the entire workflow in one transaction.

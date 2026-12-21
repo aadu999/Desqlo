@@ -1,0 +1,30 @@
+# Ask Aether for an evidence review
+
+An incident starts with the deterministic **Next check**. Use it directly when the answer is clear. An optional model review can suggest a check for the operator to consider. It cannot launch a test, change the machine, or confirm recovery.
+
+## Operator walkthrough
+
+1. Open **Track recovery** on an active failed suite. Read the opening failure and **Why this check?** when a comparison is available. Choose **Preview AI review**. No worker receives data at this point.
+2. Start with **Revision analyst** and **Evidence reviewer**. Add a **Host analyst** only when a bench difference is also plausible. Confirm that the selected names belong to approved providers. There are two claims for one analyst or three for two. Check the estimated charges and today's remaining UTC allowance.
+3. Compare the **Shared packet** with the **Local report key**. R1 is the opening failure. Additional R numbers identify up to five other same-suite reports, including a peer when available. H and B labels stand for machines and builds within this one packet. Age is seconds before the newest included finish, and delay is seconds between finish and receipt. The sample can omit older or conflicting runs. Counts alone cannot establish identical test selection, runner or fixture.
+4. Choose **Share and start review** only if you approve the entire packet and recipients. Otherwise discard the preview and continue manually. If evidence changed, refresh and preview again. After an uncertain network response, check the incident or Tasks before submitting again.
+5. Watch the steps on the incident or open the named task in **Tasks**. The gateway keeps the mission when the browser closes. Reopen the incident from history to see retained findings. The two analysts get the same evidence independently. The reviewer gets the evidence and both completed findings. A failed analyst blocks review.
+6. Compare each claim with the local reports, especially contrary results. **Supported** means the reviewer recommends a next check. **Insufficient evidence** and **Rejected** leave the suggestion unapproved. A result can still be wrong even with valid citations. An unsupported or malformed result cannot verify recovery.
+7. Decide what to do, record your action and use your own CI pipeline. Only **Check latest run** can link a qualifying [matched passing report](incident-pilot.md). The report must still match the recorded device, suite, revision, timing and counts.
+
+## Administrator setup
+
+Use the gateway, web assets and worker scripts from the same checkout. These controls postdate 0.5.0. Keep observer Agents and model workers separate. The temporary [bench drill](bench-walkthrough.md) deliberately runs without model policy.
+
+1. [Provision worker tokens](model-workflows.md#provision-the-workers) for an analyst and a distinct reviewer. Add a second analysis identity for optional parallel work. Run each worker under a separate restricted identity with its own owner-only token file. Do not give it an enrolled Agent config, shell tools, an operator pin or desktop access.
+2. Configure [adaptive routing](model-workflows.md#adaptive-routing) with the same names, exact roles and per-claim estimates. Restart the gateway with that policy. With the sample rates, first plus auditor costs an estimated 30 cents and adding second brings it to 45 cents.
+3. Start the [worker command](model-workflows.md#provision-the-workers) with `--poll` for each role. Each must have polled within 45 seconds. Check **Tasks** for availability. A worker exits when its local job limit is reached. Set the provider's actual spending limit separately.
+4. The default endpoint accepts OpenAI-compatible chat completions. Add `--incident-json-schema` only if the provider supports strict structured responses. A separate local option, `--incident-ollama-chatml`, uses a preinstalled ChatML-compatible model on an isolated Ollama loopback service with cloud features disabled. Use a numeric HTTP loopback origin and explicit port. This mode checks local metadata and sends a schema to native generation. It does not download weights. The service must be trusted. For local-only operation use an owner-only placeholder file for the required model key, distinct from the worker token. Native incident requests send no key. Ordinary text assignments still use the configured chat endpoint.
+
+### What can leave the gateway
+
+The full report key, original revisions, absolute timestamps, device IDs and exact incident association are retained locally with the mission. Providers receive fixed instructions and titles, aliases, counts and relative times. The reviewer also receives analyst text. The gateway owner can read these records. Aliases reduce exposure but distinctive counts or timings can still identify a run. Treat all findings as untrusted text. Distinct worker credentials separate roles but cannot prove independent judgment or different models.
+
+### When work stops
+
+Use **Stop AI review** to cancel unfinished claims. A call already sent to a provider may still be billed. Late results are refused. There is no automatic backup, substitution or retry. The gateway checks estimates at launch and enforces the shared budget at claim time. Other jobs can consume the remaining budget and delay queued work. Stop a waiting mission that should no longer run. If the policy, evidence, workers or provider are unavailable, keep using the manual check.

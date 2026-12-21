@@ -8,7 +8,7 @@ import {join} from "node:path";
 import {fileURLToPath} from "node:url";
 import {randomUUID} from "node:crypto";
 
-export const modelPolicy={daily_cents:105,workers:[
+export const modelPolicy={daily_cents:115,workers:[
   {name:"revision",role:"analysis",cents:10},
   {name:"fixture",role:"analysis",cents:15},
   {name:"judge",role:"review",cents:20},
@@ -35,6 +35,10 @@ export async function evidenceMission({page,base,local,server,temp,env,db,get,bu
     const content=JSON.parse(body.messages[1].content);
     const instruction=JSON.parse(content.instructions);
     calls.push({raw,body,content,instruction,path:req.url});
+    if(verdict==="unavailable"){
+      res.writeHead(503);
+      return res.end("private-provider-error");
+    }
     if(verdict==="hold") await pending;
     res.end(JSON.stringify({choices:[{finish_reason:"stop",message:{
       content:JSON.stringify(reply(instruction.role,verdict))}}]}));
@@ -106,6 +110,10 @@ export async function evidenceMission({page,base,local,server,temp,env,db,get,bu
     await page.goBack();
     await expect(review.locator(".evidence-verdict")).toContainText("Supported");
     await expect(review).toContainText(advice);
+    await expect(review.locator(".evidence-facts > small")).toHaveText([
+      "R1 H1/B1 · 9 passed · 1 failed · 0 skipped",
+      "R2 H2/B2 · 10 passed · 0 failed · 0 skipped",
+    ]);
     await frame("brief",review.locator(".evidence-verdict"));
     const records=(await get("tasks")).tasks;
     expect(records).toHaveLength(3);
@@ -126,13 +134,26 @@ export async function evidenceMission({page,base,local,server,temp,env,db,get,bu
     expect(calls.at(-1).content.inputs).toHaveLength(1);
     await page.reload();
     await expect(review.locator(".evidence-verdict").filter({hasText:"Rejected"})).toBeVisible();
+    // An unavailable provider fails exactly one claim and blocks the reviewer.
+    verdict="unavailable";
+    await poll();
+    const offline=single();
+    expect((await post(offline)).ok()).toBeTruthy();
+    expect(await run("revision")).toBe(0);
+    await poll();
+    const failed=(await get("tasks")).tasks.filter(t=>t.mission===offline.id);
+    expect(failed.find(t=>t.role==="analysis").status).toBe("failed");
+    expect(failed.find(t=>t.role==="review").blocked).toBe(true);
+    expect(JSON.stringify(failed)).not.toContain("private-provider-error");
+    expect(calls).toHaveLength(6);
+    expect((await page.request.post(base+"/api/missions/"+offline.id+"/stop",{data:{}})).ok()).toBeTruthy();
     // A provider still holding a call after Stop cannot publish its late result.
     verdict="hold";
     await poll();
     const cancelled=single();
     expect((await post(cancelled)).ok()).toBeTruthy();
     const late=run("revision");
-    await expect.poll(()=>calls.length).toBe(6);
+    await expect.poll(()=>calls.length).toBe(7);
     await page.reload();
     page.once("dialog",dialog=>dialog.accept());
     await button("Stop AI review").click();
@@ -142,9 +163,9 @@ export async function evidenceMission({page,base,local,server,temp,env,db,get,bu
     expect(await late).not.toBe(0);
     expect((await stopped()).every(t=>t.status==="cancelled")).toBeTruthy();
     await poll();
-    expect((await get("tasks")).routing.spent_cents).toBe(85);
+    expect((await get("tasks")).routing.spent_cents).toBe(95);
     expect((await post(single())).ok()).toBe(false);
-    expect(calls).toHaveLength(6);
+    expect(calls).toHaveLength(7);
   } finally {
     release();
     for(const child of children) child.kill();

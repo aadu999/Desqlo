@@ -4,6 +4,8 @@
 
 Try the [disposable two-bench drill](bench-walkthrough.md) first. It includes a local scorecard for comparing your current workflow with Desqlo.
 
+For an active failed suite, [preview a redacted Aether evidence review](incident-ai.md) before sharing any reports with model workers.
+
 ## Walkthrough
 
 1. Follow [Publish test results](command-center.md#publish-test-results) on both benches. Use the full tested Git revision and an accurate clock. The XML modification time is the reported finish time. Copying a file can change that time. Keep a stable suite name and publish through the existing pipeline.
