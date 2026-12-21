@@ -47,15 +47,37 @@ INCIDENT_CONTEXT = (
     "Counts cannot establish test selection, fixture or runner parity. Preserve contrary reports "
     "and distinguish hypotheses from observations. Return one JSON object only. Use exactly the "
     "specified fields. Each text field must be nonempty, without controls, at most 480 UTF-8 bytes. "
+    "Use one short sentence per text field. No repetition or reasoning transcript. "
+    "Check every claim against the fact lines. Label possible causes as hypotheses. "
+    "Never assume dependency versions, build order or machine settings. "
     "evidence_refs must include R1 and only distinct supplied report refs. "
 )
+
+
+def incident_facts(reports):
+    # Only validated aliases and integer counts may enter system text.
+    lines = ["Observed reports (host/build)"]
+    for row in reports:
+        passed, failed, skipped = row["passed"], row["failed"], row["skipped"]
+        if failed:
+            outcome = "FAILED"
+        elif skipped:
+            outcome = "INCOMPLETE"
+        elif passed:
+            outcome = "PASSED"
+        else:
+            outcome = "NO TESTS"
+        lines.append(f'{row["ref"]} {row["host"]}/{row["build"]} {outcome} '
+                     f'({passed} passed, {failed} failed, {skipped} skipped)')
+    return "\n".join(lines)
 
 
 def incident_prompt(role):
     if role == "reviewer":
         return INCIDENT_CONTEXT + (
             "Independently assess each analyst's hypothesis and citations against the packet. "
-            "Reject invented claims or unsafe advice. If the evidence cannot justify the proposed "
+            "Cross-check all reports before evaluating proposals. Reject reversed results, "
+            "swapped hosts or builds, invented facts and unsafe advice. If the evidence cannot justify the proposed "
             "check, mark insufficient. Explain disagreements and gaps. Supported means the next "
             "check is justified, not that a cause is proven. Choose verdict supported, insufficient "
             'or reject. Format {"verdict":"...","reason":"...","evidence_refs":["R1"],"next_check":"..."}.')
@@ -143,7 +165,7 @@ def incident_context(content, role):
     for parent in content["inputs"]:
         _, parent["result"] = incident_result(parent["result"], refs, False)
     content["instructions"] = json.dumps(data, separators=(",", ":"))
-    return incident_prompt(focus), refs
+    return incident_prompt(focus) + "\n" + incident_facts(packet["reports"]), refs
 
 
 def incident_format(refs, review):

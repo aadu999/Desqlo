@@ -205,6 +205,22 @@ class IncidentWorkerTest(unittest.TestCase):
         self.assertNotIn("response_format", json.loads(self.client.request.call_args.kwargs["body"]))
         self.assertEqual(self.client.request.call_count, 5)
 
+    def test_facts_keep_host_build_and_outcome_together(self):
+        first, second = self.packet["reports"]
+        self.packet["reports"].extend([
+            dict(second, ref="R3", passed=9, skipped=1), dict(second, ref="R4", passed=0)])
+        task = self.task("reviewer")
+        task["inputs"] = [self.parent("revision")]
+        self.invoke(task, json.dumps(self.verdict))
+        system, _ = self.sent()
+        self.assertIn("Reject reversed results", system)
+        self.assertIn("Never assume dependency versions", system)
+        self.assertEqual(system.splitlines()[-4:], [
+            "R1 H1/B1 FAILED (9 passed, 1 failed, 0 skipped)",
+            "R2 H2/B2 PASSED (10 passed, 0 failed, 0 skipped)",
+            "R3 H2/B2 INCOMPLETE (9 passed, 0 failed, 1 skipped)",
+            "R4 H2/B2 NO TESTS (0 passed, 0 failed, 0 skipped)"])
+
     def test_parallel_analysts_independent_inputs(self):
         for focus, purpose in [("revision", "build or dependency"), ("host", "host or fixture")]:
             update = self.invoke(self.task(focus), json.dumps(self.finding))
