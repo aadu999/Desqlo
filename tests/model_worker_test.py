@@ -46,6 +46,24 @@ class ModelWorkerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             worker.generate("https://example.org", "key", "model", "review", self.task)
 
+    @patch("model_worker.endpoint")
+    def test_unavailable_provider_fails_once_without_substitution(self, endpoint):
+        client = endpoint.return_value
+        client.getresponse.side_effect = TimeoutError("private upstream detail")
+        updates = []
+
+        def call(path, data):
+            if path == "/next":
+                return {"task": self.task}
+            updates.append(data)
+
+        worker.cycle(call, "review", lambda task: worker.generate(
+            "http://127.0.0.1", "synthetic", "model", "review", task))
+        endpoint.assert_called_once_with("http://127.0.0.1")
+        client.request.assert_called_once()
+        self.assertEqual([update["status"] for update in updates], ["progress", "failed"])
+        self.assertNotIn("private upstream detail", updates[-1]["result"])
+
     def test_cancelled_progress_stops_before_inference(self):
         def call(path, data):
             if path == "/next":
