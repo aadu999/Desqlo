@@ -12,7 +12,9 @@ Desqlo is a self-hosted remote access & agentic computing platform written in Ru
 | Run a dashboard and share that computer | Use Server. The [integrated desktop build](docs/one-computer.md) runs the host inside the Server installation. Stable 0.5.0 uses a separate Agent window. |
 | Add another computer to the same dashboard | Install Agent only on the computer you want to share. |
 
-For remote access the development build includes [Direct HTTPS with automatic certificates](docs/direct-https.md). Use an existing hostname or optional DuckDNS. A reachable Server can also relay sessions for other enrolled computers.
+For remote access behind NAT, [Desqlo Anywhere](docs/anywhere.md) connects out to your own public relay. Import one private setup file, then choose **Share this PC**. The viewer needs only a browser.
+
+For a reachable desktop, the development build includes [Direct HTTPS with automatic certificates](docs/direct-https.md). Use an existing hostname or optional DuckDNS. A reachable Server can also relay sessions for other enrolled computers.
 
 ## New in 0.5.0
 

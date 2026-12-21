@@ -175,6 +175,11 @@ export DESQLO_TOOL_ALLOW=ruff,prettier</code></pre><p>Only allow packages you in
 <figure><img loading="lazy" src="img/workspaces.png" alt="Workspaces form with name, resolution, startup tool and enrollment fields"><figcaption>Each workspace needs a new code. Additional servers are unnecessary.</figcaption></figure>
 </section>
 <section id="remote"><div class="kicker">11 / Networking</div><h2>Connect over HTTPS</h2>
+<h3 id="anywhere">Anywhere · development preview</h3>
+<p>Use Desqlo’s own public relay to reach a desktop behind NAT. Your home router needs no port forwarding. A public Ubuntu host and hostname are required for the relay. This preview is separate from stable 0.5.0.</p>
+<ol><li>On the public host, point your hostname at the relay and permit TCP 443 and 9443. From a verified compatible Linux archive run <code>sh setup-relay.sh desk.example.org</code> with your hostname.</li>
+<li>Transfer <code>anywhere.json</code> privately. Keep <code>owner.json</code> on the relay. In Server choose <b>Anywhere → Browse → Share this PC</b>. Confirm the public login page and certificate request. Server remembers the setup after authentication.</li>
+<li>Scan <b>Dashboard QR</b> in a browser, sign in and compare the device fingerprint. Use Browser MFA before enabling control. Keep Server open for automatic reconnection.</li></ol>
 <h3 id="direct">Direct HTTPS · development preview</h3>
 <p>Server can share its own desktop with a browser. No viewer app or separate proxy is needed. The stable 0.5.0 installer does not include this preview.</p>
 <ol><li>Point a public hostname at your network. Forward TCP 443 to Server on TCP 8443. If inbound connections are blocked, use a reachable Desqlo Server and connect Agent to it from the private computer.</li>

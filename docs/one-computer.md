@@ -5,7 +5,7 @@ This guide covers the development build for Mac and Linux desktops. The public i
 ## First connection
 
 1. Open **Server** on the computer you want to reach. On first launch, create the admin password in **Account**. Keep it private.
-2. Pick your network before pairing a browser. For a local preview select **Gateway → Start server**. For a direct connection follow [Direct HTTPS](direct-https.md), then choose **Direct HTTPS → Share this PC** from a stopped gateway. This starts view-only sharing and displays a QR with the dashboard address. For an existing HTTPS proxy use [Reverse proxy](duckdns.md). Cloudflare remains available for a managed tunnel or temporary testing.
+2. Pick your network before pairing a browser. For a local preview select **Gateway → Start server**. For access without home port forwarding, use [Anywhere](anywhere.md) with your own public relay. For a direct connection follow [Direct HTTPS](direct-https.md), then choose **Direct HTTPS → Share this PC** from a stopped gateway. This starts view-only sharing and enables Dashboard QR when the certificate loads. For an existing HTTPS proxy use [Reverse proxy](duckdns.md). Cloudflare remains available for a managed tunnel or temporary testing.
 3. If you started only the gateway, use **This computer → Share view only**. Enrollment happens locally. On Mac, grant Screen Recording to the app that starts capture, and Accessibility only if you want input control. Confirm these before relying on a remote connection.
 4. On the viewer, open the HTTPS address in a browser. A localhost address works only on the gateway itself. Sign in and choose **Connect**. Compare the entire fingerprint with **This computer → Fingerprint** before trusting it.
 
