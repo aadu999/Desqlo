@@ -1,3 +1,4 @@
+import { resolveIncident } from "./incident.js";
 import { activationPanel } from "./activation.js";
 import { AllocationPanel } from "./allocation.js";
 import { labels as launchers, knownTools } from "./catalog.js";
@@ -251,6 +252,7 @@ function showDashboard() {
       grid,
     ),
   );
+  let resume=history.state?.desqloIncident;
   let polling = false, stale = false;
   const refresh = async () => {
     tasks.refresh();
@@ -270,6 +272,15 @@ function showDashboard() {
       state.lastDevicesJson = json;
       fleet = devices;
       center.update(devices);
+      if (resume) {
+        const incident=resolveIncident(devices,resume);
+        resume=null;
+        if (incident) recoveryLog(ensureStepUp,tasks,incident);
+        else {
+          history.replaceState(null,"");
+          toast("Incident unavailable. Check the recovery log for retained records.");
+        }
+      }
       const focused = document.activeElement;
       const cardId = focused?.closest(".device-card")?.id;
       await renderDevices(grid, banner, devices);

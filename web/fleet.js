@@ -92,7 +92,8 @@ export function commandCenter(resetFilters, investigate, ask, recover) {
       host(r.device),h("strong",{},describeAlert(r.alert)),
       h("time",{class:"muted"},new Date(r.opened*1000).toLocaleString()),
       h("span",{class:r.cleared===null?"attention":"muted"},r.cleared===null?"Open":
-        "Cleared after "+Math.max(1,Math.round((r.cleared-r.opened)/60))+" min"))),
+        "Cleared after "+Math.max(1,Math.round((r.cleared-r.opened)/60))+" min"),
+      r.alert.failed && h("button",{class:"btn btn-sm",onclick:()=>recover(r)},"View incident"))),
       h("small",{class:"muted"},"Latest 50 observations. Cleared means the alert stopped appearing. Verify any repair separately."));
     const openFailures=new Map(memory.rows.filter(r=>r.cleared===null && r.alert.failed).map(r=>[r.key,r]));
     issues.replaceChildren(...alerts.map(a => h("div", { class: "fleet-row" },
