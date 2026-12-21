@@ -102,7 +102,7 @@ class IncidentWorkerTest(unittest.TestCase):
         return {"title": worker.INCIDENT_TITLES[focus], "result": json.dumps(self.finding),
                 "id": "private-parent"}
 
-    def invoke(self, task, content, **options):
+    def invoke(self, task, content, *, schema=False, **options):
         msg = {"content": content, **options}
         self.response.read.return_value = json.dumps({"choices": [
             {"finish_reason": "stop", "message": msg}]}).encode()
@@ -113,7 +113,7 @@ class IncidentWorkerTest(unittest.TestCase):
             return {"task": task}
 
         worker.cycle(call, task["role"], lambda t: worker.generate(
-            "http://127.0.0.1", "fixture", "model", t["role"], t))
+            "http://127.0.0.1", "fixture", "model", t["role"], t, incident_json_schema=schema))
         return updates[-1]
 
     def sent(self):
@@ -125,6 +125,31 @@ class IncidentWorkerTest(unittest.TestCase):
         data = json.loads(user["content"])
         self.assertEqual(json.loads(data["instructions"])["packet"], self.packet)
         return system["content"], data["inputs"]
+
+    def test_optional_schema_is_incident_only_and_still_validates(self):
+        for focus, obj in [("revision", self.finding), ("reviewer", self.verdict)]:
+            task = self.task(focus)
+            if focus == "reviewer":
+                task["inputs"] = [self.parent("revision")]
+            self.invoke(task, json.dumps(obj))
+            self.assertNotIn("response_format", json.loads(self.client.request.call_args.kwargs["body"]))
+            bad = json.dumps(dict(obj, evidence_refs=["R2"]))
+            self.assertEqual(self.invoke(task, bad, schema=True)["status"], "failed")
+            fmt = json.loads(self.client.request.call_args.kwargs["body"])["response_format"]
+            self.assertEqual(fmt["type"], "json_schema")
+            self.assertIs(fmt["json_schema"]["strict"], True)
+            spec = fmt["json_schema"]["schema"]
+            self.assertIs(spec["additionalProperties"], False)
+            self.assertEqual(set(spec["required"]), set(obj))
+            fields = spec["properties"]
+            self.assertEqual(set(fields), set(obj))
+            self.assertEqual(fields["evidence_refs"]["items"]["enum"], ["R1", "R2"])
+            if focus == "reviewer":
+                self.assertEqual(fields["verdict"]["enum"], ["supported", "insufficient", "reject"])
+        ordinary = dict(self.task("revision"), title="General", instructions="Summarize")
+        self.invoke(ordinary, "Summary", schema=True)
+        self.assertNotIn("response_format", json.loads(self.client.request.call_args.kwargs["body"]))
+        self.assertEqual(self.client.request.call_count, 5)
 
     def test_parallel_analysts_independent_inputs(self):
         for focus, purpose in [("revision", "build or dependency"), ("host", "host or fixture")]:
