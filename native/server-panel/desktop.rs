@@ -318,6 +318,11 @@ impl App {
                     _ => "0",
                 },
             );
+        if let Some(d) = p.direct.as_ref().filter(|d| d.relay.is_some())
+            && let Some(host) = d.dns.url.strip_prefix("https://")
+        {
+            cmd.env("DESQLO_ICE_SERVER", host);
+        }
         if paired {
             cmd.env("DESQLO_OPERATOR_KEY_FILE", pin)
                 .env("DESQLO_TOOL_SETUP", &p.exe);

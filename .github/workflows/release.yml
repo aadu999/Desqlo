@@ -127,6 +127,7 @@ jobs:
           if [ "$(uname -m)" = x86_64 ]; then
             npm ci --prefix tests/e2e --ignore-scripts --no-audit --no-fund
             python3 tests/anywhere_smoke.py target/release --browser
+            (cd tests/e2e && DESQLO_E2E_SERVER="$GITHUB_WORKSPACE/target/release/desqlo-server" npx playwright test udp.spec.mjs)
           else
             python3 tests/anywhere_smoke.py target/release
           fi

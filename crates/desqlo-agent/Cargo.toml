@@ -14,6 +14,7 @@ wayland = ["desktop", "dep:ashpd", "dep:pipewire"]
 desktop = ["dep:xcap", "dep:enigo", "dep:x11rb", "dep:zbus", "dep:core-foundation", "dep:core-graphics", "dep:objc2-app-kit", "dep:objc2-foundation"]
 
 [dependencies]
+str0m = { version = "=0.26.0", default-features = false, features = ["aws-lc-rs"] }
 hmac = "0.13"
 sha1 = "0.11"
 subtle = "2.6"

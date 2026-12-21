@@ -35,7 +35,7 @@ fn allowed(addr: SocketAddr, fixture: bool) -> bool {
         }
 }
 
-fn answer_sdp(input: &str, fixture: bool) -> Result<String> {
+fn filter_sdp(input: &str, fixture: bool) -> Result<String> {
     ensure!(input.len() <= 32768 && input.is_ascii(), "invalid SDP");
     let mut media = 0;
     let mut count = 0;
@@ -45,6 +45,10 @@ fn answer_sdp(input: &str, fixture: bool) -> Result<String> {
             i < 128 && line.len() <= 2048 && !line.bytes().any(|b| b.is_ascii_control()),
             "invalid SDP line"
         );
+        if line.starts_with("c=") {
+            sdp.push_str("c=IN IP4 0.0.0.0\r\n");
+            continue;
+        }
         if line.starts_with("m=") {
             ensure!(
                 line.starts_with("m=application ") && media == 0,
@@ -109,8 +113,13 @@ pub(super) async fn run(
     let mut changes = rtc.sdp_api();
     let id = changes.add_channel("desqlo".into());
     let (sdp, pending) = changes.apply().context("missing SDP offer")?;
-    ensure!(offer.send(sdp.to_sdp_string()).is_ok(), "offer cancelled");
-    let sdp = answer_sdp(&answer.await?, fixture)?;
+    ensure!(
+        offer
+            .send(filter_sdp(&sdp.to_sdp_string(), fixture)?)
+            .is_ok(),
+        "offer cancelled"
+    );
+    let sdp = filter_sdp(&answer.await?, fixture)?;
     let answer = SdpAnswer::from_sdp_string(&sdp).map_err(|_| anyhow::anyhow!("invalid answer"))?;
     rtc.sdp_api().accept_answer(pending, answer)?;
     let mut opened = Some(opened);
@@ -206,9 +215,9 @@ mod tests {
     #[test]
     fn only_public_udp_candidates_survive() {
         let input = "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=candidate:1 1 UDP 1 8.8.8.8 54321 typ srflx\r\na=candidate:2 1 UDP 1 10.1.1.2 54321 typ host\r\na=candidate:3 1 UDP 1 peer.local 54321 typ host\r\n";
-        let filtered = answer_sdp(input, false).unwrap();
+        let filtered = filter_sdp(input, false).unwrap();
         assert_eq!(filtered.matches("candidate:").count(), 1);
         assert!(filtered.contains("8.8.8.8"));
-        assert!(answer_sdp(&input.repeat(2), false).is_err());
+        assert!(filter_sdp(&input.repeat(2), false).is_err());
     }
 }

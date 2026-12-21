@@ -133,7 +133,15 @@ pub async fn listen(dir: &Path, public: SocketAddr, bind: IpAddr) -> Result<()> 
         .with_no_client_auth()
         .with_single_cert(vec![cert], key.into())?;
     let ingress = SocketAddr::new(bind, owner.profile.port);
-    super::edge::run(public, ingress, Arc::new(tls), token).await?;
+    let edge = super::edge::run(public, ingress, Arc::new(tls), token);
+    tokio::pin!(edge);
+    tokio::select! {
+        result=&mut edge=>result?,
+        _=super::stun::run(SocketAddr::new(bind,3478))=>{
+          eprintln!("UDP 3478 unavailable, continuing with TCP relay");
+          edge.await?;
+        }
+    }
     Ok(())
 }
 

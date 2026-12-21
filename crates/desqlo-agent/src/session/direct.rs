@@ -97,27 +97,25 @@ async fn serve(listener: TcpListener, sender: SessionSender, origin: String, tic
     }
 }
 
-async fn forward(listener: TcpListener, sender: &SessionSender, origin: &str, ticket: &str) {
-    let Ok(Ok(mut ws)) =
-        tokio::time::timeout(Duration::from_secs(10), accept(listener, origin, ticket)).await
-    else {
-        return;
-    };
+pub(super) async fn fence(sender: &SessionSender) -> Option<mpsc::Receiver<RelayWireMsg>> {
     // The last relay packet is a fence in the same encryption sequence.
     // Do not release any direct bytes until the viewer has decrypted it.
-    let (tx, mut rx) = mpsc::channel(8);
+    let (tx, rx) = mpsc::channel(8);
     {
         let mut route = sender.route.lock().await;
+        if route.downlink.is_some() {
+            return None;
+        }
         let Ok(packet) = FramePacket::with_json(
             Channel::Control,
             packet_kind::DIRECT_BARRIER,
             &json!({}),
             Vec::new(),
         ) else {
-            return;
+            return None;
         };
         let Ok(envelope) = route.cipher.encrypt(&packet.encode_packet()) else {
-            return;
+            return None;
         };
         if sender
             .out
@@ -128,10 +126,22 @@ async fn forward(listener: TcpListener, sender: &SessionSender, origin: &str, ti
             .await
             .is_err()
         {
-            return;
+            return None;
         }
         route.downlink = Some(tx);
     }
+    Some(rx)
+}
+
+async fn forward(listener: TcpListener, sender: &SessionSender, origin: &str, ticket: &str) {
+    let Ok(Ok(mut ws)) =
+        tokio::time::timeout(Duration::from_secs(10), accept(listener, origin, ticket)).await
+    else {
+        return;
+    };
+    let Some(mut rx) = fence(sender).await else {
+        return;
+    };
     if !matches!(tokio::time::timeout(Duration::from_secs(8), ws.next()).await,
                 Ok(Some(Ok(Message::Text(t)))) if t == "ready")
     {

@@ -138,6 +138,9 @@ pub mod packet_kind {
     pub const CAPABILITY_NEGOTIATE: u8 = 6;
     pub const DIRECT_BARRIER: u8 = 7;
     pub const DIRECT_HEARTBEAT: u8 = 8;
+    pub const UDP_REQUEST: u8 = 200;
+    pub const UDP_OFFER: u8 = 201;
+    pub const UDP_ANSWER: u8 = 202;
     pub const OPERATOR_PROOF: u8 = 9;
     pub const AGENT_INVENTORY: u8 = 10;
 

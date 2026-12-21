@@ -95,12 +95,22 @@ def check(binary_dir, work, browser):
             raise AssertionError("public path still active after shutdown")
         edge = start(relay)
         wait_for_gateway()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.settimeout(3)
+            probe.connect((IP, 3478))
+            request = bytes.fromhex("000100002112a442") + secrets.token_bytes(12)
+            probe.send(request)
+            mapped = probe.recv(64)
+            assert mapped[:4] == bytes.fromhex("0101000c") and mapped[4:20] == request[4:]
+            assert (int.from_bytes(mapped[26:28], "big") ^ 0x2112) == probe.getsockname()[1]
+            assert bytes(a ^ b for a, b in zip(mapped[28:], request[4:8])) == socket.inet_aton(IP)
         print("Parallel TLS requests and automatic recovery after relay restart passed", flush=True)
         if browser:
             cmd = [agent,"--config",work / "agent.json"]
             enrollment = sp.check_output([*cmd, "enroll","--server",f"http://{IP}:{local}",
                                           "--token-stdin","--name","fixture"], input=ticket, **opts)
             fp = re.search(rb"(?:[0-9a-f]{2}:){31}[0-9a-f]{2}",enrollment).group().decode()
+            env["DESQLO_ICE_SERVER"] = IP
             fixture = start([*cmd, "run", "--headless"])
             script = Path(__file__).resolve().parent / "e2e/anywhere.mjs"
             viewer = sp.Popen(["node", script, HOST, str(public), cert, fp, work],

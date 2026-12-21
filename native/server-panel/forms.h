@@ -19,7 +19,7 @@ static void button(int,const char *);
 static const char *confirmation(int n){
     switch(n){
     case 45:return "Start the local gateway and share this screen with signed-in viewers? This computer will be enrolled if needed. Viewers can see private windows but cannot control this computer.";
-    case 56:return "Start Anywhere and share this screen view-only? The relay exposes the public login page. Signed-in users can see private windows. Only use your own trusted relay file. This saves the setup locally and accepts the Let's Encrypt Subscriber Agreement at https://letsencrypt.org/repository/.";
+    case 56:return "Start Anywhere and share this screen view-only? The relay exposes the public login page. Direct UDP shares public IP addresses with connected viewers. Signed-in users can see private windows. Only use your own trusted relay file. This saves the setup locally and accepts the Let's Encrypt Subscriber Agreement at https://letsencrypt.org/repository/.";
     case 57:return "Publish this dashboard through your trusted relay? This saves the setup locally and accepts the Let's Encrypt Subscriber Agreement at https://letsencrypt.org/repository/.";
     case 58:return "Remove the saved relay file from this computer? Keep the original to reconnect later.";
     case 55:return "Expose the login page publicly and share this screen view-only? This enrolls this computer if needed. Signed-in users can see private windows. A token sends your public IPv4 to DuckDNS every five minutes. Continue to accept the Let's Encrypt Subscriber Agreement at https://letsencrypt.org/repository/ and request a public certificate.";
@@ -33,7 +33,7 @@ static const char *confirmation(int n){
     case 20:case 40:return "Enroll with the displayed gateway? Only continue if you trust its exact address.";
     case 51:return "Start the gateway for your HTTPS reverse proxy? A DuckDNS token publishes your current public IPv4 to DuckDNS and refreshes it every five minutes. Leave it empty for existing DNS.";
     case 52:return "Stop this gateway and DNS updates? The public DNS record will remain.";
-    case 48:case 23:return "Enable operator access for the paired browser after MFA? This permits desktop input, clipboard, shell, files and approved tools as your user.";
+    case 48:case 23:return "Enable operator access for the paired browser after MFA? Anywhere direct connections share public IP addresses with viewers. This permits desktop input, clipboard, shell, files and approved tools as your user.";
     case 27:return "Stop this agent and revoke the current browser pairing?";
     case 29:return "Stop the login service for this account?";
     case 32:return "Apply the last reviewed plan? This can install software in your account.";

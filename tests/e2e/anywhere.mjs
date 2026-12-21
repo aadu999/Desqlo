@@ -13,6 +13,15 @@ const browser = await chromium.launch({
 });
 try {
   const page = await browser.newPage();
+  // A browser policy blocks peer connections. Never resolve the test hostname for STUN.
+  await page.addInitScript(() => {
+    window.RTCPeerConnection = class {
+      constructor() {
+        window.udpAttempted = true;
+        throw new Error("UDP unavailable");
+      }
+    };
+  });
   const sockets = [];
   page.on("websocket", ws => sockets.push(ws.url()));
   await page.goto("https://"+host);
@@ -26,6 +35,8 @@ try {
   expect((await dialog.locator(".fp-big > div").allInnerTexts()).map(s=>s.trim()).join(":")).toBe(fp);
   await dialog.getByRole("button",{name:"Fingerprints match — trust"}).click();
   await expect(page.locator(".e2ee-badge")).toHaveClass(/\bok\b/,{timeout:20000});
+  await expect.poll(()=>page.evaluate(()=>window.udpAttempted)).toBe(true);
+  await expect(page.locator(".latency")).toHaveText(/Relay · \d+ ms/,{timeout:15000});
   expect(sockets.some(url=>url.startsWith("wss://"+host+"/ws/viewer/"))).toBe(true);
   // The public relay can restart without changing the gateway or the browser origin.
   writeFileSync(work+"/connected", "1");

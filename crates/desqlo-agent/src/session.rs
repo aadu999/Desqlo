@@ -50,6 +50,9 @@ mod jobs;
 mod mfa;
 mod operator;
 mod provision;
+mod rtc;
+mod stun;
+mod udp;
 mod workspace;
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(15);
@@ -797,6 +800,7 @@ type SharedVisualCaps =
 /// Per-session resources, released when the dispatcher task ends **or is aborted/dropped**.
 /// Nothing here blocks, so it is safe to drop on an async worker thread.
 struct SessionResources {
+    udp: udp::Negotiation,
     last_inventory: Option<Instant>,
     shells: ShellManager,
     input: Option<Arc<dyn InputBackend>>,
@@ -879,6 +883,7 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::Receiver<FramePa
     let input_focus = Arc::new(InputFocus::new());
     // Created before the first await so cleanup also runs if this task is aborted early.
     let mut res = SessionResources {
+        udp: udp::Negotiation::new(),
         last_inventory: None,
         shells: ShellManager::new(shell_tx),
         input: desktop.as_ref().map(|d| d.input.clone()),
@@ -933,6 +938,7 @@ async fn run_dispatcher(ctx: SessionContext, mut inbound: mpsc::Receiver<FramePa
             json!({
                 "hostname": ctx.hostname,
                 "direct": offer,
+ "udp": res.udp.enabled(),
                 "environment":ctx.provision.is_some(),
                 "text_clipboard": desktop_clipboard_available() && desktop.is_some() && ctx.deadline.is_some()
                     && ctx.profile.permits(Channel::Input, packet_kind::CLIPBOARD_TRANSFER),
@@ -1007,7 +1013,12 @@ async fn handle_packet(
     }
     match packet.channel {
         Channel::Control => {
-            if packet.kind == packet_kind::AGENT_INVENTORY {
+            if matches!(
+                packet.kind,
+                packet_kind::UDP_REQUEST | packet_kind::UDP_ANSWER
+            ) {
+                res.udp.signal(&ctx.sender, &packet);
+            } else if packet.kind == packet_kind::AGENT_INVENTORY {
                 if packet.payload.is_empty()
                     && packet.meta_json.len() <= 64
                     && (crate::discovery::shared()

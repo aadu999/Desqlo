@@ -2,6 +2,7 @@ mod anywhere;
 mod direct;
 mod edge;
 mod outbound;
+mod stun;
 mod watch;
 use std::net::SocketAddr;
 use std::process::ExitCode;
