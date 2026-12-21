@@ -17,7 +17,10 @@ pub struct Route {
 }
 impl Route {
     pub fn new() -> io::Result<Self> {
-        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        Self::on_port(0)
+    }
+    pub fn on_port(port: u16) -> io::Result<Self> {
+        let listener = TcpListener::bind(("127.0.0.1", port))?;
         listener.set_nonblocking(true)?;
         Ok(Self {
             listener,

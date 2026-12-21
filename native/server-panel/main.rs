@@ -1,4 +1,5 @@
 //! Local-only native Server control. No management listener or remote commands.
+mod ddns;
 mod desktop;
 mod identity;
 mod route;
@@ -215,6 +216,7 @@ struct Panel {
     port: u16,
     server: Option<(Process, File)>,
     tunnel: Option<Tunnel>,
+    proxy: Option<(ddns::Proxy, Route)>,
     message: String,
 }
 fn location(folder: &Path, name: &str) -> Option<PathBuf> {
@@ -254,6 +256,7 @@ impl Panel {
             port,
             server: None,
             tunnel: None,
+            proxy: None,
             message: "Local access only. Start a tunnel to share this gateway.".into(),
         }
     }
@@ -297,6 +300,25 @@ impl Panel {
             .map_err(|e| e.to_string())?;
         Ok(file)
     }
+    // Only the proxy ingress is reachable through the configured reverse proxy.
+    // Closing it must never leave a route to a subsequently started local gateway.
+    fn start_https(&mut self, host: &str, port: &str, token: &str) -> Result<String> {
+        if self.server.is_some() || self.tunnel.is_some() || self.proxy.is_some() {
+            return Err("Stop the gateway and end any connector before starting HTTPS.".into());
+        }
+        let port = port.parse::<u16>().ok().filter(|p| *p >= 1024 && *p != self.port)
+            .ok_or("Choose a separate proxy port from 1024 to 65535.".to_string())?;
+        drop(self.lock()?);
+        let ingress = Route::on_port(port).map_err(|_| "Proxy port is in use.")?;
+        drop(TcpListener::bind(("127.0.0.1",self.port)).map_err(|_| "Gateway port is in use.")?);
+        let proxy = ddns::Proxy::start(host,token)?;
+        self.proxy = Some((proxy, ingress));
+        if let Err(e) = self.start() {
+            self.halt();
+            return Err(e);
+        }
+        Ok(format!("Forward HTTPS and WebSockets to 127.0.0.1:{port} with your TLS proxy. Verify the public URL before pairing."))
+    }
     fn start(&mut self) -> Result<()> {
         if self.server.is_some() {
             return Ok(());
@@ -308,6 +330,7 @@ impl Panel {
             .tunnel
             .as_ref()
             .map(|t| t.url.clone())
+            .or_else(|| self.proxy.as_ref().map(|(p,_)| p.url.clone()))
             .unwrap_or_else(|| format!("http://localhost:{}", self.port));
         let mut cmd = Command::new(self.bin.join("desqlo-server"));
         let mut proc = Process(
@@ -343,6 +366,7 @@ impl Panel {
         Ok(())
     }
     fn halt(&mut self) {
+        self.proxy = None;
         if let Some(t) = &mut self.tunnel {
             t.active = false;
             t.route.close();
@@ -414,6 +438,9 @@ impl Panel {
     }
     fn action(&mut self, action: i32, a: &str, b: &str) -> Result<&'static str> {
         let tailnet = self.tunnel.as_ref().is_some_and(|t| t.tailnet);
+        if self.proxy.is_some() && matches!(action, 1 | 3..=6 | 14) {
+            return Err("Stop Public HTTPS first.".into());
+        }
         if tailnet && matches!(action, 3..=6) {
             return Err("Stop Tailscale sharing first.".into());
         }
@@ -485,6 +512,7 @@ impl Panel {
                     .as_ref()
                     .filter(|t| t.active)
                     .map(|t| t.url.clone())
+                    .or_else(|| self.proxy.as_ref().map(|(p,_)| p.url.clone()))
                     .unwrap_or_else(|| format!("http://localhost:{}", self.port));
                 if self.server.is_none() {
                     return Err("Start this server first.".into());
@@ -515,6 +543,9 @@ impl Panel {
                 self.message = "Server stopped. Sharing disabled.".into();
             }
         }
+        if let Some((_, route)) = &mut self.proxy {
+            route.tick(self.server.as_ref().map(|_| self.port));
+        }
         if let Some(t) = &mut self.tunnel {
             if t.process.0.try_wait().ok().flatten().is_some() {
                 if t.tailnet {
@@ -541,7 +572,7 @@ impl Panel {
             Some(t) if t.tailnet => "Tailscale",
             Some(t) if t.active => "Forwarding",
             Some(_) => "Paused",
-            None => "Off",
+            None => self.proxy.as_ref().map_or("Off", |(p,_)| p.status()),
         };
         [
             format!(
@@ -551,6 +582,7 @@ impl Panel {
             self.tunnel
                 .as_ref()
                 .map(|t| t.url.clone())
+                .or_else(|| self.proxy.as_ref().map(|(p,_)| p.url.clone()))
                 .unwrap_or_else(|| format!("http://localhost:{}", self.port)),
             self.message.clone(),
         ]
@@ -696,6 +728,26 @@ mod tests {
         run(&mut p, 4);
         assert!(p.tunnel.is_none());
         run(&mut p, 2);
+        let ingress = TcpListener::bind(("127.0.0.1",0)).unwrap();
+        let port = ingress.local_addr().unwrap().port();
+        assert!(p.start_https(host,&port.to_string(),"").is_err());
+        drop(ingress);
+        assert!(p.start_https(host,&p.port.to_string(),"").is_err());
+        p.start_https(host,&port.to_string(),"").unwrap();
+        assert_eq!(p.snapshot()[1],"https://desk.example.org");
+        assert!(p.action(3,"","").is_err() && p.action(14,"","").is_err());
+        let mut conn = TcpStream::connect(("127.0.0.1",port)).unwrap();
+        conn.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        conn.write_all(b"GET / HTTP/1.1\r\nHost: desk.example.org\r\nConnection: close\r\n\r\n").unwrap();
+        p.tick();
+        let mut status = [0;12];
+        std::io::Read::read_exact(&mut conn,&mut status).unwrap();
+        assert_eq!(&status,b"HTTP/1.1 200");
+        run(&mut p,2);
+        assert!(p.proxy.is_none());
+        run(&mut p,1);
+        assert!(TcpStream::connect(("127.0.0.1",port)).is_err());
+        run(&mut p,2);
         let busy = p.home.join("busy");
         fs::write(&busy, b"fixture").unwrap();
         assert!(p.action(14, "", "").is_err());
