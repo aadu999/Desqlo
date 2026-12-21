@@ -296,6 +296,11 @@ impl Database {
                 PRIMARY KEY(device,report_id)
             );
             CREATE INDEX IF NOT EXISTS receipt_order ON report_receipts(device,suite,finished);
+            CREATE TABLE IF NOT EXISTS rejected_receipts (
+                device TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+                report_id TEXT NOT NULL, received INTEGER NOT NULL, finished INTEGER NOT NULL,
+                PRIMARY KEY(device,report_id)
+            );
             CREATE TABLE IF NOT EXISTS receipt_floor (
                 device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE, finished INTEGER NOT NULL
             );

@@ -682,12 +682,12 @@ async fn handle_agent_socket(state: AppState, socket: WebSocket) {
                                 }
                                 last_report = Some(std::time::Instant::now());
                                 let Some(runs) = desqlo_proto::monitor::parse_runs(&summary) else { continue };
-                                if runs.iter().any(|r| r.finished_at > unix_now_secs()+300) { continue; }
+                                let received_at=unix_now_secs();
                                 let _guard = state.device_admission.lock().await;
                                 if !state.live_agents.get(&device_id).is_some_and(|c| c.conn_id == conn_id) {
                                     break;
                                 }
-                                if crate::evidence::ingest(&state.db,&device_id,&runs,unix_now_secs()).await.is_err() {
+                                if crate::evidence::ingest(&state.db,&device_id,&runs,received_at).await.is_err() {
                                     eprintln!("Failed to save test report");
                                     break;
                                 }

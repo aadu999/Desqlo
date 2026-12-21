@@ -131,6 +131,7 @@ pub async fn run(state: AppState) {
 
 async fn sample(state: &AppState) -> Result<(Alerts, i64), desqlo_server::DbError> {
     let devices = state.db.list_devices().await?;
+    let cleared_ids = desqlo_server::evidence::cleared_failures(&state.db).await?;
     let now = unix_now_secs();
     let mut active = Alerts::new();
     let mut failures = Failures::new();
@@ -140,13 +141,14 @@ async fn sample(state: &AppState) -> Result<(Alerts, i64), desqlo_server::DbErro
             .as_deref()
             .and_then(parse_runs)
             .unwrap_or_default();
-        for alert in evaluate(
+        let alerts = evaluate(
             state.online_devices.contains_key(&d.id),
             d.quarantined,
             d.last_seen_at,
             &runs,
             now,
-        ) {
+        );
+        for alert in desqlo_server::evidence::current_alerts(&d.id, &runs, &cleared_ids, alerts) {
             let key = (d.id.clone(), json!(alert).to_string());
             if let desqlo_proto::monitor::Alert::Failed(suite) = &alert {
                 let mut selected = runs.iter().filter(|r| r.suite == *suite);
@@ -187,13 +189,36 @@ async fn repeated_samples_and_restart_preserve_one_open_incident() {
     record(&db, &active, 10, &failures).await.unwrap();
     db.pool().close().await;
     let db = Database::open(&path).await.unwrap();
+    use desqlo_server::evidence::{cleared_failures, current_alerts, ingest};
+    ingest(&db, "a", &[], 11).await.unwrap();
+    record(&db, &Alerts::new(), 12, &failures).await.unwrap();
+    ingest(&db, "a", std::slice::from_ref(&run), 13)
+        .await
+        .unwrap();
+    let cleared = cleared_failures(&db).await.unwrap();
+    let observed = |r: &TestRun| {
+        current_alerts(
+            "a",
+            std::slice::from_ref(r),
+            &cleared,
+            evaluate(true, false, Some(14), std::slice::from_ref(r), 14),
+        )
+    };
+    assert!(observed(&run).is_empty());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM fleet_incidents")
+            .fetch_one(db.pool())
+            .await
+            .unwrap(),
+        1
+    );
     run.finished_at = 17;
+    assert_eq!(observed(&run).len(), 1);
     desqlo_server::evidence::ingest(&db, "a", std::slice::from_ref(&run), 18)
         .await
         .unwrap();
     failures.insert(key, run);
     record(&db, &active, 20, &failures).await.unwrap();
-    record(&db, &Alerts::new(), 30, &failures).await.unwrap();
     record(&db, &active, 40, &failures).await.unwrap();
     let rows = sqlx::query_as::<_, (i64, Option<i64>)>(
         "SELECT opened,cleared FROM fleet_incidents ORDER BY opened",
@@ -201,7 +226,7 @@ async fn repeated_samples_and_restart_preserve_one_open_incident() {
     .fetch_all(db.pool())
     .await
     .unwrap();
-    assert_eq!(rows, [(10, Some(30)), (40, None)]);
+    assert_eq!(rows, [(10, Some(12)), (20, None)]);
     let receipts: Vec<i64> = sqlx::query_scalar(
         "SELECT json_extract(failure,'$.received_at') FROM incident_sources ORDER BY opened",
     )

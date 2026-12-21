@@ -1139,6 +1139,9 @@ async fn list_devices(
     _session: AuthenticatedSession,
 ) -> Result<Json<Vec<DeviceListItem>>, AuthError> {
     let rows = state.db.list_devices().await?;
+    let cleared_ids = crate::evidence::cleared_failures(&state.db)
+        .await
+        .map_err(DbError::from)?;
     let receipts: Vec<(String, Option<i64>)> =
         sqlx::query_as("SELECT report_id,received FROM report_receipts WHERE current=1")
             .fetch_all(state.db.pool())
@@ -1203,7 +1206,7 @@ async fn list_devices(
                     })
                     .collect(),
                 incidents: incidents.remove(&dev.id).unwrap_or_default(),
-                alerts,
+                alerts: crate::evidence::current_alerts(&dev.id, &test_runs, &cleared_ids, alerts),
                 test_runs,
                 id: dev.id,
                 label: dev.label,
