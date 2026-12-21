@@ -45,6 +45,28 @@ pub enum Commands {
     },
     /// Immediately disable a delegate and release queued work.
     RevokeDelegate { name: String },
+    /// Provision a private, single-gateway Desqlo relay. Copy only anywhere.json to Server.
+    RelayInit {
+        /// The public DNS hostname pointing at this relay.
+        host: String,
+        #[arg(long, default_value = "desqlo-relay")]
+        dir: PathBuf,
+        #[arg(long, default_value_t = 9443)]
+        port: u16,
+        /// Optional fixed connector IP. Certificate validation still uses the hostname.
+        #[arg(long)]
+        ip: Option<std::net::IpAddr>,
+    },
+    /// Run the Desqlo public relay. No device database or browser TLS keys are needed.
+    Relay {
+        #[arg(long, default_value = "desqlo-relay")]
+        dir: PathBuf,
+        #[arg(long, default_value = "0.0.0.0:443")]
+        public: SocketAddr,
+        /// Interface for authenticated Server connections.
+        #[arg(long, default_value = "0.0.0.0")]
+        bind: std::net::IpAddr,
+    },
     /// Start the HTTP/WebSocket gateway server.
     Serve {
         #[arg(long, env = "DESQLO_LISTEN_ADDR", default_value = "127.0.0.1:8090")]
@@ -66,6 +88,9 @@ pub enum Commands {
         /// Absolute private directory for automatic certificate renewal.
         #[arg(long, requires = "direct_https")]
         acme_cache: Option<PathBuf>,
+        /// Connect out to your private Desqlo relay. Both local listeners must use loopback.
+        #[arg(long, requires = "direct_https")]
+        relay_file: Option<PathBuf>,
     },
 }
 

@@ -1,4 +1,7 @@
+mod anywhere;
 mod direct;
+mod edge;
+mod outbound;
 mod watch;
 use std::net::SocketAddr;
 use std::process::ExitCode;
@@ -20,9 +23,26 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
+    // Relay deployments do not open the application database.
+    match &cli.command {
+        Commands::RelayInit {
+            host,
+            dir,
+            port,
+            ip,
+        } => return anywhere::init(host, dir, *port, *ip),
+        Commands::Relay { dir, public, bind } => {
+            return tokio::select! {
+                result = anywhere::listen(dir,*public,*bind) => result,
+                _ = shutdown_signal() => Ok(()),
+            };
+        }
+        _ => {}
+    }
     let db = Database::open(&cli.db).await?;
 
     match cli.command {
+        Commands::RelayInit { .. } | Commands::Relay { .. } => unreachable!(),
         Commands::InitAdmin { username, password } => {
             let pw = match password {
                 Some(p) => p,
@@ -63,6 +83,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         cmd @ Commands::Serve { .. } => {
             let direct = direct::Settings::parse(&cmd)?;
+            let link = anywhere::Link::from_command(&cmd)?;
             let config = cmd
                 .into_serve_config(cli.db)
                 .ok_or("invalid serve command")?;
@@ -89,7 +110,27 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             });
             let serve = async {
                 if let Some(https) = https {
-                    tokio::try_join!(async { http.await }, https.run(app, tls_stop))?;
+                    let secure = async move {
+                        if let Some(link) = link {
+                            let (ready, started) = tokio::sync::oneshot::channel();
+                            let mut closing = tls_stop.clone();
+                            let connector = link.run(ready);
+                            tokio::pin!(connector);
+                            // Do not contact ACME before the relay accepts this gateway.
+                            tokio::select! {
+                                _ = closing.changed()=>return Ok(()),
+                                result=&mut connector=>return result,
+                                ok=started=>ok.map_err(|_|std::io::Error::other("relay stopped"))?,
+                            }
+                            tokio::select! {
+                                result=&mut connector=>result,
+                                result=https.run(app,tls_stop)=>result,
+                            }
+                        } else {
+                            https.run(app, tls_stop).await
+                        }
+                    };
+                    tokio::try_join!(async { http.await }, secure)?;
                 } else {
                     http.await?;
                 }

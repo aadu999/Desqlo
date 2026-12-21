@@ -121,6 +121,15 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: packaging/linux/make-dist.sh --build --deb --out dist --label ${{ matrix.label }} ${{ matrix.dist_flags }}
+      - name: Test Anywhere relay reconnect and HTTPS on Ubuntu
+        if: matrix.rust_target == ''
+        run: |
+          if [ "$(uname -m)" = x86_64 ]; then
+            npm ci --prefix tests/e2e --ignore-scripts --no-audit --no-fund
+            python3 tests/anywhere_smoke.py target/release --browser
+          else
+            python3 tests/anywhere_smoke.py target/release
+          fi
       - name: Test desktop installation, upgrade and native navigation
         if: matrix.rust_target == ''
         run: |
@@ -171,6 +180,11 @@ jobs:
           key: release-${{ matrix.target }}
       - name: Build release binaries
         run: cargo build --release --locked -p desqlo-server -p desqlo-agent -p aether-mcp --target ${{ matrix.target }}
+      - name: Test Anywhere relay reconnect and HTTPS on Apple Silicon
+        if: matrix.target == 'aarch64-apple-darwin'
+        run: |
+          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+          python3 tests/anywhere_smoke.py target/${{ matrix.target }}/release
       - name: Package tarball
         env:
           INPUT_VERSION: ${{ github.event.inputs.version }}

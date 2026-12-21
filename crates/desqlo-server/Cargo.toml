@@ -6,6 +6,8 @@ license.workspace = true
 description = "Desqlo remote access server (web console, auth and E2EE relay)"
 
 [dependencies]
+rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs"] }
+subtle = "2"
 async-trait = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio", "service"] }
@@ -74,7 +76,6 @@ assets = [
 ]
 
 [dev-dependencies]
-rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs"] }
 ed25519-dalek = { workspace = true }
 http-body-util = { workspace = true }
 tokio-tungstenite = { workspace = true }

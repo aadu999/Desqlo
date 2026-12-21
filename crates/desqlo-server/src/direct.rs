@@ -31,6 +31,33 @@ pub struct Settings {
     cache: PathBuf,
 }
 
+pub fn valid_host(host: &str) -> bool {
+    !(host.len() > 253
+        || !host.contains('.')
+        || !host.split('.').all(|s| {
+            !s.is_empty()
+                && s.len() <= 63
+                && !s.starts_with('-')
+                && !s.ends_with('-')
+                && s.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+        || matches!(
+            host.rsplit('.').next(),
+            Some(
+                "local"
+                    | "localhost"
+                    | "internal"
+                    | "test"
+                    | "invalid"
+                    | "example"
+                    | "onion"
+                    | "arpa"
+            )
+        )
+        || !matches!(url::Url::parse(&format!("https://{host}")).ok().as_ref().and_then(|u|u.domain()), Some(d) if d==host))
+}
+
 impl Settings {
     pub fn parse(cmd: &Commands) -> Result<Option<Self>, &'static str> {
         let Commands::Serve {
@@ -53,32 +80,7 @@ impl Settings {
             return Err("Direct HTTPS requires a loopback HTTP listener and a fixed TLS port.");
         }
         let host = rp_id.as_str();
-        if rp_origin != &format!("https://{host}")
-            || host.len() > 253
-            || !host.contains('.')
-            || !host.split('.').all(|s| {
-                !s.is_empty()
-                    && s.len() <= 63
-                    && !s.starts_with('-')
-                    && !s.ends_with('-')
-                    && s.bytes()
-                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            })
-            || matches!(
-                host.rsplit('.').next(),
-                Some(
-                    "local"
-                        | "localhost"
-                        | "internal"
-                        | "test"
-                        | "invalid"
-                        | "example"
-                        | "onion"
-                        | "arpa"
-                )
-            )
-            || !matches!(url::Url::parse(rp_origin).ok().as_ref().and_then(|u|u.domain()), Some(d) if d==host)
-        {
+        if rp_origin != &format!("https://{host}") || !valid_host(host) {
             return Err(
                 "Use a public DNS name for --rp-id and exactly https://NAME for --rp-origin.",
             );
