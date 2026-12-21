@@ -19,7 +19,8 @@ if [ -e /etc/desqlo-relay ] || [ -e /usr/local/lib/desqlo-relay ] ||
     echo "Existing relay or service account found. Preserve its keys and follow the upgrade guide." >&2
     exit 1
 fi
-echo "This installs and starts a public Desqlo relay on TCP 443 and 9443. No firewall or DNS changes."
+echo "This installs and starts a public Desqlo relay on TCP 443 and 9443."
+echo "The relay also tries to serve STUN on UDP 3478 for optional direct connections. No firewall or DNS changes."
 printf 'Install on this public server? [y/N] '
 read -r answer
 case "$answer" in y|Y|yes) ;; *) exit 0 ;; esac

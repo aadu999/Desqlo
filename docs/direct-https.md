@@ -11,7 +11,7 @@ This feature is in the development build. The stable 0.5.0 release predates it. 
 | Your ISP uses carrier-grade NAT or blocks inbound traffic | Use [Anywhere](anywhere.md) with your own relay or run Desqlo Server on a reachable computer you control. Use Agent on the private computer to join that gateway over outbound HTTPS. |
 | You have a working tunnel or proxy | Keep its hostname and pairing. Use the existing route unless you intend to change origins. See [reverse proxy configuration](duckdns.md). |
 
-In the first two cases the browser connects directly to the computer running Server, and the desktop host uses loopback. For other enrolled computers, Server relays the encrypted session. There is no automatic NAT hole punching or hosted relay discovery. Dynamic DNS alone cannot make a private address reachable.
+In the first two cases the browser connects directly to the computer running Server, and the desktop host uses loopback. For other enrolled computers, Server relays the encrypted session. For UDP hole punching with a relay fallback see [Anywhere](anywhere.md#direct-udp). Dynamic DNS alone cannot make a private address reachable.
 
 ## Before turning on public access
 

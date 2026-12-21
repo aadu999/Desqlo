@@ -1,6 +1,6 @@
 # Direct observer downlink (experimental)
 
-By default every application packet travels through the gateway. On a LAN or routed private network you can give the browser a shorter path for encrypted agent replies, including screen tiles. The browser continues to send **all** requests, acknowledgements and keepalives via the authenticated gateway. A gateway is always required.
+This page covers the manually configured WebSocket path. For automatic UDP negotiation see [Anywhere](anywhere.md#direct-udp). Without a direct path every application packet travels through the gateway. On a LAN or routed private network you can give the browser a shorter path for encrypted agent replies, including screen tiles. The browser continues to send **all** requests, acknowledgements and keepalives via the authenticated gateway. A gateway is always required.
 
 The viewer automatically selects a configured endpoint by device fingerprint for browser observer sessions. It requires a reachable endpoint. There is no LAN scan, NAT traversal, TURN or direct control. Trusted operators and older clients stay on the relay.
 
@@ -81,7 +81,7 @@ The following assignments are open. The [Guard release gates](aether-guard.md#ne
 | Priority | Work | Acceptance check |
 | --- | --- | --- |
 | P0 | Host authorization and session identity | Verify client identity and expiry on the destination. Prove that a changed principal, a revoked login or a replaced device key cannot continue a direct stream. |
-| P0 | Automatic connectivity across NAT | Evaluate established ICE implementations with authenticated signaling and explicit address disclosure policy. Test separate NATs, blocked UDP, network changes and forced relay fallback. Require the same revocation and ordering guarantees on every path. |
+| P0 | Automatic connectivity across NAT | Validate the Anywhere ICE preview and its address disclosure policy. Test separate NATs, blocked UDP, network changes and forced relay fallback. Require the same revocation and ordering guarantees on every path. |
 | P1 | Hardware encoding and automatic codec selection | Measure H.264 and AV1 against the tile stream on matched desktop and motion traces. Compare end-to-end delay, bytes, CPU and text fidelity. Verify lossless recovery and fallback without hardware. |
 | P1 | Mobile efficiency | Measure data, thermal impact and power use on real iOS and Android devices. Check background pause, reconnect and key verification after Wi-Fi and cellular transitions. |
 | P2 | Fleet network quality | Define opt-in aggregate metrics and retention. Test stale hosts and verify reports exclude screen content, credentials, destinations and device network addresses. |
