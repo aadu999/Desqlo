@@ -4,6 +4,7 @@ import { labels, knownTools } from "./catalog.js";
 import { AgentWorkspace } from "./terminal.js";
 import { providerPicker, providerSetup } from "./advisor.js";
 import { api } from "./api.js";
+import { localDraft, balance } from "./orchestrator.js";
 import { pinStatus } from "./pins.js";
 
 export function splitWork(text) {
@@ -53,19 +54,24 @@ export class AllocationPanel {
     this.history = h("div",{class:"allocation-rows"});
     this.remote = h("div",{class:"allocation-remote"});
     this.notice = h("span",{role:"status",class:"muted"});
+    this.preflight = h("small",{class:"muted","aria-live":"polite"});
+    this.rebalance = button("Rebalance",()=>this.balanceRows());
     this.review = button("Review assignments",()=>this.dispatch(),true);
     this.root = h("section",{class:"panel allocation"},
       h("div",{class:"allocation-main"},
         h("div",{class:"allocation-bar"},h("h2",{},"Task manager"),button("Add computer",()=>this.addComputer())),
         this.pool,this.notice,
-        h("h3",{},"Split work"),h("small",{class:"muted"},"One instruction per line. Only the assigned agent receives that instruction."),
-        this.input,h("div",{class:"allocation-bar"},button("Split and assign",()=>this.split()),
+        h("h3",{},"Plan work"),h("small",{class:"muted"},"Plan locally turns one goal into up to four parallel analyses without an API call. For manual tasks, enter one instruction per line and choose Split and assign."),
+        this.input,h("div",{class:"allocation-bar"},button("Plan locally",()=>this.planLocal(),true),button("Split and assign",()=>this.split()),
           button("Suggest with AI",()=>this.suggest()),button("Add part",()=>this.addRow(""))),
-        this.editor,this.review,
+        this.editor,this.preflight,h("div",{class:"allocation-bar"},this.rebalance,this.review),
         h("h3",{},"Session activity"),h("small",{class:"muted"},"Unlock a computer to retrieve its retained task results. Unsent plans stay in this browser until disconnect."),
         this.history,this.remote));
     ctx.container.append(this.root);
-    this.editor.addEventListener("input",()=>this.version++);
+    this.editor.addEventListener("input",()=>{
+      this.version++;
+      this.checkDraft(this.slots());
+    });
     this.refresh();
   }
 
@@ -181,17 +187,64 @@ export class AllocationPanel {
         ...slots.map(s=>h("option",{value:s.key},s.name)));
       row.select.value=row.key;
     }
-    this.review.disabled=!this.rows.length || !!this.reviewing;
+    this.checkDraft(slots);
     this.history.replaceChildren(...this.jobs.map(job=>job.card));
+  }
+
+  checkDraft(slots) {
+    this.rebalance.hidden=!this.rows.length;
+    this.rebalance.disabled=!slots.length || !!this.reviewing;
+    this.review.disabled=true;
+    let message="";
+    if (!slots.length) message="No idle agents. Unlock a task workspace, close a finished terminal or add a computer.";
+    else if (this.rows.length>slots.length) message="Only "+slots.length+" agents are idle. Remove extra parts or add a computer.";
+    else if (this.rows.length) {
+      try {
+        const plan=checkPlan(this.rows.map(r=>({key:r.select.value,prompt:r.text.value})),slots);
+        const hosts=new Set(plan.map(item=>item.host)).size;
+        const temporary=plan.filter(item=>!item.host.agents.feed).length;
+        message=plan.length+" ready · "+hosts+(hosts===1?" computer":" computers");
+        if (temporary) message+=" · "+temporary+" end on disconnect";
+        if (hosts<plan.length) message+=" · Shared workspace. Avoid overlapping edits.";
+        this.review.disabled=!!this.reviewing;
+      } catch(err) { message=err.message; }
+    }
+    if (this.preflight.textContent!==message) this.preflight.textContent=message;
+  }
+
+  balanceRows() {
+    const keys=balance(this.slots(),this.rows.length);
+    this.rows.forEach((row,i)=>{row.key=keys[i]||"";});
+    this.version++;
+    this.refresh();
+  }
+
+  async planLocal() {
+    try {
+      if (this.rows.length) {
+        const ok=await modal({title:"Replace draft parts?",signal:this.abortSignal(),
+          body:h("p",{},"Planning again replaces the instructions and assignments below. Running tasks are unaffected."),
+          actions:[{label:"Cancel",value:false},{label:"Replace draft",value:true,kind:"primary"}]});
+        if (!ok || this.destroyed) return;
+      }
+      const parts=localDraft(this.input.value,this.slots().length);
+      this.rows=[];
+      this.editor.replaceChildren();
+      parts.forEach(part=>this.addRow(part));
+      this.balanceRows();
+      this.notice.textContent="Local draft · Each selected agent receives the goal after approval. Analysis instructions are not a sandbox.";
+      this.rows[0].text.focus();
+    } catch(err) { this.notice.textContent=err.message; }
   }
 
   addRow(prompt) {
     if (this.rows.length>=12) return toast("Review up to 12 parts at a time.");
     const slot=this.slots().find(s=>!this.rows.some(r=>r.key===s.key));
     const row={key:slot?.key||""};
-    row.select=h("select",{class:"input","aria-label":"Assigned agent",onchange:()=>{row.key=row.select.value;}});
+    row.select=h("select",{class:"input","aria-label":"Assigned agent",onchange:()=>{row.key=row.select.value;this.checkDraft(this.slots());}});
     row.text=h("textarea",{class:"input",rows:2,"aria-label":"Part instructions"});
     row.text.value=prompt;
+    if (prompt.length>180) row.text.rows=5;
     row.root=h("div",{class:"allocation-part"},row.text,row.select,button("Remove",()=>{
       this.version++;
       row.root.remove();
