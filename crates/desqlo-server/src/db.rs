@@ -236,6 +236,14 @@ impl Database {
                 task_id TEXT UNIQUE NOT NULL REFERENCES model_jobs(task_id) ON DELETE CASCADE,
                 PRIMARY KEY (mission,step)
             );
+            -- Independent of task pruning. Retain only an opaque key and expiry.
+            CREATE TABLE IF NOT EXISTS mission_receipts (
+                mission TEXT PRIMARY KEY, expires INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS mission_receipt_expiry ON mission_receipts(expires);
+            INSERT OR IGNORE INTO mission_receipts(mission,expires)
+                SELECT mission,max(created)+86400 FROM mission_steps
+                JOIN work_items ON task_id=id GROUP BY mission;
             CREATE TABLE IF NOT EXISTS incident_jobs (
                 task_id TEXT PRIMARY KEY REFERENCES model_jobs(task_id) ON DELETE CASCADE,
                 device TEXT NOT NULL, suite TEXT NOT NULL, opened INTEGER NOT NULL,

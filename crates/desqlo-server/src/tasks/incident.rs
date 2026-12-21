@@ -155,13 +155,31 @@ pub(super) fn owner_task(row: SqliteRow) -> Value {
     }
     t
 }
-pub(super) async fn unused(db: &mut SqliteConnection, id: &str) -> Result<(), AuthError> {
-    if sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM mission_steps WHERE mission=?)")
-        .bind(id)
-        .fetch_one(db)
+
+// Both launch paths reserve inside their writer transaction, so failed
+// submissions roll back. An eligible report cannot finish after submission.
+// Keep the exact 24-hour boundary, just like the freshness check in freeze.
+pub(super) async fn reserve(
+    db: &mut SqliteConnection,
+    id: &str,
+    now: i64,
+) -> Result<(), AuthError> {
+    sqlx::query("DELETE FROM mission_receipts WHERE expires < ?")
+        .bind(now)
+        .execute(&mut *db)
         .await
-        .map_err(DbError::from)?
-    {
+        .map_err(DbError::from)?;
+    let inserted = sqlx::query(
+        "INSERT OR IGNORE INTO mission_receipts(mission,expires)
+         SELECT ?,? WHERE NOT EXISTS(SELECT 1 FROM mission_steps WHERE mission=?)",
+    )
+    .bind(id)
+    .bind(now + 86400)
+    .bind(id)
+    .execute(db)
+    .await
+    .map_err(DbError::from)?;
+    if inserted.rows_affected() != 1 {
         return Err(AuthError::Conflict(
             "Mission already submitted. Check the task board.".into(),
         ));
@@ -201,7 +219,7 @@ pub(super) async fn launch(
             .await
             .map_err(DbError::from)?;
     let now = unix_now_secs();
-    unused(&mut tx, &id).await?;
+    reserve(&mut tx, &id, now).await?;
     let key = Key {
         device: plan.device,
         suite: plan.suite,
@@ -532,5 +550,65 @@ mod tests {
         let brief = poll(&judge, "review").await.unwrap().0["task"].clone();
         assert_eq!(brief["inputs"][0]["id"], claimed["id"]);
         assert!(!brief.to_string().contains("private-A"));
+
+        // The complete graph can disappear well before R1 ages out.
+        let id = mission["mission"].as_str().unwrap().to_string();
+        let mut conn = db.pool().acquire().await.unwrap();
+        sqlx::query("UPDATE work_items SET status='completed'")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        sqlx::query(
+            "WITH RECURSIVE nums(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM nums WHERE n<100)
+            INSERT INTO work_items(id,title,instructions,status,created,updated)
+            SELECT 'recent-'||n,'recent','','completed',?,? FROM nums",
+        )
+        .bind(now + 100)
+        .bind(now + 100)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        prune(&mut conn).await.unwrap();
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM mission_steps")
+                .fetch_one(&mut *conn)
+                .await
+                .unwrap(),
+            0
+        );
+        sqlx::query("DELETE FROM model_spend")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        drop(conn);
+        let mut replay = plan();
+        replay.id = id.clone();
+        assert!(
+            matches!(start(replay).await,Err(AuthError::Conflict(message)) if message.contains("already submitted"))
+        );
+        let ordinary = Mission {
+            id: id.clone(),
+            title: "ordinary".into(),
+            goal: "check".into(),
+            analysts: vec!["alpha".into()],
+            reviewer: "judge".into(),
+            max_claims: 2,
+            backup: None,
+            revision_criteria: None,
+            not_before: None,
+        };
+        assert!(
+            matches!(super::super::launch(State(state.clone()),SteppedUpSession(owner()),Json(ordinary)).await,Err(AuthError::Conflict(message)) if message.contains("already submitted"))
+        );
+        assert!(start(plan()).await.is_ok());
+        let mut conn = db.pool().acquire().await.unwrap();
+        let expires =
+            sqlx::query_scalar::<_, i64>("SELECT expires FROM mission_receipts WHERE mission=?")
+                .bind(&id)
+                .fetch_one(&mut *conn)
+                .await
+                .unwrap();
+        assert!(reserve(&mut conn, &id, expires).await.is_err());
+        assert!(reserve(&mut conn, &id, expires + 1).await.is_ok());
     }
 }

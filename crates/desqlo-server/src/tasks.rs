@@ -350,7 +350,7 @@ async fn launch(
             .await
             .map_err(DbError::from)?;
     let now = unix_now_secs();
-    incident::unused(&mut tx, &id).await?;
+    incident::reserve(&mut tx, &id, now).await?;
     if let Some(backup) = &plan.backup
         && (plan.analysts.contains(backup) || backup == &plan.reviewer ||
             !backup_allowed(&s, backup) ||
