@@ -1,3 +1,21 @@
+// Keep route health separate from the result of the last local action.
+static int routeIssue(const char *status){
+    return strstr(status,"DNS retry") || strstr(status,"TLS retry") || strstr(status,"DuckDNS failed");
+}
+static int routePending(const char *status){
+    return strstr(status,"Requesting TLS")!=NULL;
+}
+static int activityIssue(const char *detail){
+    return !strncmp(detail,"Unavailable",11) || strstr(detail,"exited") || strstr(detail,"failed");
+}
+// The bridge sends Working… before every result. A queued snapshot from
+// before the click must not unlock the form while the request is in flight.
+static int awaitingStart;
+static void beginAction(void){busy=1;awaitingStart=1;}
+static int inProgress(const char *detail){
+    if(!strcmp(detail,"Working…")){awaitingStart=0;return 1;}
+    return awaitingStart;
+}
 // Shared artwork in logical points, with the origin in the top left.
 static const char *heading(const char *section){
     if(!strcmp(section,"Gateway")) return "Your gateway";

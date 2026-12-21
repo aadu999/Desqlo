@@ -146,6 +146,7 @@ static void clicked(GtkButton *sender,gpointer data){
         args[i]=!e?"":GTK_IS_ENTRY(e)?gtk_entry_get_text(GTK_ENTRY(e)):gtk_combo_box_get_active_id(GTK_COMBO_BOX(e));
     }
     last_action=GTK_WIDGET(sender);
+    beginAction();
     submit(n,tab,args);
     progress(TRUE);
     gtk_label_set_text(GTK_LABEL(notice_title),gtk_button_get_label(sender));
@@ -163,12 +164,16 @@ static void button(int n,const char *title){
 }
 void update_panel(const char *s,const char *u,const char *d){
     gboolean stopped=strstr(s,"Stopped")!=NULL;
-    gboolean working=g_str_equal(d,"Working…");
-    gboolean failed=g_str_has_prefix(d,"Unavailable")||g_str_has_prefix(d,"Connector exited");
+    gboolean warning=routeIssue(s),pending=routePending(s);
+    gboolean working=inProgress(d);
+    gboolean failed=!working && activityIssue(d);
     gtk_label_set_text(GTK_LABEL(state),s);
     gtk_label_set_text(GTK_LABEL(url),u);
-    toggle_style(connection,"online",!stopped);
-    gtk_image_set_from_icon_name(GTK_IMAGE(connection_icon),stopped?
+    toggle_style(connection,"online",!stopped && !warning && !pending);
+    toggle_style(connection,"problem",warning);
+    toggle_style(connection,"pending",pending);
+    gtk_image_set_from_icon_name(GTK_IMAGE(connection_icon),warning?
+        "dialog-warning-symbolic":pending?"appointment-soon-symbolic":stopped?
         "media-playback-stop-symbolic":"emblem-ok-symbolic",GTK_ICON_SIZE_MENU);
     progress(working);
     toggle_style(notice,"problem",failed);
@@ -214,7 +219,9 @@ void show_qr(const char *value,const char *description,const unsigned char *data
     int result=gtk_dialog_run(GTK_DIALOG(d));
     if(g_main_context_find_source_by_id(NULL,timer))g_source_remove(timer);
     const char *args[5]={verify?gtk_entry_get_text(GTK_ENTRY(code)):"","","","",""};
+    beginAction();
     perform(context,verify && result==GTK_RESPONSE_ACCEPT?26:28,args);
+    progress(TRUE);
     gtk_widget_destroy(d);
 }
 static gboolean tick(gpointer ptr){refresh(context);return TRUE;}
@@ -261,6 +268,8 @@ static void theme(void){
       "#desqlo .connection,#desqlo .notice {background:#152134;border:1px solid #273950;"
       "border-radius:13px;padding:10px 15px;color:#93abc7;}"
       "#desqlo .connection.online {color:#60edcd;}"
+      "#desqlo .connection.problem,#desqlo .connection.problem label {color:#ffb38e;}"
+      "#desqlo .connection.pending,#desqlo .connection.pending label {color:#83caff;}"
       "#desqlo .address {font-size:13px;color:#b3c5dd;}"
       "#desqlo .online .address {color:#60edcd;}"
       "#desqlo .notice {background:#0d1625;}"

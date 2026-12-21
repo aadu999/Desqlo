@@ -12,7 +12,7 @@ static NSScrollView *notice;
 static NSTextField *noticeTitle;
 static NSProgressIndicator *spinner;
 static NSView *signalDot;
-static BOOL isAgent;
+static BOOL isAgent,compact;
 static int used[8];
 static NSView *pages[8];
 static NSButton *nav[8];
@@ -92,10 +92,11 @@ static void selectPage(int index){
     }
     headline.stringValue=@(heading(names[index]));summary.stringValue=@(hints[index]);
     if(notice){
-        CGFloat h=NSHeight(window.contentView.bounds)-270-used[index];
-        notice.frame=NSMakeRect(245,23,705,h);
-        noticeTitle.frame=NSMakeRect(247,h+32,670,19);
-        spinner.frame=NSMakeRect(930,h+32,16,16);
+        CGFloat h=NSHeight(window.contentView.bounds)-(compact?242:270)-used[index];
+        CGFloat y=h+(compact?17:32);
+        notice.frame=NSMakeRect(245,compact?12:23,705,h);
+        noticeTitle.frame=NSMakeRect(247,y,670,19);
+        spinner.frame=NSMakeRect(930,y,16,16);
     }
     [window recalculateKeyViewLoop];
 }
@@ -120,7 +121,7 @@ static void tab(const char *title,const char *hint){
     pages[page]=view;[window.contentView addSubview:view];
     top=329;
 }
-static void row(void){left=0;top-=47;used[page]=329-top;}
+static void row(void){left=0;top-=compact?42:47;used[page]=329-top;}
 static void addButton(ClassicButton *b){
     CGFloat width=ceil([b.title sizeWithAttributes:@{NSFontAttributeName:b.font}].width)+34;
     b.frame=NSMakeRect(left,top,MAX(width,92),38);
@@ -180,7 +181,7 @@ static int current(void){return selected;}
 - (void)click:(NSButton *)sender{
     if(busy)return;
     int n=(int)sender.tag,tab=current();
-    if(n>=60 && n<=60+page){ [window makeFirstResponder:nil];selectPage(n-60);return; }
+    if(!isAgent && n>=60 && n<=60+page){ [window makeFirstResponder:nil];selectPage(n-60);return; }
     if(n==49||n==50){
         NSAlert *alert=[NSAlert new];
         BOOL screen=CGPreflightScreenCaptureAccess(),input=AXIsProcessTrusted();
@@ -208,16 +209,19 @@ static int current(void){return selected;}
         strings[i]=[e isKindOfClass:NSPopUpButton.class]?[(NSPopUpButton*)e titleOfSelectedItem]:e.stringValue;
         args[i]=strings[i]?strings[i].UTF8String:"";
     }
+    beginAction();
     submit(n,tab,args);
     for(int i=0;i<5;i++)if([entries[tab][i] isKindOfClass:NSSecureTextField.class])entries[tab][i].stringValue=@"";
 }
 @end
 void update_panel(const char *s,const char *u,const char *d){
     state.stringValue=@(s);url.stringValue=@(u);
-    signalDot.layer.backgroundColor=rgb(strstr(s,"Stopped")?SUB:MINT).CGColor;
+    BOOL warning=routeIssue(s),pending=routePending(s);
+    state.textColor=rgb(warning?0xffb38e:pending?0x83caff:TEXT);
+    signalDot.layer.backgroundColor=rgb(warning?0xffb38e:pending?0x83caff:strstr(s,"Stopped")?SUB:MINT).CGColor;
     if(![output.string isEqualToString:@(d)]){output.string=@(d);[output scrollRangeToVisible:NSMakeRange(0,0)];}
-    busy=[output.string isEqualToString:@"Working…"];
-    BOOL issue=[output.string hasPrefix:@"Unavailable"] || [output.string containsString:@"exited"] || [output.string containsString:@"failed"];
+    busy=inProgress(d);
+    BOOL issue=!busy && activityIssue(d);
     [output setAccessibilityLabel:@"Latest activity"];
     int color=issue?0xffb38e:busy?0x83caff:MINT;
     noticeTitle.stringValue=busy?@"In progress":issue?@"Needs attention":@"Activity";
@@ -250,6 +254,7 @@ void show_qr(const char *v,const char *description,const unsigned char *pixels,i
     [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSModalPanelRunLoopMode];
     NSModalResponse result=[alert runModal];[timer invalidate];
     const char *args[5]={code.stringValue.UTF8String,"","","",""};
+    beginAction();
     perform(context,verify && result==NSAlertSecondButtonReturn?26:28,args);
 }
 void show_panel(void *data,int agent,const char *h,const char *uuid,const char *port,const char *initial){
@@ -259,7 +264,7 @@ void show_panel(void *data,int agent,const char *h,const char *uuid,const char *
         controller=[Controller new];NSApp.delegate=(id)controller;
         isAgent=agent;
         int height=MIN(744, NSHeight(NSScreen.mainScreen.visibleFrame)-34);
-        height=MAX(660,height);
+        height=MAX(600,height);compact=height<690;
         window=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,990,height) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
         window.title=agent?@"Desqlo Agent":@"Desqlo Server";window.delegate=controller;window.releasedWhenClosed=NO;
         NSMenu *bar=[NSMenu new];NSMenuItem *item=[bar addItemWithTitle:@"" action:nil keyEquivalent:@""];
@@ -298,7 +303,7 @@ void show_panel(void *data,int agent,const char *h,const char *uuid,const char *
         scroll.hasVerticalScroller=YES;scroll.backgroundColor=rgb(INK);
         output=[[NSTextView alloc]initWithFrame:NSMakeRect(0,0,680,height-568)];
         output.editable=NO;output.selectable=YES;output.backgroundColor=rgb(INK);output.textColor=rgb(TEXT);
-        output.font=[NSFont systemFontOfSize:14];output.textContainerInset=NSMakeSize(10,10);
+        output.font=[NSFont systemFontOfSize:14];output.textContainerInset=NSMakeSize(10,compact?5:10);
         output.verticallyResizable=YES;output.textContainer.widthTracksTextView=YES;output.autoresizingMask=NSViewWidthSizable;scroll.documentView=output;
         [window.contentView addSubview:scroll];selectPage(startPage(names,initial));
         [window center];[window makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];
