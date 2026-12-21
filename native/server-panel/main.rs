@@ -207,6 +207,8 @@ impl Tunnel {
 }
 struct DirectHttps {
     dns: ddns::Proxy,
+    certificate: Option<bool>,
+    events: Option<mpsc::Receiver<bool>>,
     port: u16,
     cache: PathBuf,
 }
@@ -330,7 +332,13 @@ impl Panel {
                 .map_err(|_| "Local gateway port is busy.")?,
         );
         let dns = ddns::Proxy::start(host, token)?;
-        self.direct = Some(DirectHttps { dns, port, cache });
+        self.direct = Some(DirectHttps {
+            dns,
+            port,
+            cache,
+            certificate: None,
+            events: None,
+        });
         if let Err(e) = self.start_locked(lock) {
             self.halt();
             return Err(e);
@@ -423,12 +431,20 @@ impl Panel {
                 .spawn()
                 .map_err(|e| e.to_string())?,
         );
+        let (notify, events) = mpsc::channel();
+        if let Some(direct) = &mut self.direct {
+            direct.events = Some(events);
+        }
         let stdout = proc.0.stdout.take().unwrap();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(io::Result::ok) {
                 if line.starts_with("desqlo-server listening on ") {
                     let _ = tx.send(());
+                } else if line == "desqlo-https certificate-loaded" {
+                    let _ = notify.send(true);
+                } else if line == "desqlo-https certificate-error" {
+                    let _ = notify.send(false);
                 }
             }
         });
@@ -601,6 +617,18 @@ impl Panel {
                 self.message = "Server stopped. Sharing disabled.".into();
             }
         }
+        if let Some(direct) = &mut self.direct {
+            if let Some(event) = direct.events.as_ref().and_then(|rx| rx.try_iter().last()) {
+                if direct.certificate != Some(event) {
+                    direct.certificate = Some(event);
+                    self.message=if event {
+                        "Certificate loaded. Open the dashboard on another network to verify access before pairing."
+                    } else {
+                        "Certificate request failed. Check the DNS address and TCP 443 forwarding. Server will retry."
+                    }.into();
+                }
+            }
+        }
         if let Some((_, route)) = &mut self.proxy {
             route.tick(self.server.as_ref().map(|_| self.port));
         }
@@ -625,7 +653,11 @@ impl Panel {
             Some(_) => "Paused",
             None => match &self.direct {
                 Some(d) if d.dns.refresh_failed() => "Direct · DNS retry",
-                Some(_) => "Direct · verify HTTPS",
+                Some(d) => match d.certificate {
+                    None => "Requesting TLS",
+                    Some(false) => "TLS retry",
+                    Some(true) => "Direct HTTPS",
+                },
                 None => self.proxy.as_ref().map_or("Off", |(p, _)| p.status()),
             },
         };
@@ -823,6 +855,9 @@ mod tests {
         );
         app.act(14, &direct).unwrap();
         assert!(app.panel.direct.is_some());
+        app.tick();
+        assert!(app.snapshot()[0].contains("Direct HTTPS"));
+        assert!(app.snapshot()[2].contains("Certificate loaded"));
         assert!(!app.snapshot()[0].contains("Sharing view only"));
         assert!(app.act(3, &args).is_err());
         assert!(app.act(55, &direct).is_err());

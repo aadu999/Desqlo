@@ -141,7 +141,8 @@ pub fn run(panel: Panel) {
                 "Use View only for your first connection. Stop sharing before pairing a browser."
                     .into();
         } else if !private(&app.panel.db(), false) {
-            app.panel.message = "Create an admin password, then choose This computer to start sharing.".into();
+            app.panel.message =
+                "Create an admin password, then choose This computer to start sharing.".into();
         } else if args == ["--direct-https"] {
             app.panel.message =
                 "Choose Share this PC for view-only access or Start gateway for a dashboard only."

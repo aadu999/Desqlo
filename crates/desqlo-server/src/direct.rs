@@ -215,14 +215,17 @@ impl Gateway {
                 _ = shutdown.changed() => break,
                 event = state.next() => match event {
                     Some(Ok(EventOk::DeployedCachedCert | EventOk::DeployedNewCert)) => {
-                        eprintln!("HTTPS certificate loaded.");
+                        println!("desqlo-https certificate-loaded");
                     }
                     Some(Ok(_)) => {}
                     Some(Err(EventError::CertCacheLoad(_) | EventError::AccountCacheLoad(_)
                         | EventError::CachedCertParse(_))) => {
                         return Err(io::Error::other("Invalid or unreadable ACME cache."));
                     }
-                    Some(Err(_)) => eprintln!("ACME error. Check DNS, public TCP 443 and cache permissions."),
+                    Some(Err(_)) => {
+                        println!("desqlo-https certificate-error");
+                        eprintln!("ACME error. Check DNS, public TCP 443 and cache permissions.");
+                    }
                     None => return Err(io::Error::other("ACME manager stopped.")),
                 },
                 Some(_) = clients.join_next() => {},

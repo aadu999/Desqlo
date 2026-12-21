@@ -29,6 +29,7 @@ case " $* " in
     test "$8" = --listen
     test "${10}" = --rp-id && test "${11}" = desk.example.org || exit 2
     test "${12}" = --rp-origin && test "${13}" = https://desk.example.org || exit 2
+    echo "desqlo-https certificate-loaded"
     echo "desqlo-server listening on $9"
     exec sleep 130
     ;;
