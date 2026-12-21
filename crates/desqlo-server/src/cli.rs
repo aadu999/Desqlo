@@ -59,6 +59,13 @@ pub enum Commands {
         rp_origin: String,
         #[arg(long, env = "DESQLO_REQUIRE_STEPUP", default_value_t = false)]
         require_stepup: bool,
+        /// Expose HTTPS using Let's Encrypt production (accepts subscriber agreement).
+        /// Forward public TCP 443 to this address. HTTP must stay on loopback.
+        #[arg(long, requires = "acme_cache")]
+        direct_https: Option<SocketAddr>,
+        /// Absolute private directory for automatic certificate renewal.
+        #[arg(long, requires = "direct_https")]
+        acme_cache: Option<PathBuf>,
     },
 }
 
@@ -70,6 +77,7 @@ impl Commands {
                 rp_id,
                 rp_origin,
                 require_stepup,
+                ..
             } => Some(ServerConfig {
                 listen_addr: listen,
                 db_path,

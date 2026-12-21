@@ -6,6 +6,13 @@ license.workspace = true
 description = "Desqlo remote access server (web console, auth and E2EE relay)"
 
 [dependencies]
+async-trait = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "service"] }
+libc = { workspace = true }
+rustls-acme = { version = "0.15.4", default-features = false, features = ["aws-lc-rs", "webpki-roots", "tls12"] }
+tempfile = { workspace = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "tls12"] }
 argon2 = { workspace = true }
 axum = { workspace = true }
 base64 = { workspace = true }
@@ -35,7 +42,7 @@ copyright = "Desqlo contributors"
 extended-description = """\
 Desqlo gateway: serves the embedded web console, authenticates the owner (Argon2id \
 password, optional WebAuthn security keys) and relays end-to-end encrypted sessions \
-between browsers and agents. Meant to run behind a Cloudflare Tunnel or TLS proxy. \
+between browsers and agents. Supports built-in ACME HTTPS or a TLS proxy. \
 Ships a hardened systemd unit (not enabled by default) running as the `desqlo` user."""
 section = "net"
 priority = "optional"
@@ -45,7 +52,6 @@ assets = [
     ["../../target/native/desqlo-desktop", "usr/bin/desqlo-server-setup", "755"],
     ["../../packaging/linux/one.desqlo.Server.desktop", "usr/share/applications/", "644"],
     ["../../packaging/linux/icons/hicolor/**/desqlo-server.*", "usr/share/icons/hicolor/", "644"],
-    ["../../scripts/desqlo-tailnet.sh", "usr/bin/", "755"],
     ["target/release/desqlo-server", "usr/bin/", "755"],
     ["../../packaging/linux/desqlo-server.service", "usr/lib/systemd/system/", "644"],
     ["../../packaging/linux/deb/server/sysusers.conf", "usr/lib/sysusers.d/desqlo-server.conf", "644"],
@@ -56,7 +62,6 @@ assets = [
 [package.metadata.deb.variants.cross]
 depends = "libc6 (>= 2.31), adduser"
 assets = [
-    ["../../scripts/desqlo-tailnet.sh", "usr/bin/", "755"],
     ["target/release/desqlo-server", "usr/bin/", "755"],
     ["../../packaging/linux/desqlo-server.service", "usr/lib/systemd/system/", "644"],
     ["../../packaging/linux/deb/server/sysusers.conf", "usr/lib/sysusers.d/desqlo-server.conf", "644"],
@@ -65,8 +70,8 @@ assets = [
 ]
 
 [dev-dependencies]
+rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs"] }
 ed25519-dalek = { workspace = true }
 http-body-util = { workspace = true }
-tempfile = { workspace = true }
 tokio-tungstenite = { workspace = true }
 tower = { workspace = true }

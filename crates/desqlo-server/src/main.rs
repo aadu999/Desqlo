@@ -1,3 +1,4 @@
+mod direct;
 mod watch;
 use std::net::SocketAddr;
 use std::process::ExitCode;
@@ -61,6 +62,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             desqlo_server::tasks::revoke(&db, &name).await?;
         }
         cmd @ Commands::Serve { .. } => {
+            let direct = direct::Settings::parse(&cmd)?;
             let config = cmd
                 .into_serve_config(cli.db)
                 .ok_or("invalid serve command")?;
@@ -70,23 +72,39 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let app = build_app_router(state).layer(TraceLayer::new_for_http());
 
             let listener = TcpListener::bind(listen_addr).await?;
+            let https = match direct {
+                Some(settings) => Some(settings.bind().await?),
+                None => None,
+            };
             println!("desqlo-server listening on http://{listen_addr}");
-            let (draining, shutdown) = tokio::sync::oneshot::channel();
-            let server = axum::serve(
+            let (stop, mut stopped) = tokio::sync::watch::channel(());
+            let tls_stop = stopped.clone();
+            let http = axum::serve(
                 listener,
-                app.into_make_service_with_connect_info::<SocketAddr>(),
+                app.clone()
+                    .into_make_service_with_connect_info::<SocketAddr>(),
             )
             .with_graceful_shutdown(async move {
-                shutdown_signal().await;
-                let _ = draining.send(());
+                let _ = stopped.changed().await;
             });
-            // Bound draining even if a client never finishes sending its request.
+            let serve = async {
+                if let Some(https) = https {
+                    tokio::try_join!(async { http.await }, https.run(app, tls_stop))?;
+                } else {
+                    http.await?;
+                }
+                std::io::Result::Ok(())
+            };
+            tokio::pin!(serve);
             tokio::select! {
-                result = async { server.await } => result?,
-                _ = async {
-                    let _ = shutdown.await;
-                    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
-                } => eprintln!("gateway shutdown drain timed out"),
+                result = &mut serve => result?,
+                _ = shutdown_signal() => {
+                    drop(stop);
+                    match tokio::time::timeout(std::time::Duration::from_secs(4), serve).await {
+                        Ok(result) => result?,
+                        Err(_) => eprintln!("gateway shutdown drain timed out"),
+                    }
+                }
             }
         }
     }
