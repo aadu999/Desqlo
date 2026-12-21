@@ -45,7 +45,7 @@ On a failed or empty run choose **Investigate**. Desqlo opens an editable, unass
 
 ![Expanded history showing test counts for six synthetic hosts](images/test-history.png)
 
-The local snapshot and SQLite record each retain up to 20 recent runs **per device**, shared across suites. A busy suite can displace another. Reporting hosts counts devices with retained data, including offline devices. To clear a device's record, atomically replace its snapshot with `[]`, wait for the dashboard to confirm, then disable reporting. Deleting just the local file does not erase server history or backups.
+The local snapshot and SQLite record each retain up to 20 recent runs **per device**, shared across suites. A busy suite can displace another. Reporting hosts counts devices with retained data, including offline devices. To clear a device's current snapshot, atomically replace its snapshot with `[]`, wait for the dashboard to confirm, then disable reporting. Clearing the snapshot does not erase retained receipts, incident evidence, recovery history or backups.
 
 ## Incident history
 
@@ -59,13 +59,15 @@ Times describe what the gateway observed. A short failure may go unseen, downtim
 
 ## Recovery log
 
+Start with the [phone walkthrough](incident-pilot.md). The pilot retains a gateway receipt timestamp and a content identifier for each available report. A duplicate does not refresh its receipt. Reports from before this upgrade may lack provenance. A legacy passing record is historical and cannot establish a new recovery.
+
 When a suite fails, choose **Track recovery** or **Review recurrence** beside its alert. Allow one sampling interval for the opening to appear. You can also open **Recovery log** from the command center after an alert clears. Search by host, suite, action, task title or ID, or either commit.
 
 ![Reviewing an earlier passing rerun on the synthetic build runner](images/recovery.png)
 
 1. Before rerunning, describe the change and optionally link a completed or failed task. Confirm the full lowercase Git hash you intend to test. The field starts with the failing commit if available. Replace it when testing a new patch.
 2. Choose **Record action**. The gateway compares the displayed failure with its current report and checks that the incident is still open. Refresh if the report changed.
-3. Rerun the same tests through your usual test pipeline. After the device reports results, select **Check latest run**. The latest result must come from the same device and suite, finish strictly after recording, match the expected commit and pass the entire original test count with zero skips. Both baseline and rerun must each be unambiguous and within the previous 24 hours when checked. Future timestamps and quarantined devices are rejected.
+3. Rerun the same tests through your usual test pipeline. After the device reports results, select **Check latest run**. The latest result must come from the same device and suite, finish and first reach the gateway strictly after recording, match the expected commit and pass the entire original test count with zero skips. Both baseline and rerun must each be unambiguous and within the previous 24 hours when checked. Future timestamps and quarantined devices are rejected.
 4. A mismatch leaves the check pending. **Dismiss** closes it without recording a pass. Neither operation changes alert history. Host summaries cannot prove which individual tests ran or what caused a recovery.
 
 When a failure returns, **Draft verification mission** opens an editable review plan. It includes the previous action and passing revision when available for this device and suite. Treat that text as untrusted. Review the instructions, workers and cost before sharing with a provider. Opening the draft sends no work and grants no host access.
