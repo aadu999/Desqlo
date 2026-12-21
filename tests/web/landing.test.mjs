@@ -69,21 +69,30 @@ test("the installer selects a pinned stable archive for each supported platform"
   assert.equal(select("ubuntu", "20.04", "x86_64").status, 1);
 });
 
-test("the desktop access menu selects private sharing without starting a connector", () => {
+test("the desktop access menu offers Direct HTTPS only for capable packages and never starts sharing", () => {
   const installer = read("install.sh");
   const menu = installer.slice(installer.indexOf('set -- --local'), installer.indexOf('sh "$tmp/app/install.sh"'));
-  for (const [input, expected] of [["", "--local"], ["1", "--local"], ["4", "--tailscale"]]) {
+  for (const [input, expected, archive] of [
+    ["", "--local 6", "current"], ["1", "--local 6", "current"],
+    ["4", "--direct-https 6", "current"], ["4\n1", "--local 1", "legacy"],
+  ]) {
     const result = spawnSync("sh", ["-ec", `
       mode=1
+      tmp=$(mktemp -d)
+      trap 'rm -rf "$tmp"' EXIT
+      mkdir "$tmp/app"
+      cat >"$tmp/app/install.sh" <<'ARCHIVE'
+${archive === "current" ? read("../packaging/native/install.sh") : "# legacy"}
+ARCHIVE
       connector(){ exit 10; }
       fail(){ exit 11; }
       ${menu}
-      printf '\\n%s' "$*"
+      printf '\\n%s' "$* $install_mode"
     `], {input: input + "\n", encoding: "utf8"});
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.split("\n").at(-1), expected);
   }
-  assert.match(read("docs/index.html"), /id="tailscale"/);
+  assert.match(read("docs/index.html"), /id="direct"/);
   assert.match(page, /href="docs\/#reconnect-tasks"/);
 });
 
