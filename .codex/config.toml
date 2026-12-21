@@ -1,0 +1,5 @@
+# Local project defaults for trusted checkouts. Approval policy is inherited.
+sandbox_mode = "workspace-write"
+
+[agents]
+max_concurrent_threads_per_session = 3
