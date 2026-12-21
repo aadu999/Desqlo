@@ -12,15 +12,15 @@ static const char *heading(const char *section){
 }
 static int primary(int action){
     switch(action){
-        case 1:case 3:case 9:case 10:case 12:case 14:case 20:case 22:case 25:
+        case 1:case 3:case 9:case 12:case 20:case 22:
         case 30:case 33:case 40:case 45:case 48:case 51:case 55:return 1;
         default:return 0;
     }
 }
-#define MINT 0x72e6c0
-#define INK 0x0b1019
-#define BACK 0x10151f
-#define FIELD 0x1c2533
+#define MINT 0x60edcd
+#define INK 0x0a111f
+#define BACK 0x101827
+#define FIELD 0x1e2b3e
 #define TEXT 0xeff5ff
 #define SUB 0xa2b2c8
 #define ACTIVE 0x173436

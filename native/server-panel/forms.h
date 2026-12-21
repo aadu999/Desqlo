@@ -14,6 +14,7 @@ static void submit(int action,int index,const char *fields[5]){
     if(action==10 && index==0)fields[0]=fields[1];
     perform(context,action,fields);
 }
+// Navigation shortcuts 60..67 stay in the native shell. Never submit fields.
 static void button(int,const char *);
 static const char *confirmation(int n){
     switch(n){
@@ -44,22 +45,23 @@ static int startPage(const char **names,const char *initial){
 static void layout(int agent,const char *host,const char *uuid,const char *port){
     page=-1;
     if(!agent){
-        tab("Gateway","Start the server and open the dashboard in any browser. To share this screen, choose This computer. For remote access, choose Direct HTTPS or Cloudflare.");
+        tab("Gateway","Run a dashboard for your computers. To share this screen too, choose This computer.");
         field(0,"Loopback port",port,0);
         row();button(1,"Start server");button(2,"Stop server");button(8,"Open dashboard");button(19,"Activity log");
         section("Add another computer","Install Agent only on the computer you want to share. Enter its name below, then use the code in Agent → Enroll within five minutes.");
         field(1,"Device name","",0);
-        row();button(10,"Create pairing code");
-        tab("This computer","Share this screen from Server. No separate app is needed for viewing. If this computer is already enrolled, its name stays the same.");
-        field(0,"Name for first setup","This computer",0);
+        row();button(10,"Create pairing code");button(61,"Share this computer");
+        tab("This computer","Start the dashboard and share this screen in one step. Only signed-in viewers can watch.");
+        field(0,"First setup name","This computer",0);
         row();button(45,"Share view only");button(46,"Stop sharing");button(47,"Fingerprint");
         row();button(8,"Open dashboard");
 #ifdef __APPLE__
         button(49,"Permissions");
 #endif
         button(54,"Advanced controls");
-        section("Need keyboard control or tasks?","Stop sharing here, then open Browser MFA. Pair your browser once and choose Start with MFA.");
-        tab("Browser MFA","Stop sharing. Paste the browser’s Operator key, compare the groups and scan the QR locally. Already paired? Choose Start with MFA. Task fields are optional.");
+        section("Connect from another device","Set up remote access before sharing. For keyboard control and tasks, stop sharing and pair your browser.");
+        row();button(66,"Set up Direct HTTPS");button(62,"Browser access");
+        tab("Browser MFA","Stop sharing, paste your Operator key and pair once. Already paired? Start with MFA. Leave task fields empty for control only.");
         field(0,"Browser code","",1);
         row();button(25,"Pair browser");button(27,"Revoke browser");
         field(1,"Project folder","",2);field(2,"Tool folders (:)","",2);
@@ -71,10 +73,12 @@ static void layout(int agent,const char *host,const char *uuid,const char *port)
         tab("Account","Stop the server before resetting. Use at least 12 characters. Reset signs out all browsers and preserves device enrollment.");
         field(0,"New password","",1);field(1,"Confirm password","",1);
         row();button(9,"Create admin");button(7,"Reset admin password");
+        section("After setup","Share this computer from Server, or start a dashboard for other devices.");
+        row();button(61,"This computer");button(60,"Gateway");
         tab("AI providers","Keys are stored privately on this gateway. When updating the model, leave the API key empty to keep the existing key.");
         choice(0,"Provider","OpenAI|Anthropic|Gemini|NVIDIA|Groq");field(1,"Model ID","",0);field(2,"API key","",1);
         row();button(11,"Check settings");button(12,"Save provider");button(13,"Remove provider");
-        tab("Direct HTTPS","Point your hostname at your public IPv4. Forward router TCP 443 to this computer on the HTTPS port below. Requires inbound access. Does not work behind CGNAT.");
+        tab("Direct HTTPS","Point your hostname to your public IPv4. Forward TCP 443 to the HTTPS port below. Requires inbound access.");
         field(0,"Hostname","",0);field(1,"HTTPS port","8443",0);field(2,"DuckDNS token","",1);
         row();button(55,"Share this PC");button(14,"Start gateway");button(15,"Stop HTTPS");
         row();button(17,"Dashboard QR");button(8,"Open dashboard");
@@ -84,7 +88,7 @@ static void layout(int agent,const char *host,const char *uuid,const char *port)
         row();button(51,"Start HTTPS");button(52,"Stop HTTPS");button(53,"Dashboard QR");button(8,"Open dashboard");
         section("Dynamic DNS is optional","Leave the token empty for existing DNS. For DuckDNS, enter your full hostname and token. The token is kept in memory while running.");
     }else{
-        tab("Session","New computer? Choose Enroll first. Stop sharing in Server before starting here. View only blocks control. For 30-minute control, pair in Browser MFA.");
+        tab("Session","New computer? Choose Enroll first. Stop sharing in Server before starting here. Start view-only or use a paired browser for control.");
         choice(0,"Tool discovery","Local only|Encrypted Aether|Dashboard and Aether");
         field(1,"Project folder","",2);field(2,"Tool folders (:)","",2);
         field(3,"Agents (comma list)","",0);field(4,"Installs (comma list)","",0);
