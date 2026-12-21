@@ -18,6 +18,7 @@ static void button(int,const char *);
 static const char *confirmation(int n){
     switch(n){
     case 45:return "Start the local gateway and share this screen with signed-in viewers? This computer will be enrolled if needed. Viewers can see private windows but cannot control this computer.";
+    case 55:return "Start a private Tailscale gateway and share this screen view-only? This enrolls the computer if needed. Signed-in viewers can see private windows. Stop sharing ends this private gateway.";
     case 14:return "Share this gateway privately on your Tailscale network? All peers permitted by tailnet policy can reach the login page.";
     case 15:return "Stop private sharing and the server? Connected viewers will disconnect.";
     case 3:case 5:return "Share this gateway over HTTPS? Signed-in viewers can see enrolled devices. The agent determines control permissions.";
@@ -26,13 +27,19 @@ static const char *confirmation(int n){
     case 10:case 25:return "Stop all screen sharing before showing private setup information. Continue on this computer?";
     case 13:return "Delete this provider’s local model and API key?";
     case 20:case 40:return "Enroll with the displayed gateway? Only continue if you trust its exact address.";
-    case 23:return "Enable operator access for the paired browser after MFA? This permits desktop input, clipboard, shell, files and approved tools as your user.";
+    case 51:return "Start the gateway for your HTTPS reverse proxy? A DuckDNS token publishes your current public IPv4 to DuckDNS and refreshes it every five minutes. Leave it empty for existing DNS.";
+    case 52:return "Stop this gateway and DNS updates? The public DNS record will remain.";
+    case 48:case 23:return "Enable operator access for the paired browser after MFA? This permits desktop input, clipboard, shell, files and approved tools as your user.";
     case 27:return "Stop this agent and revoke the current browser pairing?";
     case 29:return "Stop the login service for this account?";
     case 32:return "Apply the last reviewed plan? This can install software in your account.";
     case 33:return "Save this executable and project for future FreeHand reviews?";
     default:return NULL;
     }
+}
+static int startPage(const char **names,const char *initial){
+    for(int i=0;i<=page;i++)if(!strcmp(names[i],initial))return i;
+    return 0;
 }
 static void layout(int agent,const char *host,const char *uuid,const char *port){
     page=-1;
@@ -48,9 +55,16 @@ static void layout(int agent,const char *host,const char *uuid,const char *port)
         row();button(45,"Share view only");button(46,"Stop sharing");button(47,"Fingerprint");
         row();button(8,"Open dashboard");
 #ifdef __APPLE__
-        button(49,"Screen permission");
+        button(49,"Permissions");
 #endif
-        section("Need keyboard control or tasks?","Stop sharing here. Keep Server open, then use Desqlo Agent → Browser MFA on this computer. Only one app can share the screen at a time.");
+        button(54,"Advanced controls");
+        section("Need keyboard control or tasks?","Stop sharing here, then open Browser MFA. Pair your browser once and choose Start with MFA.");
+        tab("Browser MFA","Stop sharing. Paste the browser’s Operator key, compare the groups and scan the QR locally. Already paired? Choose Start with MFA. Task fields are optional.");
+        field(0,"Browser code","",1);
+        row();button(25,"Pair browser");button(27,"Revoke browser");
+        field(1,"Project folder","",2);field(2,"Tool folders (:)","",2);
+        field(3,"Agents (comma list)","",0);field(4,"Installs (comma list)","",0);
+        row();button(48,"Start with MFA");button(46,"Stop sharing");button(47,"Fingerprint");
         tab("Cloudflare","Leave both fields empty for a Quick Tunnel. Stop pauses Quick sharing while preserving the URL. A named tunnel keeps its hostname across exits.");
         field(0,"DNS hostname",host,0);field(1,"Tunnel UUID",uuid,0);
         row();button(3,"Start tunnel");button(4,"Stop tunnel");button(5,"Restart tunnel");button(6,"End test");
@@ -61,9 +75,14 @@ static void layout(int agent,const char *host,const char *uuid,const char *port)
         choice(0,"Provider","OpenAI|Anthropic|Gemini|NVIDIA|Groq");field(1,"Model ID","",0);field(2,"API key","",1);
         row();button(11,"Check settings");button(12,"Save provider");button(13,"Remove provider");
         tab("Tailscale","Use a private HTTPS address on your tailnet. Sign in to Tailscale and enable HTTPS on your network first.");
-        section("Private gateway","Stop the local server before starting. Sharing ends when this window closes. Keep the same Tailscale name to reuse browser pairing.");
-        row();button(14,"Start sharing");button(15,"Stop sharing");button(16,"Check network");
+        section("Private desktop","With Server stopped, choose Share this PC to view it from another tailnet device. For a gateway alone, use Start gateway. Check network lists peers.");
+        row();button(55,"Share this PC");button(14,"Start gateway");button(15,"Stop sharing");button(16,"Check network");
         row();button(17,"Dashboard QR");button(8,"Open dashboard");
+        field(0,"Online peer","",0);row();button(18,"Check path");
+        tab("Public HTTPS","Use a stable address with your own TLS reverse proxy. Forward HTTPS and WebSockets to the local proxy port. Stop other routes first.");
+        field(0,"Hostname","",0);field(1,"Proxy port","9080",0);field(2,"DuckDNS token","",1);
+        row();button(51,"Start HTTPS");button(52,"Stop HTTPS");button(53,"Dashboard QR");button(8,"Open dashboard");
+        section("Dynamic DNS is optional","Leave the token empty for existing DNS. For DuckDNS, enter your full hostname and token. The token is kept in memory while running.");
     }else{
         tab("Session","New computer? Choose Enroll first. Stop sharing in Server before starting here. View only blocks control. For 30-minute control, pair in Browser MFA.");
         choice(0,"Tool discovery","Local only|Encrypted Aether|Dashboard and Aether");

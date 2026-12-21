@@ -8,12 +8,18 @@ curl -fsSL https://raw.githubusercontent.com/aadu999/Desqlo/main/site/install.sh
 
 The installer selects a prebuilt release and checks its SHA-256 before extraction. The desktop uses native AppKit on Intel and Apple silicon Macs and GTK 3 on Linux. Ubuntu 22.04 x86-64 requires Xorg. Ubuntu 24.04 supports x86-64 and ARM64, including Wayland with portal consent. Debian 12+ x86-64 and Raspberry Pi OS headless builds are experimental. Linux desktop installation uses sudo for APT packages.
 
+## Choose the computer’s role
+
+If you only want to connect, open the existing dashboard address in a browser. You need no Desqlo installation on the viewing computer. For a private Tailscale address you need network access to that tailnet.
+
+See the [integrated Server walkthrough](one-computer.md) for development builds. The published 0.5.0 archives still use two desktop launchers.
+
 ## Choose one mode
 
 | Choice | What happens |
 | --- | --- |
 | 1 | Install Server and Agent. Choose local access, Quick Tunnel, an existing named tunnel or private Tailscale sharing. Enter a device name and confirm an admin password of at least 12 characters. The installer pairs this computer locally. |
-| 2 | Install Agent only. On the original Server stop screen sharing and use Devices to issue a one-time code. On the new computer open Enroll and enter the exact trusted gateway and code. |
+| 2 | Install Agent only. On the original Server stop screen sharing and use Gateway to issue a one-time code. On the new computer open Enroll and enter the exact trusted gateway and code. |
 | 3 | Start a headless gateway and observer on loopback. Keep this terminal open. Ctrl+C stops the pair. |
 | 4 | Join an HTTPS gateway as a headless observer with a one-time code. |
 | 5 | Upgrade installed desktop apps without re-enrolling, restarting services or opening a tunnel. Old program files go under `~/.local/share/desqlo/backups`. |

@@ -10,11 +10,16 @@ share=$HOME/.local/share
 menu=$share/applications
 full=yes
 desktop=yes
+# integrated-host-v1
+agent_ui=yes
 case "$1" in
   1) ;; 2) full=no ;; 3) desktop=no ;; 4) full=no desktop=no ;;
+  6) agent_ui=no ;;
   5) if [ ! -d "$apps/Desqlo Server.app" ] && [ ! -e "$bin/desqlo-server" ]; then
        full=no
        if [ ! -d "$apps/Desqlo Agent.app" ] && [ ! -e "$bin/desqlo-agent" ]; then echo "No desktop installation to upgrade."; exit 1; fi
+     elif [ ! -d "$apps/Desqlo Agent.app" ] && [ ! -e "$bin/desqlo-agent-setup" ]; then
+       agent_ui=no
      fi ;;
   *) exit 2 ;;
 esac
@@ -47,6 +52,7 @@ if [ -d "Desqlo Agent.app" ]; then
   mkdir -p "$apps"
   for role in Agent Server; do
     if [ "$role" = Server ] && [ "$full" = no ]; then continue; fi
+    if [ "$role" = Agent ] && [ "$agent_ui" = no ]; then continue; fi
     bundle="Desqlo $role.app"
     codesign --verify --deep --strict "$bundle"
     put "$apps/$bundle" "$bundle"
@@ -67,6 +73,7 @@ else
     case "$HOME" in *[!a-zA-Z0-9_./\ -]*) echo "Unsupported desktop path."; exit 1;; esac
     for role in Agent Server; do
       if [ "$role" = Server ] && [ "$full" = no ]; then continue; fi
+      if [ "$role" = Agent ] && [ "$agent_ui" = no ]; then continue; fi
       slug=$(printf %s "$role" | tr A-Z a-z)
       icon=desqlo
       [ "$role" = Agent ] || icon=desqlo-server

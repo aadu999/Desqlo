@@ -176,7 +176,7 @@ static void theme(void){
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(css);
 }
-void show_panel(void *data,int agent,const char *h,const char *id,const char *port){
+void show_panel(void *data,int agent,const char *h,const char *id,const char *port,const char *initial){
     if(!gtk_init_check(NULL,NULL))return;
     context=data;
     window=gtk_window_new(GTK_WINDOW_TOPLEVEL);
@@ -224,6 +224,6 @@ void show_panel(void *data,int agent,const char *h,const char *id,const char *po
     gtk_text_view_set_left_margin(GTK_TEXT_VIEW(output),16);gtk_text_view_set_top_margin(GTK_TEXT_VIEW(output),14);
     gtk_container_add(GTK_CONTAINER(pane),output);
     g_signal_connect(window,"destroy",G_CALLBACK(gtk_main_quit),NULL);
-    gtk_widget_show_all(window);navigate(NULL,GINT_TO_POINTER(0));
+    gtk_widget_show_all(window);navigate(NULL,GINT_TO_POINTER(startPage(names,initial)));
     g_timeout_add(250,tick,NULL);gtk_main();
 }

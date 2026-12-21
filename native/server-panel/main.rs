@@ -306,31 +306,55 @@ impl Panel {
         if self.server.is_some() || self.tunnel.is_some() || self.proxy.is_some() {
             return Err("Stop the gateway and end any connector before starting HTTPS.".into());
         }
-        let port = port.parse::<u16>().ok().filter(|p| *p >= 1024 && *p != self.port)
+        let port = port
+            .parse::<u16>()
+            .ok()
+            .filter(|p| *p >= 1024 && *p != self.port)
             .ok_or("Choose a separate proxy port from 1024 to 65535.".to_string())?;
-        drop(self.lock()?);
+        let lock = self.lock()?;
         let ingress = Route::on_port(port).map_err(|_| "Proxy port is in use.")?;
-        drop(TcpListener::bind(("127.0.0.1",self.port)).map_err(|_| "Gateway port is in use.")?);
-        let proxy = ddns::Proxy::start(host,token)?;
+        drop(TcpListener::bind(("127.0.0.1", self.port)).map_err(|_| "Gateway port is in use.")?);
+        let proxy = ddns::Proxy::start(host, token)?;
+        // A reverse proxy configuration can outlive this app, even across reboots.
+        // Keep its upstream out of the local gateway's selectable ports.
+        write(
+            &self.folder.join(format!("proxy-port-{port}")),
+            b"reserved\n",
+            true,
+        )?;
         self.proxy = Some((proxy, ingress));
-        if let Err(e) = self.start() {
+        if let Err(e) = self.start_locked(lock) {
             self.halt();
             return Err(e);
         }
-        Ok(format!("Forward HTTPS and WebSockets to 127.0.0.1:{port} with your TLS proxy. Verify the public URL before pairing."))
+        Ok(format!(
+            "Forward HTTPS and WebSockets to 127.0.0.1:{port} with your TLS proxy. Verify the public URL before pairing."
+        ))
     }
     fn start(&mut self) -> Result<()> {
         if self.server.is_some() {
             return Ok(());
         }
-        let lock = self.lock()?;
+        self.start_locked(self.lock()?)
+    }
+    fn start_locked(&mut self, lock: File) -> Result<()> {
+        if self
+            .folder
+            .join(format!("proxy-port-{}", self.port))
+            .try_exists()
+            .map_err(|_| "Cannot verify port ownership.")?
+        {
+            return Err(
+                "This port is reserved for a reverse proxy. Choose another local port.".into(),
+            );
+        }
         let local = format!("127.0.0.1:{}", self.port);
         drop(TcpListener::bind(&local).map_err(|_| "Gateway port is already in use.")?);
         let url = self
             .tunnel
             .as_ref()
             .map(|t| t.url.clone())
-            .or_else(|| self.proxy.as_ref().map(|(p,_)| p.url.clone()))
+            .or_else(|| self.proxy.as_ref().map(|(p, _)| p.url.clone()))
             .unwrap_or_else(|| format!("http://localhost:{}", self.port));
         let mut cmd = Command::new(self.bin.join("desqlo-server"));
         let mut proc = Process(
@@ -366,7 +390,10 @@ impl Panel {
         Ok(())
     }
     fn halt(&mut self) {
-        self.proxy = None;
+        if let Some((proxy, ingress)) = self.proxy.take() {
+            drop(ingress);
+            drop(proxy);
+        }
         if let Some(t) = &mut self.tunnel {
             t.active = false;
             t.route.close();
@@ -514,7 +541,7 @@ impl Panel {
                     .as_ref()
                     .filter(|t| t.active)
                     .map(|t| t.url.clone())
-                    .or_else(|| self.proxy.as_ref().map(|(p,_)| p.url.clone()))
+                    .or_else(|| self.proxy.as_ref().map(|(p, _)| p.url.clone()))
                     .unwrap_or_else(|| format!("http://localhost:{}", self.port));
                 if self.server.is_none() {
                     return Err("Start this server first.".into());
@@ -574,7 +601,7 @@ impl Panel {
             Some(t) if t.tailnet => "Tailscale",
             Some(t) if t.active => "Forwarding",
             Some(_) => "Paused",
-            None => self.proxy.as_ref().map_or("Off", |(p,_)| p.status()),
+            None => self.proxy.as_ref().map_or("Off", |(p, _)| p.status()),
         };
         [
             format!(
@@ -584,7 +611,7 @@ impl Panel {
             self.tunnel
                 .as_ref()
                 .map(|t| t.url.clone())
-                .or_else(|| self.proxy.as_ref().map(|(p,_)| p.url.clone()))
+                .or_else(|| self.proxy.as_ref().map(|(p, _)| p.url.clone()))
                 .unwrap_or_else(|| format!("http://localhost:{}", self.port)),
             self.message.clone(),
         ]
@@ -730,9 +757,44 @@ mod tests {
         assert_eq!(fs::read(&cfg).unwrap(), enrolled);
         app.act(2, &args).unwrap();
         assert!(!app.snapshot()[0].contains("Sharing view only"));
+        let settings = [
+            String::new(),
+            app.panel.home.display().to_string(),
+            String::new(),
+            "codex".into(),
+            String::new(),
+        ];
+        assert!(app.act(48, &settings).is_err());
+        let pin = app
+            .panel
+            .home
+            .join(".local/share/desqlo/operator/browser.json");
+        write(&pin, b"fixture", false).unwrap();
+        app.act(48, &settings).unwrap();
+        assert!(app.act(25, &settings).is_err());
+        for _ in 0..100 {
+            if app.panel.home.join("paired").exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(app.panel.home.join("paired").exists());
+        assert!(app.snapshot()[0].contains("MFA required"));
+        app.act(27, &args).unwrap();
+        assert!(!pin.exists());
+        app.act(2, &args).unwrap();
+        app.act(55, &args).unwrap();
+        assert_eq!(app.qr.take().unwrap(),("https://desk.lab.ts.net".to_owned(),
+            "Scan from another device on your tailnet. The QR contains only the dashboard address. Sign in, connect and compare fingerprints.".to_owned(),false));
+        assert!(app.snapshot()[0].contains("Sharing view only"));
+        assert_eq!(fs::read(&cfg).unwrap(), enrolled);
+        app.act(15, &args).unwrap();
+        assert!(app.panel.server.is_none() && app.panel.tunnel.is_none());
         let remote = br#"{"server_url":"https://other.example.org"}"#;
         fs::write(&cfg, remote).unwrap();
         assert!(app.act(45, &args).is_err());
+        assert!(app.act(55, &args).is_err());
+        assert!(app.panel.server.is_none() && app.panel.tunnel.is_none());
         assert_eq!(fs::read(&cfg).unwrap(), remote);
         let mut p = app.panel;
         let run = |p: &mut Panel, n| p.action(n, "", "").unwrap();
@@ -763,26 +825,31 @@ mod tests {
         run(&mut p, 4);
         assert!(p.tunnel.is_none());
         run(&mut p, 2);
-        let ingress = TcpListener::bind(("127.0.0.1",0)).unwrap();
+        let ingress = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = ingress.local_addr().unwrap().port();
-        assert!(p.start_https(host,&port.to_string(),"").is_err());
+        assert!(p.start_https(host, &port.to_string(), "").is_err());
         drop(ingress);
-        assert!(p.start_https(host,&p.port.to_string(),"").is_err());
-        p.start_https(host,&port.to_string(),"").unwrap();
-        assert_eq!(p.snapshot()[1],"https://desk.example.org");
-        assert!(p.action(3,"","").is_err() && p.action(14,"","").is_err());
-        let mut conn = TcpStream::connect(("127.0.0.1",port)).unwrap();
+        assert!(p.start_https(host, &p.port.to_string(), "").is_err());
+        p.start_https(host, &port.to_string(), "").unwrap();
+        assert_eq!(p.snapshot()[1], "https://desk.example.org");
+        assert!(p.action(3, "", "").is_err() && p.action(14, "", "").is_err());
+        let mut conn = TcpStream::connect(("127.0.0.1", port)).unwrap();
         conn.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-        conn.write_all(b"GET / HTTP/1.1\r\nHost: desk.example.org\r\nConnection: close\r\n\r\n").unwrap();
+        conn.write_all(b"GET / HTTP/1.1\r\nHost: desk.example.org\r\nConnection: close\r\n\r\n")
+            .unwrap();
         p.tick();
-        let mut status = [0;12];
-        std::io::Read::read_exact(&mut conn,&mut status).unwrap();
-        assert_eq!(&status,b"HTTP/1.1 200");
-        run(&mut p,2);
+        let mut status = [0; 12];
+        std::io::Read::read_exact(&mut conn, &mut status).unwrap();
+        assert_eq!(&status, b"HTTP/1.1 200");
+        run(&mut p, 2);
         assert!(p.proxy.is_none());
-        run(&mut p,1);
-        assert!(TcpStream::connect(("127.0.0.1",port)).is_err());
-        run(&mut p,2);
+        let original = p.port;
+        p.port = port;
+        assert!(p.start().is_err());
+        p.port = original;
+        run(&mut p, 1);
+        assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+        run(&mut p, 2);
         let busy = p.home.join("busy");
         fs::write(&busy, b"fixture").unwrap();
         assert!(p.action(14, "", "").is_err());

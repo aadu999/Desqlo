@@ -30,6 +30,14 @@ case "$3" in
     ;;
   fingerprint) test -f "$2"; echo "fixture" ;;
   run)
+    if [ "$DESQLO_HOST_PROFILE" = paired-mfa ]; then
+        test "$DESQLO_DISCOVER_AGENTS" = encrypted
+        test "$DESQLO_AGENT_ALLOW" = codex
+        test "$DESQLO_AGENT_WORKSPACE" = "$HOME"
+        test "$DESQLO_OPERATOR_KEY_FILE" = "$HOME/.local/share/desqlo/operator/browser.json"
+        touch "$HOME/paired"
+        exec sleep 130
+    fi
     test "$DESQLO_HOST_PROFILE" = observer
     test "$DESQLO_DISCOVER_AGENTS" = 0
     test -z "${DESQLO_OPERATOR_KEY_FILE-}"

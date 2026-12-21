@@ -854,3 +854,12 @@ body.mobile-fullscreen .desktop-stage.fullscreen {
 .allocation-review { width:min(94vw,740px); }
 .allocation-remote .agent-workspace { height:60vh; }
 @media(max-width:720px) { .allocation-part { grid-template-columns:minmax(0,1fr); } .allocation-job {grid-template-columns:minmax(0,1fr);} }
+
+.connection-guide { line-height: 1.5; }
+.connection-guide small { display: block; color: var(--text-muted); margin-top: 1rem; }
+.connection-guide .gateway-address { overflow-wrap: anywhere; color: var(--accent); }
+.connection-guide ul { padding-left: 1.4rem; margin-bottom: 0; }
+.connection-guide li { margin-top: 1rem; padding-left: .3rem; }
+.connection-guide li::marker { color: var(--accent); font-weight: 600; }
+.connection-guide li p { margin: .25rem 0; color: var(--text-muted); }
+.empty .btn { margin-top: 1rem; }

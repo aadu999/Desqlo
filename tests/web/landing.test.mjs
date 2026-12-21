@@ -86,3 +86,15 @@ test("the desktop access menu selects private sharing without starting a connect
   assert.match(read("docs/index.html"), /id="tailscale"/);
   assert.match(page, /href="docs\/#reconnect-tasks"/);
 });
+
+test("the browser-only installer choice exits before platform detection or downloads", () => {
+  const installer = read("install.sh").replace("bootstrap </dev/tty", `
+    id(){ echo 1000; }
+    platform(){ exit 71; }
+    fetch(){ exit 72; }
+    bootstrap
+  `);
+  const result = spawnSync("sh", ["-c",installer], {input:"0\n",encoding:"utf8"});
+  assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/No Desqlo app is required/);
+});

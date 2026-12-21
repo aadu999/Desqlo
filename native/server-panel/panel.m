@@ -91,7 +91,7 @@ static void tab(const char *title,const char *hint){
     page++;names[page]=title;hints[page]=hint;
     int height=NSHeight(window.contentView.bounds);
     ClassicButton *item=make([NSString stringWithFormat:@"%02d     %s",page+1,title],@selector(navigate:),page);
-    item.sidebar=YES;item.frame=NSMakeRect(12,height-180-page*53,181,47);
+    item.sidebar=YES;item.frame=NSMakeRect(12,height-180-page*50,181,47);
     nav[page]=item;[window.contentView addSubview:item];
     NSView *view=[[NSView alloc]initWithFrame:NSMakeRect(245,height-531,705,329)];
     pages[page]=view;[window.contentView addSubview:view];
@@ -159,9 +159,9 @@ static int current(void){return selected;}
     int n=(int)sender.tag,tab=current();
     if(n==49||n==50){
         NSAlert *alert=[NSAlert new];
-        BOOL screen=CGPreflightScreenCaptureAccess(),input=n==49||AXIsProcessTrusted();
+        BOOL screen=CGPreflightScreenCaptureAccess(),input=AXIsProcessTrusted();
         alert.messageText=@"Mac permissions";
-        alert.informativeText=n==49?(screen?@"Screen Recording is enabled.":@"Enable Screen & System Audio Recording for Desqlo Server, then reopen it."):
+        alert.informativeText=n==49?(screen&&input?@"Screen Recording and Accessibility are enabled.":screen?@"Enable Accessibility for Desqlo Server for keyboard and pointer control.":@"Enable Screen & System Audio Recording for Desqlo Server, then reopen it."):
             screen&&input?@"Screen Recording and Accessibility are enabled.":
             screen?@"Enable Accessibility for Desqlo Agent, then reopen it.":@"Enable Screen & System Audio Recording for Desqlo Agent, then reopen it.";
         [alert addButtonWithTitle:@"Done"];
@@ -215,7 +215,7 @@ void show_qr(const char *v,const char *description,const unsigned char *pixels,i
     const char *args[5]={code.stringValue.UTF8String,"","","",""};
     perform(context,verify && result==NSAlertSecondButtonReturn?26:28,args);
 }
-void show_panel(void *data,int agent,const char *h,const char *uuid,const char *port){
+void show_panel(void *data,int agent,const char *h,const char *uuid,const char *port,const char *initial){
     @autoreleasepool{
         context=data;[NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
@@ -249,7 +249,7 @@ void show_panel(void *data,int agent,const char *h,const char *uuid,const char *
         state=caption(@"Checking…",14,YES,TEXT,NSMakeRect(245,height-169,705,21));
         url=caption(@"",14,NO,MINT,NSMakeRect(245,height-192,705,21));
         url.selectable=YES;url.lineBreakMode=NSLineBreakByTruncatingMiddle;
-        layout(agent,h,uuid,port);selectPage(0);
+        layout(agent,h,uuid,port);selectPage(startPage(names,initial));
         NSScrollView *scroll=[[NSScrollView alloc]initWithFrame:NSMakeRect(245,22,705,height-568)];
         scroll.hasVerticalScroller=YES;scroll.backgroundColor=rgb(INK);
         output=[[NSTextView alloc]initWithFrame:NSMakeRect(0,0,680,height-568)];

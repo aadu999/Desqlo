@@ -69,7 +69,7 @@ export function modal({ title, body, actions = [{ label: "OK", value: true, kind
     );
     const dialog = h(
       "div",
-      { class: `modal ${className}`, role: "dialog", "aria-modal": "true" },
+      { class: `modal ${className}`, role: "dialog", "aria-modal": "true", "aria-label": title || undefined },
       title ? h("h2", { class: "modal-title" }, title) : null,
       h("div", { class: "modal-body" }, body),
       h("div", { class: "modal-actions" }, buttons),

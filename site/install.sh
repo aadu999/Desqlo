@@ -132,14 +132,17 @@ bootstrap(){
     [ "$(id -u)" != 0 ] || fail "Run as your regular user, without sudo."
     umask 077
     echo "Desqlo $version · prebuilt"
-    echo "1  Server and Agent on this desktop"
-    echo "2  Agent only on this desktop"
+    echo "0  Connect from this computer (browser only, no installation)"
+    echo "1  Set up my first computer and dashboard"
+    echo "2  Share this computer through an existing Server (Agent only)"
     echo "3  Server and Agent, headless"
     echo "4  Agent only, headless"
     echo "5  Upgrade installed desktop apps, keep pairing and running sessions"
-    printf 'Choose 1–5, or Enter to cancel: '
+    printf 'Choose 0–5, or Enter to cancel: '
     read -r mode
-    case "$mode" in 1|2|5) desktop=yes;; 3|4) desktop=no;; '') return;; *) fail "Invalid selection.";; esac
+    case "$mode" in
+      0) echo "Open the Server dashboard HTTPS address in your browser. Sign in and choose Connect. No Desqlo app is required here."; return ;;
+      1|2|5) desktop=yes;; 3|4) desktop=no;; '') return;; *) fail "Invalid selection.";; esac
     platform
     tmp=$(mktemp -d)
     child= tty_state=
@@ -187,7 +190,12 @@ bootstrap(){
         *) fail "Invalid selection." ;;
       esac
     fi
-    sh "$tmp/app/install.sh" "$mode"
+    install_mode=$mode
+    # Older stable packages need both launchers. Never send a new mode to one.
+    if [ "$mode" = 1 ] && grep -qx '# integrated-host-v1' "$tmp/app/install.sh"; then
+      install_mode=6
+    fi
+    sh "$tmp/app/install.sh" "$install_mode"
     if [ "$mode" = 5 ]; then echo "Open the updated apps at the next launch. Running sessions were left in place."; return; fi
     bin=$HOME/.local/bin
     if [ "$os" = Darwin ]; then
@@ -213,14 +221,24 @@ bootstrap(){
       printf '%s\n%s\n' "$first" "$second" | "$ui" --bootstrap "$name"
       unset first second
       case "$1" in
-        --tailscale) echo "Sign in to the Tailscale CLI separately. In Server, open Tailscale, check the network and confirm Start sharing." ;;
+        --tailscale) echo "Sign in to the Tailscale CLI separately. In Server, open Tailscale and check the network before sharing privately." ;;
         --named|--quick) echo "In Server, open Cloudflare and confirm Start tunnel." ;;
       esac
-      echo "In Agent, choose View only or pair a browser."
+      if [ "$install_mode" = 6 ]; then
+        if [ "$1" = --tailscale ]; then
+          echo "Choose Share this PC for a private desktop, or Start gateway for the dashboard only."
+        else
+          echo "Open Server → This computer to start sharing. Other computers can connect in a browser."
+        fi
+      else
+        echo "This release uses the Agent window for sharing. Choose View only or pair a browser."
+      fi
       nohup "$ui" "$@" </dev/null >/dev/null 2>&1 &
     else
       echo "Enter the trusted gateway and one-time code under Enroll."
     fi
-    nohup "$agent_ui" </dev/null >/dev/null 2>&1 &
+    if [ "$install_mode" != 6 ]; then
+      nohup "$agent_ui" </dev/null >/dev/null 2>&1 &
+    fi
 }
 bootstrap </dev/tty

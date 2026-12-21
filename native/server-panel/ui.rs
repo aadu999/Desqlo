@@ -16,6 +16,7 @@ unsafe extern "C" {
         host: *const c_char,
         id: *const c_char,
         port: *const c_char,
+        initial: *const c_char,
     );
     fn update_panel(status: *const c_char, url: *const c_char, detail: *const c_char);
     fn show_qr(
@@ -83,7 +84,7 @@ pub fn run(panel: Panel) {
             .exe
             .ancestors()
             .any(|p| p.file_name().is_some_and(|v| v == "Desqlo Agent.app"))
-        || env::args().any(|a| a == "--agent" || a == "--setup");
+        || env::args().any(|a| a == "--agent" || a == "--setup" || a == "--advanced-host");
     let path = panel.folder.join("named-tunnel");
     let cfg = if private(&path, false) {
         fs::read_to_string(path).unwrap_or_default()
@@ -115,6 +116,24 @@ pub fn run(panel: Panel) {
             .send
             .send((1, vec![port.clone(), String::new(), String::new()]));
     }
+    let initial = if args == ["--advanced-host"] {
+        "Tools"
+    } else if agent {
+        if config(&panel.home).exists() {
+            "Session"
+        } else {
+            "Enroll"
+        }
+    } else if !panel.db().exists() {
+        "Account"
+    } else {
+        match args.first().map(String::as_str) {
+            Some("--tailscale") => "Tailscale",
+            Some("--quick" | "--named") => "Cloudflare",
+            Some("--local") => "This computer",
+            _ => "Gateway",
+        }
+    };
     let worker = thread::spawn(move || {
         let mut app = desktop::App::new(panel, agent);
         if agent {
@@ -125,7 +144,8 @@ pub fn run(panel: Panel) {
             app.panel.message = "First setup: open Account and create your admin password. Then start Server in Gateway.".into();
         } else if args == ["--tailscale"] {
             app.panel.message =
-                "Open Tailscale and choose Start sharing for private access.".into();
+                "Choose Share this PC for view-only access or Start gateway for a dashboard only."
+                    .into();
         } else if args
             .first()
             .is_some_and(|m| m == "--quick" || m == "--named")
@@ -142,11 +162,13 @@ pub fn run(panel: Panel) {
                 last = state;
                 let _ = tx.send(Event::Status(last.clone()));
             }
-            match rx.recv_timeout(Duration::from_millis(if app.panel.tunnel.is_some() {
-                15
-            } else {
-                350
-            })) {
+            match rx.recv_timeout(Duration::from_millis(
+                if app.panel.tunnel.is_some() || app.panel.proxy.is_some() {
+                    15
+                } else {
+                    350
+                },
+            )) {
                 Ok((0, _)) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Ok((n, values)) => {
                     let _ = tx.send(Event::Status([
@@ -167,7 +189,7 @@ pub fn run(panel: Panel) {
                         9 => "Create account",
                         10 => "Issue pairing code",
                         11..=13 => "Provider settings",
-                        14..=17 | 44 => "Tailscale",
+                        14..=18 | 44 | 55 => "Tailscale",
                         20 => "Enroll agent",
                         21 => "Fingerprint",
                         22 => "View only",
@@ -177,6 +199,9 @@ pub fn run(panel: Panel) {
                         29 => "Stop login service",
                         30..=36 => "Engineering tools",
                         40..=43 => "Workspace",
+                        48 => "Share with MFA",
+                        54 => "Advanced controls",
+                        51..=53 => "Public HTTPS",
                         45 => "Share this computer",
                         46 => "Stop local sharing",
                         47 => "Local fingerprint",
@@ -218,6 +243,7 @@ pub fn run(panel: Panel) {
             string(host).as_ptr(),
             string(id).as_ptr(),
             string(&port).as_ptr(),
+            string(initial).as_ptr(),
         );
     }
     let _ = bridge.send.send((0, vec![]));

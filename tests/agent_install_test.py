@@ -23,13 +23,26 @@ class AgentOnly(unittest.TestCase):
             def run(mode):
                 return subprocess.run(["sh", script, mode], check=True, env=dict(os.environ, HOME=temp),
                                       stdout=subprocess.DEVNULL)
+            # The first PC needs the host engine but only one launcher.
+            for mode in ("6", "5"):
+                run(mode)
+                self.assertTrue((home / ".local/bin/desqlo-agent").exists())
+                self.assertFalse((home / ".local/bin/desqlo-agent-setup").exists())
+                self.assertEqual([p.name for p in (home / ".local/share/applications").iterdir()],
+                                 ["one.desqlo.Server.desktop"])
+            with tempfile.TemporaryDirectory() as fresh:
+                subprocess.run(["sh", script, "2"], check=True, env=dict(os.environ, HOME=fresh),
+                               stdout=subprocess.DEVNULL)
+                for name in ("desqlo-server", "desqlo-server-setup", "aether-mcp"):
+                    self.assertFalse((Path(fresh) / ".local/bin" / name).exists())
+                self.assertEqual([p.name for p in (Path(fresh) / ".local/share/applications").iterdir()],
+                                 ["one.desqlo.Agent.desktop"])
             run("2")
             installed = home / ".local/bin"
             self.assertTrue((installed / "desqlo-agent-setup").is_file())
-            for name in ("desqlo-server", "desqlo-server-setup", "aether-mcp"):
-                self.assertFalse((installed / name).exists())
+            self.assertTrue((installed / "desqlo-server-setup").exists())
             menu = home / ".local/share/applications"
-            self.assertEqual([p.name for p in menu.iterdir()], ["one.desqlo.Agent.desktop"])
+            self.assertTrue((menu / "one.desqlo.Agent.desktop").exists())
             run("1")
             (menu / "one.desqlo.Console.desktop").touch()
             pin = home / ".local/share/desqlo/operator/browser.json"

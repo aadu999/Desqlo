@@ -7,6 +7,19 @@ export XDG_CONFIG_HOME="$HOME/.config"
 umask 077
 tar -xzf "$archive" -C "$HOME"
 cd "$HOME"
+# Verify one-launcher setup survives an upgrade and retains the host engine.
+for mode in 6 5; do
+  sh install.sh "$mode"
+  if [ "$(uname)" = Darwin ]; then
+    test -x "$HOME/Applications/Desqlo Server.app/Contents/Resources/bin/desqlo-agent"
+    test ! -e "$HOME/Applications/Desqlo Agent.app"
+  else
+    test -x "$HOME/.local/bin/desqlo-agent"
+    test -x "$HOME/.local/bin/desqlo-server-setup"
+    test ! -e "$HOME/.local/bin/desqlo-agent-setup"
+    test ! -e "$HOME/.local/share/applications/one.desqlo.Agent.desktop"
+  fi
+done
 sh install.sh 1
 if [ "$(uname)" = Darwin ]; then
   s="$HOME/Applications/Desqlo Server.app/Contents/MacOS/Desqlo"

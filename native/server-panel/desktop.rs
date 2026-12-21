@@ -179,8 +179,12 @@ impl App {
     pub fn snapshot(&self) -> [String; 3] {
         if !self.agent {
             let mut status = self.panel.snapshot();
-            if self.process.is_some() {
-                status[0].push_str("    •    Sharing view only");
+            if let Some((_, _, mode)) = &self.process {
+                status[0].push_str(if mode == "View only" {
+                    "    •    Sharing view only"
+                } else {
+                    "    •    MFA required"
+                });
             }
             return status;
         }
@@ -206,9 +210,12 @@ impl App {
             self.panel.message.clone(),
         ]
     }
-    fn share_here(&mut self, name: &str) -> Result<String> {
+    fn share_here(&mut self, name: &str, operator: Option<&[String]>) -> Result<String> {
         if self.process.is_some() {
             return Err("Already sharing from this window.".into());
+        }
+        if operator.is_some() {
+            self.check_pin()?;
         }
         let p = &mut self.panel;
         let lock = p
@@ -238,24 +245,38 @@ impl App {
             }
             p.start()?;
         } else {
+            if operator.is_some() {
+                return Err("Enroll this computer in view-only mode first.".into());
+            }
             if !valid_label(name) {
                 return Err("Enter this computer’s name for first setup.".into());
             }
             p.start()?;
             enroll_here(p, name, &cfg)?;
         }
+        if let Some(fields) = operator {
+            let mut settings = fields.to_vec();
+            settings[0] = "Encrypted Aether".to_string();
+            return self.launch_agent(lock, true, &settings);
+        }
         self.launch_agent(lock, false, &[])?;
         Ok("View only started. Open the dashboard to check this computer. Stop sharing before displaying private codes.".into())
     }
     fn start_agent(&mut self, paired: bool, fields: &[String]) -> Result<String> {
-        let pin = self.pin();
         let p = &self.panel;
         let _fp = fingerprint(&p.bin, &config(&p.home))?;
-        if paired && (!private(&pin, false) || !private(pin.parent().unwrap(), true)) {
-            return Err("Pair this browser on the MFA tab first.".into());
+        if paired {
+            self.check_pin()?;
         }
         let lock = p.owner("agent")?;
         self.launch_agent(lock, paired, fields)
+    }
+    fn check_pin(&self) -> Result<()> {
+        let pin = self.pin();
+        if !private(&pin, false) || !private(pin.parent().unwrap(), true) {
+            return Err("Pair your browser under Browser MFA first.".into());
+        }
+        Ok(())
     }
     fn launch_agent(&mut self, lock: File, paired: bool, fields: &[String]) -> Result<String> {
         let pin = self.pin();
@@ -319,12 +340,63 @@ impl App {
         let p = &mut self.panel;
         let (a, b, c) = (&f[0], &f[1], &f[2]);
         let cfg = config(&p.home);
-        let agent_command = n >= 20 && !matches!(n, 45..=47 | 51..=55);
-        if self.agent != agent_command && !matches!(n, 19 | 28) {
+        let agent_command = n >= 20 && !matches!(n, 45..=48 | 51..=55);
+        if self.agent != agent_command && !matches!(n, 19 | 25..=28) {
             return Err("Choose the appropriate app.".into());
         }
         match n {
-            45 => self.share_here(a),
+            18 => tailnet::probe(a),
+            45 => self.share_here(a, None),
+            48 => self.share_here("", Some(f)),
+            55 => {
+                if self.process.is_some() {
+                    return Err("Stop screen sharing before starting a private desktop.".into());
+                }
+                p.action(14, "", "")?;
+                let url = p.tunnel.as_ref().unwrap().url.clone();
+                if let Err(e) = self.share_here("This computer", None) {
+                    self.panel.halt();
+                    return Err(format!("Private gateway stopped. {e}"));
+                }
+                self.qr = Some((url,"Scan from another device on your tailnet. The QR contains only the dashboard address. Sign in, connect and compare fingerprints.".into(),false));
+                Ok("Private desktop started in view-only mode. Stop sharing here to close the private gateway.".into())
+            }
+            54 => {
+                if self.process.is_some() {
+                    return Err(
+                        "Stop sharing this computer before opening advanced controls.".into(),
+                    );
+                }
+                let mut child = clean(&mut Command::new(&p.exe))
+                    .arg("--advanced-host")
+                    .spawn()
+                    .map_err(|_| "Could not open host settings.")?;
+                thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                Ok(
+                    "Advanced controls opened. Use Tools, FreeHand or Workspaces where supported."
+                        .into(),
+                )
+            }
+            51 => p.start_https(a, b, c),
+            52 => {
+                if p.proxy.is_none() {
+                    return Err("No HTTPS proxy is active.".into());
+                }
+                p.halt();
+                self.process = None;
+                Ok("Gateway and DNS refresh stopped. The DNS record remains in place.".into())
+            }
+            53 => {
+                let (proxy, _) = p.proxy.as_ref().ok_or("Start Public HTTPS first.")?;
+                self.qr = Some((
+                    proxy.url.clone(),
+                    "Verify the HTTPS hostname before signing in.".into(),
+                    false,
+                ));
+                Ok("Dashboard address only.".into())
+            }
             46 => {
                 self.process.take().ok_or(
                     "This Server window is not sharing. If Agent is running, stop it there.",
@@ -445,6 +517,9 @@ impl App {
                 Ok("Agent stopped. Pairing retained.".into())
             }
             25 => {
+                if self.process.is_some() {
+                    return Err("Stop screen sharing before pairing a browser.".into());
+                }
                 self.pending = None;
                 let lock = p.owner("agent")?;
                 let pin = p.home.join(".local/share/desqlo/operator/browser.json");
@@ -481,7 +556,7 @@ impl App {
                 if self.enrollment_lock.take().is_some() {
                     return Ok("Enrollment code closed.".into());
                 }
-                if !self.agent {
+                if self.pending.is_none() {
                     return Ok("Dashboard QR closed.".into());
                 }
                 self.pending = None;

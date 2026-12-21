@@ -13,7 +13,7 @@ static const char *heading(const char *section){
 static int primary(int action){
     switch(action){
         case 1:case 3:case 9:case 10:case 12:case 14:case 20:case 22:case 25:
-        case 30:case 33:case 40:case 45:return 1;
+        case 30:case 33:case 40:case 45:case 48:case 51:case 55:return 1;
         default:return 0;
     }
 }

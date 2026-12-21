@@ -4,6 +4,16 @@ Desqlo is a self-hosted remote access & agentic computing platform written in Ru
 
 [Graphical setup](#graphical-setup-and-pairing) · [Monitor-off access](#can-i-turn-off-the-monitor) · [Verify a release](#verify-a-release)
 
+## Which app do I need?
+
+| What you want to do | Where to start |
+| --- | --- |
+| Connect from a laptop or phone | Open the dashboard in a browser. No Desqlo app is needed on the viewer. |
+| Run a dashboard and share that computer | Use Server. The [integrated desktop build](docs/one-computer.md) runs the host inside the Server installation. Stable 0.5.0 uses a separate Agent window. |
+| Add another computer to the same dashboard | Install Agent only on the computer you want to share. |
+
+For remote access choose [private Tailscale sharing](docs/tailscale.md) or a stable public HTTPS origin. The development build supports [DuckDNS and existing reverse proxies](docs/duckdns.md).
+
 ## New in 0.5.0
 
 Use [Tailscale private sharing](docs/tailscale.md) from Server on Mac and Linux desktops or use the headless Linux helper. Open the network badge in a connected device to see recent encrypted throughput, acknowledged frame rate, latency and reconnect statistics. The gateway remains the relay.

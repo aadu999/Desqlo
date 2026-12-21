@@ -175,6 +175,29 @@ function appHeader(extra = []) {
 
 // ---------------------------------------------------------------- dashboard
 
+function connectionGuide() {
+  const remote = location.protocol === "https:";
+  const destination = remote
+    ? h("code", {class:"gateway-address"}, location.origin)
+    : h("span", {}, "Local only. In Server, start Tailscale sharing or configure HTTPS before connecting another computer.");
+  const step = (name, ...text) => h("li", {}, h("strong", {}, name), h("p", {}, ...text));
+  return modal({
+    title: "Connect computers",
+    body: h("div", {class:"connection-guide"},
+      h("p", {}, "This browser is your viewer. You can use it without installing either Desqlo app."),
+      h("small", {}, "Gateway address"), destination,
+      h("ul", {},
+        step("Share the computer running Server",
+          "Open Server → This computer → Share view only. Keep Server open. You can manage this computer here without launching Agent."),
+        step("Add a different computer",
+          "Install Agent only on that computer. Stop screen sharing on the gateway before creating a code in Server → Gateway. Resume sharing after closing the code. Enter the HTTPS address and code in Agent → Enroll within five minutes, then start View only."),
+        step("Connect from a browser",
+          "Choose Connect and compare the fingerprint with the host. Start with view-only access. Pair this browser on the host before unlocking control or tasks."),
+        step("Use a headless host", "Run ", h("code", {}, "desqlo-agent enroll --help"), " on that computer for command-line setup."))),
+    actions:[{label:"Done",value:true,kind:"primary"}],
+  });
+}
+
 function showDashboard() {
   leaveViews();
   state.lastDevicesJson = "";
@@ -187,6 +210,7 @@ function showDashboard() {
   let fleet = [];
   const center = commandCenter(filters.reset, tasks.investigate, data=>askDesqlo(ensureStepUp,data,tasks.fromAdvice),incident=>recoveryLog(ensureStepUp,tasks,incident));
   center.root.querySelector(".fleet-actions").prepend(tasks.root,
+    h("button",{class:"btn btn-sm btn-ghost",type:"button",onclick:connectionGuide},"Connect computers"),
     h("button",{class:"btn btn-sm btn-ghost",onclick:async()=>{
       const eligible=fleet.filter(d=>d.online && !d.quarantined && pinStatus(d)==="match" &&
         (d.capabilities?.includes("operator-mfa:v1") || d.capabilities?.includes("shell")));
@@ -258,7 +282,8 @@ async function renderDevices(grid, banner, devices) {
   banner.replaceChildren(...mismatched.map((d) => mismatchBanner(d)));
   if (!devices.length) {
     grid.replaceChildren(
-      h("div", { class: "empty" }, h("p", {}, "No devices enrolled yet."), h("p", { class: "muted" }, "Run ", h("code", {}, "desqlo-agent enroll"), " on a machine to add it.")),
+      h("div", { class: "empty" }, h("p", {}, "No devices enrolled yet."), h("p", { class: "muted" }, "On the gateway computer, open Server → This computer → Share view only."),
+        h("button",{type:"button",class:"btn btn-primary",onclick:connectionGuide},"Set up your first computer")),
     );
     return;
   }

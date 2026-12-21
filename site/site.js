@@ -140,7 +140,7 @@ const goals = [
   "Install a local headless Server and observer. Choose 3 and keep the foreground terminal open.",
   "Join my existing HTTPS gateway with a headless observer. Choose 4. Let me enter the one-time code locally. Keep the foreground terminal open.",
   "Upgrade the installed desktop apps. Choose 5. Keep existing processes and the connector running. Leave my pairing and data in place.",
-  "Set up a new Server and Agent for private Tailscale access. Check that the Tailscale CLI is installed and signed in. Choose 1, then 4 in the access menu. Leave Start sharing to me. See https://desqlo.pages.dev/docs/#tailscale."
+  "Set up a new Server and Agent for private Tailscale access. Check that the Tailscale CLI is installed and signed in. Choose 1, then 4 in the access menu. Leave the final sharing confirmation to me. See https://desqlo.pages.dev/docs/#tailscale."
 ];
 const feedback = one("#feedback");
 function promptText() {
@@ -150,7 +150,7 @@ ${goals[one("#goal").selectedIndex]}
 
 Setup
 1. Check OS, CPU, desktop session, existing Desqlo apps and enrollment status without reading private files. Stop on a conflict or unsupported platform. See https://desqlo.pages.dev/docs/#install.
-2. Download https://desqlo.pages.dev/install.sh to a private temporary directory using curl -fsSL. Verify SHA-256 0e7524516157a7b7be5a0214786370e9efb7d1551125a27c412d6f6e195022ea. Stop if it differs.
+2. Download https://desqlo.pages.dev/install.sh to a private temporary directory using curl -fsSL. Verify SHA-256 d2670de9772b8264f89f6d0c4ce15bfe220177bf731286ea8ca199f1b9668d3d. Stop if it differs.
 3. Run the verified file with sh in my interactive terminal as my regular user. Follow the goal above. Hand password, sudo, pairing and OS permission prompts to me locally. Never collect secrets in chat, logs or screenshots.
 
 Boundaries

@@ -60,6 +60,12 @@ test("create and delegate a task without any devices", async ({page}) => {
     await page.locator('input[name="password"]').fill(password);
     await page.getByRole("button",{name:"Sign in",exact:true}).click();
     await expect(page.getByText("No devices enrolled yet.")).toBeVisible();
+    await page.getByRole("button",{name:"Set up your first computer"}).click();
+    const guide = page.getByRole("dialog",{name:"Connect computers"});
+    await expect(guide).toContainText("without installing either Desqlo app");
+    await expect(guide).toContainText("Local only");
+    await expect(guide).toContainText("Install Agent only");
+    await guide.getByRole("button",{name:"Done"}).click();
     await page.getByRole("button",{name:"Ask Desqlo"}).click();
     const ai=page.getByRole("dialog",{name:"Ask Desqlo"});
     await expect(ai).toContainText("2 requests left");
