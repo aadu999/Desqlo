@@ -1,5 +1,5 @@
 // Real JUnit publisher, observer Agent and gateway with disposable credentials.
-// The only mutations from the owner UI are Record and Check.
+import { evidenceMission, modelPolicy } from "./evidence-mission.mjs";
 import { test, expect } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -21,7 +21,11 @@ async function stop(child) {
 const recording=process.env.DESQLO_INCIDENT_DEMO==="1";
 test.use({viewport:{width:390,height:844},hasTouch:true,
   video: recording ? {mode:"on",size:{width:390,height:844}} : "off"});
-test("phone incident survives gateway restart and refuses an old passing JUnit report",async({page},testInfo)=>{
+test("phone incident survives gateway restart and refuses an old passing JUnit report",({page},info)=>walkthrough(page,info,false));
+test("Aether analysts and reviewer advise without closing the incident",
+  ({page},info)=>walkthrough(page,info,true));
+
+async function walkthrough(page,testInfo,withAI){
   const frame=async(label,locator)=>{
     if (!recording) return;
     await locator.evaluate(el=>el.scrollIntoView({block:"center"}));
@@ -43,7 +47,7 @@ test("phone incident survives gateway restart and refuses an old passing JUnit r
   const local="http://127.0.0.1:"+port, base="http://localhost:"+port;
   let gateway,observer,reference;
   const start=async()=>{
-    gateway=spawn(server,[...db,"serve","--listen","127.0.0.1:"+port,"--rp-origin",base,"--rp-id","localhost"],{env,stdio:"ignore"});
+    gateway=spawn(server,[...db,"serve","--listen","127.0.0.1:"+port,"--rp-origin",base,"--rp-id","localhost"],{env:withAI ? {...env,DESQLO_MODEL_POLICY:JSON.stringify(modelPolicy)} : env,stdio:"ignore"});
     await expect.poll(()=>fetch(local).then(r=>r.ok).catch(()=>false)).toBe(true);
   };
   const publish=(run,when,environment=env)=>{
@@ -101,6 +105,14 @@ test("phone incident survives gateway restart and refuses an old passing JUnit r
     expect(openings).toHaveLength(1);
     expect(openings[0].failure.run.finished_at).toBe(failure);
     expect(JSON.stringify(first)).not.toContain("private-marker");
+    if(withAI) {
+      await evidenceMission({page,base,local,server,temp,env,db,get,button,frame});
+      expect(await get("recoveries")).toEqual([]);
+      expect(writes.every(([url])=>url.startsWith("/api/missions/"))).toBeTruthy();
+      writes.length=0;
+      await page.reload();
+      await expect(page.locator(".incident-panel")).toContainText("Pi B");
+    }
     // A cross-check on the peer informs the decision. It cannot fix Pi A.
     const pass=fixture.cases.find(c=>c.name==="matched").reports[0].run;
     const peerTime=now();
@@ -157,4 +169,4 @@ test("phone incident survives gateway restart and refuses an old passing JUnit r
     await stop(gateway);
     rmSync(temp,{recursive:true,force:true});
   }
-});
+}
