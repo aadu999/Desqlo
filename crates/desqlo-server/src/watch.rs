@@ -1,13 +1,21 @@
 //! Durable incident transitions. Machine-readable logging remains opt-in.
+use desqlo_proto::monitor::TestRun;
 use desqlo_proto::monitor::{evaluate, parse_runs};
 use desqlo_server::{AppState, Database, unix_now_secs};
 use serde_json::json;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 type Alerts = BTreeSet<(String, String)>;
 
-async fn record(db: &Database, active: &Alerts, now: i64) -> Result<(), sqlx::Error> {
+type Failures = BTreeMap<(String, String), TestRun>;
+
+async fn record(
+    db: &Database,
+    active: &Alerts,
+    now: i64,
+    failures: &Failures,
+) -> Result<(), sqlx::Error> {
     let previous: Alerts = sqlx::query_as::<_, (String, String)>(
         "SELECT device_id,alert FROM fleet_incidents WHERE cleared IS NULL",
     )
@@ -18,8 +26,27 @@ async fn record(db: &Database, active: &Alerts, now: i64) -> Result<(), sqlx::Er
     if previous == *active {
         return Ok(());
     }
-    let mut tx = db.pool().begin().await?;
-    for (id, alert) in active.difference(&previous) {
+    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    for key in active.difference(&previous) {
+        let (id, alert) = key;
+        // Bind the exact opening sample, even if a new report arrived since sampling.
+        if let Some(run) = failures.get(key) {
+            let report_id = desqlo_server::evidence::identify(id, run);
+            let received_at:Option<i64>=sqlx::query_scalar::<_,Option<i64>>("SELECT received FROM report_receipts WHERE device=? AND report_id=? AND received<=?")
+                .bind(id).bind(&report_id).bind(now).fetch_optional(&mut *tx).await?.flatten();
+            let e = desqlo_server::evidence::Evidence {
+                run: run.clone(),
+                report_id,
+                received_at,
+            };
+            sqlx::query("INSERT INTO incident_sources VALUES(?,?,?,?)")
+                .bind(id)
+                .bind(alert)
+                .bind(now)
+                .bind(json!(e).to_string())
+                .execute(&mut *tx)
+                .await?;
+        }
         sqlx::query("INSERT INTO fleet_incidents(device_id,alert,opened) VALUES(?,?,?)")
             .bind(id)
             .bind(alert)
@@ -106,6 +133,7 @@ async fn sample(state: &AppState) -> Result<(Alerts, i64), desqlo_server::DbErro
     let devices = state.db.list_devices().await?;
     let now = unix_now_secs();
     let mut active = Alerts::new();
+    let mut failures = Failures::new();
     for d in devices {
         let runs = d
             .summary
@@ -119,10 +147,20 @@ async fn sample(state: &AppState) -> Result<(Alerts, i64), desqlo_server::DbErro
             &runs,
             now,
         ) {
-            active.insert((d.id.clone(), json!(alert).to_string()));
+            let key = (d.id.clone(), json!(alert).to_string());
+            if let desqlo_proto::monitor::Alert::Failed(suite) = &alert {
+                let mut selected = runs.iter().filter(|r| r.suite == *suite);
+                if let Some(first) = selected.next()
+                    && !selected
+                        .any(|r| r.finished_at == first.finished_at && json!(r) != json!(first))
+                {
+                    failures.insert(key.clone(), first.clone());
+                }
+            }
+            active.insert(key);
         }
     }
-    record(&state.db, &active, now).await?;
+    record(&state.db, &active, now, &failures).await?;
     Ok((active, now))
 }
 
@@ -133,12 +171,30 @@ async fn repeated_samples_and_restart_preserve_one_open_incident() {
     let db = Database::open(&path).await.unwrap();
     sqlx::query("INSERT INTO devices(id,label,ed25519_pk_b64,fingerprint,created_at) VALUES('a','lab','test','fp',0)").execute(db.pool()).await.unwrap();
     let active = Alerts::from([("a".into(), json!({"failed":"unit"}).to_string())]);
-    record(&db, &active, 10).await.unwrap();
+    let mut run = TestRun {
+        suite: "unit".into(),
+        passed: 9,
+        failed: 1,
+        skipped: 0,
+        revision: None,
+        finished_at: 8,
+    };
+    desqlo_server::evidence::ingest(&db, "a", std::slice::from_ref(&run), 9)
+        .await
+        .unwrap();
+    let key = active.first().unwrap().clone();
+    let mut failures = Failures::from([(key.clone(), run.clone())]);
+    record(&db, &active, 10, &failures).await.unwrap();
     db.pool().close().await;
     let db = Database::open(&path).await.unwrap();
-    record(&db, &active, 20).await.unwrap();
-    record(&db, &Alerts::new(), 30).await.unwrap();
-    record(&db, &active, 40).await.unwrap();
+    run.finished_at = 17;
+    desqlo_server::evidence::ingest(&db, "a", std::slice::from_ref(&run), 18)
+        .await
+        .unwrap();
+    failures.insert(key, run);
+    record(&db, &active, 20, &failures).await.unwrap();
+    record(&db, &Alerts::new(), 30, &failures).await.unwrap();
+    record(&db, &active, 40, &failures).await.unwrap();
     let rows = sqlx::query_as::<_, (i64, Option<i64>)>(
         "SELECT opened,cleared FROM fleet_incidents ORDER BY opened",
     )
@@ -146,6 +202,13 @@ async fn repeated_samples_and_restart_preserve_one_open_incident() {
     .await
     .unwrap();
     assert_eq!(rows, [(10, Some(30)), (40, None)]);
+    let receipts: Vec<i64> = sqlx::query_scalar(
+        "SELECT json_extract(failure,'$.received_at') FROM incident_sources ORDER BY opened",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(receipts, [9, 18]);
     sqlx::query(
         "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1001)
       INSERT INTO fleet_incidents SELECT 'a','1',i,i+1 FROM n",
@@ -155,7 +218,7 @@ async fn repeated_samples_and_restart_preserve_one_open_incident() {
     .unwrap();
     let mut more = active.clone();
     more.insert(("a".into(), json!("offline").to_string()));
-    record(&db, &more, 1100).await.unwrap();
+    record(&db, &more, 1100, &failures).await.unwrap();
     let counts =
         sqlx::query_as::<_, (i64, i64)>("SELECT count(cleared),count(*) FROM fleet_incidents")
             .fetch_one(db.pool())

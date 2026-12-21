@@ -289,6 +289,27 @@ impl Database {
                 device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
                 summary TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS report_receipts (
+                device TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+                report_id TEXT NOT NULL, suite TEXT NOT NULL, finished INTEGER NOT NULL,
+                received INTEGER, current INTEGER NOT NULL,
+                PRIMARY KEY(device,report_id)
+            );
+            CREATE INDEX IF NOT EXISTS receipt_order ON report_receipts(device,suite,finished);
+            CREATE TABLE IF NOT EXISTS receipt_floor (
+                device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE, finished INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS incident_sources (
+                device TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+                alert TEXT NOT NULL, opened INTEGER NOT NULL, failure TEXT NOT NULL,
+                PRIMARY KEY(device,alert,opened)
+            );
+            CREATE TRIGGER IF NOT EXISTS remove_source AFTER DELETE ON fleet_incidents
+            BEGIN DELETE FROM incident_sources WHERE device=OLD.device_id AND alert=OLD.alert AND opened=OLD.opened; END;
+            CREATE TABLE IF NOT EXISTS recovery_evidence (
+                id TEXT PRIMARY KEY REFERENCES recovery_cases(id) ON DELETE CASCADE,
+                source TEXT NOT NULL, rerun TEXT
+            );
             CREATE TABLE IF NOT EXISTS device_access (
                 fingerprint TEXT PRIMARY KEY,
                 quarantined INTEGER NOT NULL,

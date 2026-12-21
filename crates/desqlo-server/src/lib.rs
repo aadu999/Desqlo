@@ -5,6 +5,7 @@ pub mod auth;
 pub mod cli;
 pub mod db;
 mod downlinks;
+pub mod evidence;
 mod recovery;
 pub mod relay;
 mod routing;

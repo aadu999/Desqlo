@@ -1130,11 +1130,14 @@ async fn recovery_requires_owner_and_a_fresh_matching_rerun() {
         .execute(db.pool())
         .await
         .unwrap();
-    sqlx::query("INSERT INTO test_reports VALUES('lab',?)")
-        .bind(json!([failed]).to_string())
-        .execute(db.pool())
-        .await
-        .unwrap();
+    desqlo_server::evidence::ingest(
+        &db,
+        "lab",
+        &[serde_json::from_value(failed.clone()).unwrap()],
+        now - 95,
+    )
+    .await
+    .unwrap();
     sqlx::query("INSERT INTO work_items(id,title,instructions,status,created,updated) VALUES('job','Diagnose','Test','completed',0,0)").execute(db.pool()).await.unwrap();
     let route = "/api/recoveries";
     let record = json!({"action":"record","device":"lab","opened":10,"suite":"unit","note":"Changed fixture","task":"job","baseline":failed,"expected":hash});
@@ -1177,9 +1180,8 @@ async fn recovery_requires_owner_and_a_fresh_matching_rerun() {
         .await
         .unwrap();
     assert_eq!(call(route, "owner", check.clone()).await.0, 409);
-    sqlx::query("UPDATE test_reports SET summary=?")
-        .bind(json!([good]).to_string())
-        .execute(db.pool())
+    let run: desqlo_proto::monitor::TestRun = serde_json::from_value(good.clone()).unwrap();
+    desqlo_server::evidence::ingest(&db, "lab", &[run.clone(), run], now)
         .await
         .unwrap();
     sqlx::query("INSERT INTO device_access VALUES('fp',1,1)")
@@ -1195,6 +1197,30 @@ async fn recovery_requires_owner_and_a_fresh_matching_rerun() {
     assert_eq!(call(route, "owner", check).await.0, 409);
     let history = call(route, "owner", Value::Null).await.1;
     assert_eq!(history[0]["passed_at"], now - 1);
+    assert_eq!(history[0]["source"]["run"], failed);
+    assert_eq!(history[0]["rerun"]["run"], good);
+    assert_ne!(
+        history[0]["source"]["report_id"],
+        history[0]["rerun"]["report_id"]
+    );
+    assert_eq!(history[0]["outcome"], "matched");
+    let devices = call("/api/devices", "owner", Value::Null).await.1;
+    assert_eq!(devices[0]["reports"][0], history[0]["rerun"]);
+    db.pool().close().await;
+    let reopened = Database::open(&dir.path().join("queue.db")).await.unwrap();
+    let (source, rerun): (String, String) =
+        sqlx::query_as("SELECT source,rerun FROM recovery_evidence")
+            .fetch_one(reopened.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&source).unwrap(),
+        history[0]["source"]
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&rerun).unwrap(),
+        history[0]["rerun"]
+    );
     assert_eq!(history[0]["title"], "Diagnose");
 }
 

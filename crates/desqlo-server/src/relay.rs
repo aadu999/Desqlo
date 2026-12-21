@@ -687,8 +687,7 @@ async fn handle_agent_socket(state: AppState, socket: WebSocket) {
                                 if !state.live_agents.get(&device_id).is_some_and(|c| c.conn_id == conn_id) {
                                     break;
                                 }
-                                if sqlx::query("INSERT INTO test_reports(device_id,summary) VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET summary=excluded.summary")
-                                    .bind(&device_id).bind(summary).execute(state.db.pool()).await.is_err() {
+                                if crate::evidence::ingest(&state.db,&device_id,&runs,unix_now_secs()).await.is_err() {
                                     eprintln!("Failed to save test report");
                                     break;
                                 }

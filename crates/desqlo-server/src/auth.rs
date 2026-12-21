@@ -1080,6 +1080,7 @@ async fn enroll_agent(
 struct DeviceListItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     direct_url: Option<String>,
+    reports: Vec<crate::evidence::Evidence>,
     incidents: Vec<serde_json::Value>,
     alerts: Vec<desqlo_proto::monitor::Alert>,
     test_runs: Vec<desqlo_proto::monitor::TestRun>,
@@ -1138,16 +1139,24 @@ async fn list_devices(
     _session: AuthenticatedSession,
 ) -> Result<Json<Vec<DeviceListItem>>, AuthError> {
     let rows = state.db.list_devices().await?;
-    let history = sqlx::query_as::<_,(String,String,i64,Option<i64>)>(
-        "SELECT device_id,alert,opened,cleared FROM fleet_incidents ORDER BY opened DESC,rowid DESC"
+    let receipts: Vec<(String, Option<i64>)> =
+        sqlx::query_as("SELECT report_id,received FROM report_receipts WHERE current=1")
+            .fetch_all(state.db.pool())
+            .await
+            .map_err(DbError::from)?;
+    let receipts: HashMap<_, _> = receipts.into_iter().collect();
+    let history = sqlx::query_as::<_,(String,String,i64,Option<i64>,Option<String>)>(
+        "SELECT i.device_id,i.alert,i.opened,i.cleared,s.failure FROM fleet_incidents i LEFT JOIN incident_sources s ON (s.device,s.alert,s.opened)=(i.device_id,i.alert,i.opened) ORDER BY i.opened DESC,i.rowid DESC"
     ).fetch_all(state.db.pool()).await.map_err(DbError::from)?;
     let mut incidents = HashMap::<String, Vec<_>>::new();
-    for (device, raw, opened, cleared) in history {
+    for (device, raw, opened, cleared, failure) in history {
+        let failure =
+            failure.and_then(|s| serde_json::from_str::<crate::evidence::Evidence>(&s).ok());
         if let Ok(alert) = serde_json::from_str::<desqlo_proto::monitor::Alert>(&raw) {
             incidents
                 .entry(device)
                 .or_default()
-                .push(serde_json::json!({"alert":alert,"opened":opened,"cleared":cleared}));
+                .push(serde_json::json!({"alert":alert,"opened":opened,"cleared":cleared,"failure":failure}));
         }
     }
     let items = rows
@@ -1182,6 +1191,17 @@ async fn list_devices(
                 } else {
                     None
                 },
+                reports: test_runs
+                    .iter()
+                    .map(|run| {
+                        let report_id = crate::evidence::identify(&dev.id, run);
+                        crate::evidence::Evidence {
+                            received_at: receipts.get(&report_id).copied().flatten(),
+                            report_id,
+                            run: run.clone(),
+                        }
+                    })
+                    .collect(),
                 incidents: incidents.remove(&dev.id).unwrap_or_default(),
                 alerts,
                 test_runs,
