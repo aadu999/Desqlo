@@ -14,14 +14,17 @@ static void submit(int action,int index,const char *fields[5]){
     if(action==10 && index==0)fields[0]=fields[1];
     perform(context,action,fields);
 }
-// Navigation shortcuts 60..67 stay in the native shell. Never submit fields.
+// Navigation shortcuts 60..68 stay in the native shell. Never submit fields.
 static void button(int,const char *);
 static const char *confirmation(int n){
     switch(n){
     case 45:return "Start the local gateway and share this screen with signed-in viewers? This computer will be enrolled if needed. Viewers can see private windows but cannot control this computer.";
+    case 56:return "Start Anywhere and share this screen view-only? The relay exposes the public login page. Signed-in users can see private windows. Only use your own trusted relay file. This saves the setup locally and accepts the Let's Encrypt Subscriber Agreement at https://letsencrypt.org/repository/.";
+    case 57:return "Publish this dashboard through your trusted relay? This saves the setup locally and accepts the Let's Encrypt Subscriber Agreement at https://letsencrypt.org/repository/.";
+    case 58:return "Remove the saved relay file from this computer? Keep the original to reconnect later.";
     case 55:return "Expose the login page publicly and share this screen view-only? This enrolls this computer if needed. Signed-in users can see private windows. A token sends your public IPv4 to DuckDNS every five minutes. Continue to accept the Let's Encrypt Subscriber Agreement at https://letsencrypt.org/repository/ and request a public certificate.";
     case 14:return "Expose the login page publicly? A token sends your public IPv4 to DuckDNS every five minutes. Continue to accept the Let's Encrypt Subscriber Agreement at https://letsencrypt.org/repository/ and request a public certificate.";
-    case 15:return "Stop Direct HTTPS, screen sharing managed here and DNS updates? Viewers disconnect. DNS and router settings remain.";
+    case 15:return "Stop HTTPS sharing and disconnect viewers? Your browser pairing will be kept.";
     case 3:case 5:return "Share this gateway over HTTPS? Signed-in viewers can see enrolled devices. The agent determines control permissions.";
     case 6:return "End sharing and close the gateway? A Quick URL cannot be recovered after the connector exits.";
     case 7:return "Reset the local admin password and sign out all browsers? Devices, passkeys and MFA pairing stay intact.";
@@ -60,7 +63,7 @@ static void layout(int agent,const char *host,const char *uuid,const char *port)
 #endif
         button(54,"Advanced controls");
         section("Connect from another device","Set up remote access before sharing. For keyboard control and tasks, stop sharing and pair your browser.");
-        row();button(66,"Set up Direct HTTPS");button(62,"Browser access");
+        row();button(66,"Access anywhere");button(62,"Browser access");
         tab("Browser MFA","Stop sharing, paste your Operator key and pair once. Already paired? Start with MFA. Leave task fields empty for control only.");
         field(0,"Browser code","",1);
         row();button(25,"Pair browser");button(27,"Revoke browser");
@@ -74,10 +77,15 @@ static void layout(int agent,const char *host,const char *uuid,const char *port)
         field(0,"New password","",1);field(1,"Confirm password","",1);
         row();button(9,"Create admin");button(7,"Reset admin password");
         section("After setup","Share this computer from Server, or start a dashboard for other devices.");
-        row();button(61,"This computer");button(60,"Gateway");
+        row();button(61,"This computer");button(60,"Gateway");button(66,"Access anywhere");
         tab("AI providers","Keys are stored privately on this gateway. When updating the model, leave the API key empty to keep the existing key.");
         choice(0,"Provider","OpenAI|Anthropic|Gemini|NVIDIA|Groq");field(1,"Model ID","",0);field(2,"API key","",1);
         row();button(11,"Check settings");button(12,"Save provider");button(13,"Remove provider");
+        tab("Anywhere","Connect from another network through your Desqlo relay. No router changes or viewer app needed.");
+        field(0,"Relay setup file","",3);
+        row();button(56,"Share this PC");button(57,"Start gateway");button(15,"Stop HTTPS");
+        row();button(17,"Dashboard QR");button(8,"Open dashboard");button(58,"Forget relay");
+        section("Choose a setup file once","Browse for the private file from relay-init on your public relay. Leave the field blank to reuse a saved setup. Sharing starts view-only.");
         tab("Direct HTTPS","Point your hostname to your public IPv4. Forward TCP 443 to the HTTPS port below. Requires inbound access.");
         field(0,"Hostname","",0);field(1,"HTTPS port","8443",0);field(2,"DuckDNS token","",1);
         row();button(55,"Share this PC");button(14,"Start gateway");button(15,"Stop HTTPS");

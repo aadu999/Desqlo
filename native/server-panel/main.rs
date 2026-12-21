@@ -1,4 +1,5 @@
 //! Local-only native Server control. No management listener or remote commands.
+mod anywhere;
 mod ddns;
 mod desktop;
 mod identity;
@@ -211,15 +212,33 @@ enum Certificate {
     Retry,
     StorageError,
 }
+enum RouteEvent {
+    Tls(Certificate),
+    Relay(bool),
+}
 struct DirectHttps {
+    relay: Option<anywhere::Relay>,
     dns: ddns::Proxy,
     certificate: Option<Certificate>,
-    events: Option<mpsc::Receiver<Certificate>>,
+    events: Option<mpsc::Receiver<RouteEvent>>,
     port: u16,
     cache: PathBuf,
 }
 impl DirectHttps {
     fn ready(&self) -> Result<()> {
+        if let Some(relay) = &self.relay {
+            if relay.connected != Some(true) {
+                return Err(
+                    "Waiting for your Desqlo relay. Check the network and relay service.".into(),
+                );
+            }
+            if self.certificate != Some(Certificate::Loaded) {
+                return Err(
+                    "Waiting for HTTPS. Check certificate storage and public DNS on your relay."
+                        .into(),
+                );
+            }
+        }
         match self.certificate {
             Some(Certificate::Loaded) => Ok(()),
             Some(Certificate::StorageError) => Err("Check certificate storage permissions and restart Direct HTTPS.".into()),
@@ -351,6 +370,7 @@ impl Panel {
         drop(TcpListener::bind(("0.0.0.0", port)).map_err(unavailable)?);
         let dns = ddns::Proxy::start(host, token)?;
         self.direct = Some(DirectHttps {
+            relay: None,
             dns,
             port,
             cache,
@@ -440,8 +460,14 @@ impl Panel {
         let mut cmd = Command::new(self.bin.join("desqlo-server"));
         cmd.arg("--db").arg(self.db()).arg("serve");
         if let Some(direct) = &self.direct {
+            let addr = if let Some(relay) = &direct.relay {
+                cmd.arg("--relay-file").arg(&relay.file);
+                "127.0.0.1"
+            } else {
+                "0.0.0.0"
+            };
             cmd.arg("--direct-https")
-                .arg(format!("0.0.0.0:{}", direct.port))
+                .arg(format!("{addr}:{}", direct.port))
                 .arg("--acme-cache")
                 .arg(&direct.cache);
         }
@@ -470,12 +496,14 @@ impl Panel {
             for line in BufReader::new(stdout).lines().map_while(io::Result::ok) {
                 if line.starts_with("desqlo-server listening on ") {
                     let _ = tx.send(());
+                } else if line == "desqlo-relay connected" || line == "desqlo-relay reconnecting" {
+                    let _ = notify.send(RouteEvent::Relay(line == "desqlo-relay connected"));
                 } else if line == "desqlo-https certificate-loaded" {
-                    let _ = notify.send(Certificate::Loaded);
+                    let _ = notify.send(RouteEvent::Tls(Certificate::Loaded));
                 } else if line == "desqlo-https cache-error" {
-                    let _ = notify.send(Certificate::StorageError);
+                    let _ = notify.send(RouteEvent::Tls(Certificate::StorageError));
                 } else if line == "desqlo-https certificate-error" {
-                    let _ = notify.send(Certificate::Retry);
+                    let _ = notify.send(RouteEvent::Tls(Certificate::Retry));
                 }
             }
         });
@@ -562,6 +590,10 @@ impl Panel {
         }
         match action {
             15 => {
+                if self.direct.as_ref().is_some_and(|d| d.relay.is_some()) {
+                    self.halt();
+                    return Ok("Anywhere stopped. Your saved relay and pairing are unchanged.");
+                }
                 if self.direct.is_none() {
                     return Err("No Direct HTTPS gateway is running here.".into());
                 }
@@ -655,6 +687,18 @@ impl Panel {
             && let Some(events) = &direct.events
         {
             for event in events.try_iter() {
+                let event = match event {
+                    RouteEvent::Tls(event) => event,
+                    RouteEvent::Relay(up) => {
+                        if let Some(relay) = &mut direct.relay {
+                            relay.connected = Some(up);
+                            self.message=if !up {"Relay disconnected. Retrying automatically. Check your network and relay setup."}
+                            else if direct.certificate==Some(Certificate::Loaded) {"Anywhere ready. Scan Dashboard QR to connect."}
+                            else {"Relay connected. Waiting for HTTPS."}.into();
+                        }
+                        continue;
+                    }
+                };
                 if direct.certificate == Some(Certificate::StorageError)
                     || direct.certificate == Some(event)
                 {
@@ -662,6 +706,8 @@ impl Panel {
                 }
                 direct.certificate = Some(event);
                 self.message = match event {
+                    Certificate::Loaded if direct.relay.is_some()=>if direct.relay.as_ref().is_some_and(|r|r.connected==Some(true)){"Anywhere ready. Scan Dashboard QR to connect."}else{"Waiting for your relay."},
+                    Certificate::Retry if direct.relay.is_some()=>"Certificate request failed. Check DNS and public TCP 443 on the relay. Server will retry.",
                     Certificate::Loaded => "Certificate loaded. Choose Dashboard QR and verify from another network before pairing.",
                     Certificate::Retry => "Certificate request failed. Check the DNS address and TCP 443 forwarding. Server will retry.",
                     Certificate::StorageError => "Cannot save the certificate or account. Check disk space and private cache permissions, then restart Direct HTTPS.",
@@ -691,6 +737,15 @@ impl Panel {
             Some(t) if t.active => "Forwarding",
             Some(_) => "Paused",
             None => match &self.direct {
+                Some(d) if d.relay.as_ref().is_some_and(|r| r.connected == Some(false)) => {
+                    "Relay retry"
+                }
+                Some(d) if d.relay.as_ref().is_some_and(|r| r.connected.is_none()) => {
+                    "Connecting relay"
+                }
+                Some(d) if d.relay.is_some() && d.certificate == Some(Certificate::Loaded) => {
+                    "Anywhere"
+                }
                 Some(d) if d.dns.refresh_failed() => "Direct · DNS retry",
                 Some(d) => match d.certificate {
                     None => "Requesting TLS",
@@ -929,6 +984,51 @@ mod tests {
         assert_eq!(fs::read(&cfg).unwrap(), enrolled);
         app.act(15, &args).unwrap();
         assert!(app.panel.server.is_none() && app.panel.tunnel.is_none());
+
+        let import = app.panel.home.join("setup.json");
+        let relay_args = [
+            import.to_string_lossy().into_owned(),
+            String::new(),
+            String::new(),
+        ];
+        let reuse = [String::new(), String::new(), String::new()];
+        let token = data_encoding::BASE64.encode(&[11; 32]);
+        let fixture = serde_json::json!({"version":1,"port":9443,"host":"desk.example.org","certificate":data_encoding::BASE64.encode(&[48;128]),"token":token});
+        assert!(app.act(56, &reuse).is_err());
+        write(&import, b"invalid", false).unwrap();
+        assert!(app.act(56, &relay_args).is_err());
+        write(&import, fixture.to_string().as_bytes(), true).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&import, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(app.act(56, &relay_args).is_err());
+        fs::set_permissions(&import, fs::Permissions::from_mode(0o600)).unwrap();
+        let fail = app.panel.home.join("relay-fail");
+        fs::write(&fail, "").unwrap();
+        assert!(app.act(56, &relay_args).is_err());
+        assert!(!app.panel.has_relay());
+        fs::remove_file(fail).unwrap();
+        app.act(56, &relay_args).unwrap();
+        assert!(app.panel.has_relay());
+        assert!(app.act(17, &reuse).is_err());
+        app.tick();
+        assert!(app.snapshot()[0].contains("Anywhere"));
+        assert!(app.snapshot()[0].contains("Sharing view only"));
+        assert!(!app.snapshot().join("").contains(&token));
+        app.act(17, &reuse).unwrap();
+        assert_eq!(app.qr.take().unwrap().0, "https://desk.example.org");
+        assert!(app.act(58, &reuse).is_err());
+        app.act(15, &reuse).unwrap();
+        fs::remove_file(import).unwrap();
+        fs::write(app.panel.home.join("relay-offline"), "").unwrap();
+        app.act(57, &reuse).unwrap();
+        app.tick();
+        assert!(app.snapshot()[0].contains("Relay retry"));
+        assert!(app.act(17, &reuse).is_err());
+        assert!(app.act(8, &reuse).is_err());
+        app.act(15, &reuse).unwrap();
+        app.act(58, &reuse).unwrap();
+        assert!(!app.panel.has_relay());
+        assert_eq!(fs::read(&cfg).unwrap(), enrolled);
         fs::write(app.panel.home.join("cache-error"), "").unwrap();
         app.act(14, &direct).unwrap();
         app.tick();

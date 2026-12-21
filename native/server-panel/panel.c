@@ -1,7 +1,7 @@
 #include <gtk/gtk.h>
 #include "forms.h"
 #include "classic.h"
-static GtkWidget *window,*book,*box,*buttons,*state,*url,*output,*entries[8][5];
+static GtkWidget *window,*book,*box,*buttons,*state,*url,*output,*entries[9][5];
 static GtkWidget *spinner,*notice,*notice_icon,*notice_title,*connection,*connection_icon;
 static GtkWidget *last_action;
 static gboolean is_agent,has_primary;
@@ -15,8 +15,8 @@ static GtkWidget *label(const char *title){
     gtk_label_set_max_width_chars(GTK_LABEL(w),78);
     return w;
 }
-static GtkWidget *rail,*title,*description,*nav[8];
-static const char *hints[8],*names[8];
+static GtkWidget *rail,*title,*description,*nav[9];
+static const char *hints[9],*names[9];
 static void style(GtkWidget *w,const char *name){
     gtk_style_context_add_class(gtk_widget_get_style_context(w),name);
 }
@@ -36,7 +36,7 @@ static const char *tab_icon(const char *name){
         {"Gateway","network-server-symbolic"},{"This computer","computer-symbolic"},
         {"Session","video-display-symbolic"},{"Browser MFA","changes-prevent-symbolic"},
         {"Cloudflare","weather-overcast-symbolic"},{"Account","avatar-default-symbolic"},
-        {"AI providers","applications-science-symbolic"},{"Direct HTTPS","network-wired-symbolic"},
+        {"AI providers","applications-science-symbolic"},{"Anywhere","network-wireless-symbolic"},{"Direct HTTPS","network-wired-symbolic"},
         {"Reverse proxy","network-transmit-receive-symbolic"},{"Enroll","list-add-symbolic"},
         {"Tools","preferences-system-symbolic"},{"FreeHand","document-edit-symbolic"},
         {"Workspaces","view-grid-symbolic"}
@@ -123,7 +123,7 @@ static void progress(gboolean running){
 static void clicked(GtkButton *sender,gpointer data){
     if(busy)return;
     int n=GPOINTER_TO_INT(data),tab=gtk_notebook_get_current_page(GTK_NOTEBOOK(book));
-    if(!is_agent&&n>=60&&n<=67){
+    if(!is_agent&&n>=60&&n<=68){
         if(n-60<=page){
             navigate(NULL,GINT_TO_POINTER(n-60));
             gtk_widget_grab_focus(nav[n-60]);
@@ -148,6 +148,7 @@ static void clicked(GtkButton *sender,gpointer data){
     last_action=GTK_WIDGET(sender);
     beginAction();
     submit(n,tab,args);
+    if(n==56||n==57)gtk_entry_set_text(GTK_ENTRY(entries[tab][0]),"");
     progress(TRUE);
     gtk_label_set_text(GTK_LABEL(notice_title),gtk_button_get_label(sender));
     for(int i=0;i<5;i++){

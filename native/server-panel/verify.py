@@ -21,6 +21,21 @@ with tempfile.TemporaryDirectory() as base:
     server.write_text(r'''#!/bin/sh
 set -eu
 case " $* " in
+  *" --relay-file "*)
+    test "$3" = serve
+    test "$4" = --relay-file && test -f "$5" || exit 2
+    test "$6" = --direct-https
+    case "$7" in 127.0.0.1:*) ;; *) exit 2;; esac
+    test "$8" = --acme-cache
+    test "${10}" = --listen
+    test "${12}" = --rp-id && test "${13}" = desk.example.org || exit 2
+    test "${14}" = --rp-origin && test "${15}" = https://desk.example.org || exit 2
+    if test -f "$HOME/relay-fail"; then exit 2; fi
+    if test -f "$HOME/relay-offline"; then echo "desqlo-relay reconnecting"; else echo "desqlo-relay connected"; fi
+    echo "desqlo-https certificate-loaded"
+    echo "desqlo-server listening on ${11}"
+    exec sleep 130
+    ;;
   *" --direct-https "*|*" --acme-cache "*)
     test "$3" = serve
     test "$4" = --direct-https && test "$5" = "0.0.0.0:$FIXTURE_TLS_PORT" || exit 2

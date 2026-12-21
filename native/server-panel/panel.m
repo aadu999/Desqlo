@@ -13,12 +13,12 @@ static NSTextField *noticeTitle;
 static NSProgressIndicator *spinner;
 static NSView *signalDot;
 static BOOL isAgent,compact;
-static int used[8];
-static NSView *pages[8];
-static NSButton *nav[8];
-static const char *names[8],*hints[8];
+static int used[9];
+static NSView *pages[9];
+static NSButton *nav[9];
+static const char *names[9],*hints[9];
 static NSTextField *headline,*summary;
-static NSControl *entries[8][5];
+static NSControl *entries[9][5];
 static int selected,top,left;
 static NSColor *rgb(int color){
     return [NSColor colorWithSRGBRed:(color>>16)/255. green:((color>>8)&255)/255. blue:(color&255)/255. alpha:1];
@@ -104,10 +104,10 @@ static void tab(const char *title,const char *hint){
     page++;names[page]=title;hints[page]=hint;
     int height=NSHeight(window.contentView.bounds);
     ClassicButton *item=make(@(title),@selector(navigate:),page);
-    item.sidebar=YES;item.frame=NSMakeRect(12,height-167-page*49,181,44);
+    item.sidebar=YES;item.frame=NSMakeRect(12,height-(compact?154:167)-page*(compact?47:49),181,44);
     if(item.sidebar){
         NSArray *symbols=isAgent?@[@"display",@"link",@"lock.shield",@"hammer",@"terminal",@"square.grid.2x2"]:
-            @[@"network",@"desktopcomputer",@"lock.shield",@"cloud",@"person.circle",@"sparkles",@"globe",@"arrow.left.arrow.right"];
+            @[@"network",@"desktopcomputer",@"lock.shield",@"cloud",@"person.circle",@"sparkles",@"antenna.radiowaves.left.and.right",@"globe",@"arrow.left.arrow.right"];
         NSImage *symbol=[NSImage imageWithSystemSymbolName:symbols[item.tag] accessibilityDescription:nil];
         NSImage *icon=[symbol imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:15 weight:NSFontWeightMedium]];
         NSImageView *view=[NSImageView imageViewWithImage:icon];
@@ -211,6 +211,7 @@ static int current(void){return selected;}
     }
     beginAction();
     submit(n,tab,args);
+    if(n==56||n==57)entries[tab][0].stringValue=@"";
     for(int i=0;i<5;i++)if([entries[tab][i] isKindOfClass:NSSecureTextField.class])entries[tab][i].stringValue=@"";
 }
 @end

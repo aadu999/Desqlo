@@ -360,7 +360,7 @@ impl App {
         let p = &mut self.panel;
         let (a, b, c) = (&f[0], &f[1], &f[2]);
         let cfg = config(&p.home);
-        let agent_command = n >= 20 && !matches!(n, 45..=48 | 51..=55);
+        let agent_command = n >= 20 && !matches!(n, 45..=48 | 51..=58);
         if self.agent != agent_command && !matches!(n, 19 | 25..=28) {
             return Err("Choose the appropriate app.".into());
         }
@@ -368,12 +368,21 @@ impl App {
             45 => self.share_here(a, None),
             48 => self.share_here("", Some(f)),
             14 => p.start_direct(a, b, c),
-            55 => {
+            57 => p.start_anywhere(a),
+            58 => p.forget_relay(),
+            55 | 56 => {
                 let name = "This computer";
                 let (lock, enroll) = self.prepare_share(name, false)?;
-                let guide = self.panel.start_direct(a, b, c)?;
+                let guide = if n == 56 {
+                    self.panel.start_anywhere(a)?
+                } else {
+                    self.panel.start_direct(a, b, c)?
+                };
                 if let Err(e) = self.finish_share(lock, enroll, name, None) {
                     self.panel.halt();
+                    if n == 56 {
+                        return Err(format!("Anywhere stopped. {e}"));
+                    }
                     return Err(format!("Direct HTTPS stopped. DNS records may remain. {e}"));
                 }
                 Ok(format!("View only started. {guide}"))
@@ -438,7 +447,10 @@ impl App {
                 p.action(n, a, b).map(str::to_owned)
             }
             17 => {
-                let direct = p.direct.as_ref().ok_or("Start Direct HTTPS first.")?;
+                let direct = p
+                    .direct
+                    .as_ref()
+                    .ok_or("Start Anywhere or Direct HTTPS first.")?;
                 direct.ready()?;
                 self.qr = Some((direct.dns.url.clone(),
                     "Verify the HTTPS address from another network. Never bypass certificate warnings.".into(),false));

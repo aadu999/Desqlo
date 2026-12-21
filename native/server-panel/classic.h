@@ -1,9 +1,9 @@
 // Keep route health separate from the result of the last local action.
 static int routeIssue(const char *status){
-    return strstr(status,"Check TLS storage") || strstr(status,"DNS retry") || strstr(status,"TLS retry") || strstr(status,"DuckDNS failed");
+    return strstr(status,"Relay retry") || strstr(status,"Check TLS storage") || strstr(status,"DNS retry") || strstr(status,"TLS retry") || strstr(status,"DuckDNS failed");
 }
 static int routePending(const char *status){
-    return strstr(status,"Requesting TLS")!=NULL;
+    return strstr(status,"Connecting relay") || strstr(status,"Requesting TLS")!=NULL;
 }
 static int activityIssue(const char *detail){
     return strstr(detail,"Cannot save the certificate") || !strncmp(detail,"Unavailable",11) || strstr(detail,"exited") || strstr(detail,"failed");
@@ -31,7 +31,7 @@ static const char *heading(const char *section){
 static int primary(int action){
     switch(action){
         case 1:case 3:case 9:case 12:case 20:case 22:
-        case 30:case 33:case 40:case 45:case 48:case 51:case 55:return 1;
+        case 30:case 33:case 40:case 45:case 48:case 51:case 55:case 56:return 1;
         default:return 0;
     }
 }

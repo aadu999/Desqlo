@@ -128,6 +128,8 @@ pub fn run(panel: Panel) {
         "Account"
     } else {
         match args.first().map(String::as_str) {
+            Some("--anywhere") => "Anywhere",
+            None if panel.has_relay() => "Anywhere",
             Some("--direct-https") => "Direct HTTPS",
             Some("--quick" | "--named") => "Cloudflare",
             Some("--local") => "This computer",
@@ -143,6 +145,13 @@ pub fn run(panel: Panel) {
         } else if !private(&app.panel.db(), false) {
             app.panel.message =
                 "Create an admin password, then choose This computer to start sharing.".into();
+        } else if initial == "Anywhere" {
+            app.panel.message = if app.panel.has_relay() {
+                "Your relay is saved. Choose Share this PC to reconnect."
+            } else {
+                "Choose the private setup file created by relay-init on your Desqlo relay."
+            }
+            .into();
         } else if args == ["--direct-https"] {
             app.panel.message =
                 "Choose Share this PC for view-only access or Start gateway for a dashboard only."
@@ -190,7 +199,9 @@ pub fn run(panel: Panel) {
                         9 => "Create account",
                         10 => "Issue pairing code",
                         11..=13 => "Provider settings",
-                        14 | 15 | 17 | 55 => "Direct HTTPS",
+                        14 | 55 => "Direct HTTPS",
+                        15 | 17 => "HTTPS",
+                        56..=58 => "Anywhere",
                         20 => "Enroll agent",
                         21 => "Fingerprint",
                         22 => "View only",
