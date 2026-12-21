@@ -138,7 +138,8 @@ pub async fn cleared_failures(
     Ok(sqlx::query_scalar::<_, String>(
         "SELECT json_extract(s.failure,'$.report_id') FROM incident_sources s
        JOIN fleet_incidents i ON (s.device,s.alert,s.opened)=(i.device_id,i.alert,i.opened)
-       WHERE i.cleared IS NOT NULL",
+       WHERE i.cleared IS NOT NULL
+       UNION ALL SELECT report_id FROM cleared_receipts",
     )
     .fetch_all(db.pool())
     .await?

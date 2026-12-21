@@ -296,6 +296,30 @@ impl Database {
                 PRIMARY KEY(device,report_id)
             );
             CREATE INDEX IF NOT EXISTS receipt_order ON report_receipts(device,suite,finished);
+            -- Remember receipts at the clearing transaction, including reports
+            -- between watcher ticks. A later arrival in the same Unix second
+            -- must remain eligible to open a distinct incident. Only Failed
+            -- alerts consult this set. Receipt eviction bounds its lifetime.
+            CREATE TABLE IF NOT EXISTS cleared_receipts (
+                device TEXT NOT NULL, report_id TEXT NOT NULL,
+                PRIMARY KEY(device,report_id),
+                FOREIGN KEY(device,report_id) REFERENCES report_receipts(device,report_id) ON DELETE CASCADE
+            );
+            -- Upgrade retained episodes only where second-resolution timing
+            -- unambiguously places receipt before clearance.
+            INSERT OR IGNORE INTO cleared_receipts(device,report_id)
+                SELECT r.device,r.report_id FROM fleet_incidents i
+                JOIN report_receipts r ON r.device=i.device_id
+                    AND r.suite=json_extract(i.alert,'$.failed')
+                WHERE i.cleared IS NOT NULL AND r.received>i.opened AND r.received<i.cleared;
+            CREATE TRIGGER IF NOT EXISTS remember_cleared_receipts AFTER UPDATE OF cleared ON fleet_incidents
+            WHEN OLD.cleared IS NULL AND NEW.cleared IS NOT NULL
+            BEGIN
+                INSERT OR IGNORE INTO cleared_receipts(device,report_id)
+                SELECT device,report_id FROM report_receipts
+                WHERE device=NEW.device_id AND suite=json_extract(NEW.alert,'$.failed')
+                    AND received BETWEEN NEW.opened AND NEW.cleared;
+            END;
             CREATE TABLE IF NOT EXISTS rejected_receipts (
                 device TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
                 report_id TEXT NOT NULL, received INTEGER NOT NULL, finished INTEGER NOT NULL,
