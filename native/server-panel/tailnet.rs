@@ -14,7 +14,7 @@ fn command() -> Command {
     cmd
 }
 
-fn query(args: &[&str]) -> Result<Value> {
+fn capture(args: &[&str]) -> Result<Vec<u8>> {
     let mut child = Process(
         command()
             .args(args)
@@ -39,11 +39,16 @@ fn query(args: &[&str]) -> Result<Value> {
             break;
         }
         if std::time::Instant::now() >= end {
-            return Err("Tailscale status timed out.".into());
+            return Err("Tailscale command timed out.".into());
         }
         thread::sleep(Duration::from_millis(40));
     }
-    let bytes = rx.recv_timeout(Duration::from_secs(1)).map_err(|_| CHECK)?;
+    rx.recv_timeout(Duration::from_secs(1))
+        .map_err(|_| CHECK.into())
+}
+
+fn query(args: &[&str]) -> Result<Value> {
+    let bytes = capture(args)?;
     serde_json::from_slice(&bytes).map_err(|_| CHECK.into())
 }
 
@@ -74,6 +79,72 @@ fn peers(data: &Value) -> Vec<String> {
     list.sort_unstable();
     list.dedup();
     list
+}
+
+// Resolve through the current Tailscale peer table only. Passing the selected
+// literal to the CLI prevents DNS fallback if a peer disappears during a probe.
+fn target(data: &Value, input: &str) -> Option<std::net::IpAddr> {
+    let name = input.strip_prefix("https://").unwrap_or(input);
+    let mut matches = data["Peer"]
+        .as_object()?
+        .values()
+        .filter(|node| node["Online"] == true && hostname(node) == Some(name));
+    let node = matches.next()?;
+    if matches.next().is_some() || hostname(&data["Self"]) == Some(name) {
+        return None;
+    }
+    node["TailscaleIPs"]
+        .as_array()?
+        .iter()
+        .filter_map(|v| v.as_str()?.parse().ok())
+        .find(|ip| match ip {
+            std::net::IpAddr::V4(v) => matches!(v.octets(), [100, 64..=127, _, _]),
+            std::net::IpAddr::V6(v) => v.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+        })
+}
+
+const UNKNOWN: &str = "Unknown path. Check that the peer is online and retry.";
+fn path_label(output: &str) -> &'static str {
+    // Use the latest pong. A relayed first packet can establish a direct path.
+    // Never return raw CLI output, which can include the peer's public endpoint.
+    let Some(via) = output
+        .lines()
+        .rev()
+        .find(|l| l.starts_with("pong from "))
+        .and_then(|l| l.rsplit_once(") via "))
+        .and_then(|(_, rest)| rest.split_once(" in "))
+        .map(|(via, _)| via)
+    else {
+        return UNKNOWN;
+    };
+    if via.parse::<std::net::SocketAddr>().is_ok() {
+        "Direct peer-to-peer"
+    } else if via.starts_with("DERP(") && via.ends_with(')') {
+        "DERP relay"
+    } else if via.starts_with("peer-relay(") && via.ends_with(')') {
+        "Peer relay"
+    } else {
+        UNKNOWN
+    }
+}
+
+pub(super) fn probe(input: &str) -> Result<String> {
+    let (_, data) = status()?;
+    let input = input.trim();
+    let address = target(&data, input).ok_or("Choose a unique online peer from Check network.")?;
+    let output = capture(&[
+        "ping",
+        "--until-direct=false",
+        "--timeout=1s",
+        "-c",
+        "2",
+        &address.to_string(),
+    ])
+    .map_err(|_| UNKNOWN)?;
+    let label = path_label(&String::from_utf8_lossy(&output));
+    Ok(format!(
+        "{input} · {label}\nThis checks the Tailscale path from this computer. Desqlo still uses the gateway."
+    ))
 }
 
 fn available() -> Result<()> {
@@ -113,8 +184,14 @@ pub(super) fn diagnostics(agent: bool, tunnel: Option<&Tunnel>) -> Result<String
             "No existing Serve configuration"
         }
     };
+    let names = candidates
+        .iter()
+        .take(32)
+        .map(|url| url.trim_start_matches("https://"))
+        .collect::<Vec<_>>()
+        .join("\n");
     Ok(format!(
-        "{state} · {} online peers\n{origin}\nHTTPS must be enabled on your tailnet.",
+        "{state} · {} online peers (up to 32 shown)\n{origin}\nEnable HTTPS on your tailnet. Copy a peer name to check its path.\n{names}",
         candidates.len()
     ))
 }
@@ -178,5 +255,53 @@ mod tests {
             "e":{"Online":true,"DNSName":"outside.test."}
         }});
         assert_eq!(peers(&data), vec!["https://desk.team.ts.net"]);
+    }
+
+    #[test]
+    fn probe_requires_unique_online_peer_and_overlay_address() {
+        let mut data = serde_json::json!({"Peer":{
+            "a":{"Online":true,"DNSName":"desk.lab.ts.net.","TailscaleIPs":["203.0.113.10","100.64.0.5"]},
+            "b":{"Online":false,"DNSName":"away.lab.ts.net.","TailscaleIPs":["100.64.0.6"]},
+            "c":{"Online":true,"DNSName":"ipv6.lab.ts.net.","TailscaleIPs":["fd7a:115c:a1e0::1"]},
+        }});
+        assert_eq!(
+            target(&data, "https://desk.lab.ts.net")
+                .unwrap()
+                .to_string(),
+            "100.64.0.5"
+        );
+        assert!(target(&data, "ipv6.lab.ts.net").unwrap().is_ipv6());
+        for input in [
+            "away.lab.ts.net",
+            "100.64.0.5",
+            "--help",
+            "desk.lab.ts.net/path",
+            "unknown.lab.ts.net",
+        ] {
+            assert!(target(&data, input).is_none());
+        }
+        data["Peer"]["d"] = data["Peer"]["a"].clone();
+        assert!(target(&data, "desk.lab.ts.net").is_none());
+    }
+
+    #[test]
+    fn reports_last_known_ping_format_without_revealing_addresses() {
+        let relay = "pong from node (100.64.0.1) via DERP(lhr) in 42ms";
+        let direct = "pong from node (100.64.0.1) via 192.0.2.2:41641 in 8ms";
+        assert_eq!(path_label(relay), "DERP relay");
+        assert_eq!(
+            path_label(&format!("{relay}\n{direct}")),
+            "Direct peer-to-peer"
+        );
+        assert_eq!(
+            path_label(&direct.replace("192.0.2.2", "[2001:db8::1]")),
+            "Direct peer-to-peer"
+        );
+        assert_eq!(
+            path_label(&relay.replace("DERP", "peer-relay")),
+            "Peer relay"
+        );
+        assert_eq!(path_label(&relay.replace("DERP", "unexpected")), UNKNOWN);
+        assert_eq!(path_label("timeout"), UNKNOWN);
     }
 }

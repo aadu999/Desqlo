@@ -4,6 +4,12 @@ Desqlo can use [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-
 
 Install Tailscale on the gateway and enable its command-line interface. Sign in, enable MagicDNS and HTTPS certificates, and restrict access to the gateway on TCP 443 using your tailnet policy. Configure Serve permissions in Tailscale before using Desqlo. The app never requests administrator privileges to configure Tailscale.
 
+## Choose which computers need software
+
+- **Your laptop or phone** needs the Tailscale client and a browser. Open the private dashboard to connect. You can skip Desqlo Agent on this device unless you want to share it too.
+- **The gateway** runs Desqlo Server and the Tailscale client. For the shortest path to one desktop, run the gateway and the sharing process on that desktop.
+- **Additional computers** need the Tailscale client to reach a private gateway and Desqlo Agent to share their own desktops or run tasks. Their sessions still pass through the gateway.
+
 ## Mac and Linux desktops
 
 1. Set up Server and Agent normally. If this computer already runs a Quick Tunnel that you need to keep, leave it running and test on another computer. Ending a Quick Tunnel releases its URL.
@@ -13,13 +19,25 @@ Install Tailscale on the gateway and enable its command-line interface. Sign in,
 5. On another computer open **Agent → Enroll → Tailscale peers** before entering any code. Compare an address with Server, copy it into Gateway address and enter a one-time enrollment code from the verified gateway. Discovery reads the local Tailscale client and lists up to 32 online peers without contacting them.
 6. **Stop sharing**, **Stop server** or closing Server ends this foreground route and the server. It disconnects viewers. Start sharing again to reuse the same hostname while the Tailscale machine name and tailnet remain unchanged. A closed browser alone has no effect on the connector.
 
+## Is the connection peer-to-peer?
+
+In **Server → Tailscale**, choose **Check network**, copy one online peer name into **Online peer**, then choose **Check path**. Select the computer or phone you use for viewing. The helper also accepts a complete listed HTTPS address. It checks the current local peer list and sends two Tailscale pings to that peer's overlay address. No other peer is probed. Results omit the public IP and port.
+
+- **Direct peer-to-peer** means the last reply used a direct Tailscale connection.
+- **DERP relay** or **Peer relay** means Tailscale used a fallback. Try again after a few seconds. A connection can switch to a direct path.
+- **Unknown path** means no usable reply was received or the CLI output was unrecognized. Check both clients and retry.
+
+This diagnostic checks a single network hop. It cannot verify browser login, TCP 443 access, host identity or a permanent route. Desqlo uses the installed Tailscale overlay for [direct and relayed connections](https://tailscale.com/kb/1257/connection-types). It does not implement a separate VPN. Check [the Tailscale ping command](https://tailscale.com/docs/reference/tailscale-cli#ping) for details.
+
 ## Headless Linux
 
-Install the Tailscale CLI and jq. Run the helper as the owner of an existing, initialized gateway database with the old gateway stopped. The helper looks for a sibling desqlo-server binary, then checks PATH. Run these commands from the source checkout, or substitute the installed helper path.
+Install the Tailscale CLI, jq and coreutils (for timeout). Run the helper as the owner of an existing, initialized gateway database with the old gateway stopped. The helper looks for a sibling desqlo-server binary, then checks PATH. Run these commands from the source checkout, or substitute the installed helper path.
 
 ```sh
 scripts/desqlo-tailnet.sh status
 scripts/desqlo-tailnet.sh peers
+# Substitute one online peer from the preceding list.
+scripts/desqlo-tailnet.sh probe laptop.lab.ts.net
 scripts/desqlo-tailnet.sh start "$HOME/.local/share/desqlo/quickstart/gateway.db" 8090
 ```
 
