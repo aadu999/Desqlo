@@ -78,7 +78,11 @@ test("mobile incident retains original evidence across stale, offline, matched a
   await expect(outcome).toHaveText("Matched passing report");
   await page.reload();
   await expect(outcome).toHaveText("Matched passing report");
+  await dialog.evaluate(d=>d.addEventListener("cancel",()=>{
+    window.resumeAtCancel=Boolean(history.state?.desqloIncident);
+  },{once:true}));
   await page.keyboard.press("Escape");
+  expect(await page.evaluate(()=>window.resumeAtCancel)).toBe(false);
   await expect(dialog).toHaveCount(0);
   a.incidents.unshift({...incident,opened:opened+120,cleared:null});
   a.alerts=[incident.alert];
@@ -88,6 +92,10 @@ test("mobile incident retains original evidence across stale, offline, matched a
   await expect(dialog).toContainText("Other incident");
   await expect(outcome).toHaveCount(0);
   await expect(dialog.locator(".success")).toHaveCount(0);
+  expect(await dialog.evaluate(d=>{
+    d.querySelector(".recovery-header .btn-ghost").click();
+    return history.state?.desqloIncident ?? null;
+  })).toBeNull();
   expect(writes.map(w=>w.action)).toEqual(["record","check","check"]);
   expect(other).toEqual([]);
 });

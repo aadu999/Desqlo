@@ -23,20 +23,35 @@ export function verificationPlan(incident,baseline,previous) {
   };
 }
 
+let resumeOwner;
+
 export async function recoveryLog(stepUp,tasks,incident=null) {
   const key=incident && identity(incident);
   const scope=new AbortController();
-  if (key) history.replaceState({desqloIncident:key},"");
-  const dialog=h("dialog",{class:"task-dialog recovery", "aria-label":"Recovery log",onclose:()=>{
+  if (key) {
+    history.replaceState({desqloIncident:key},"");
+    resumeOwner=scope;
+  }
+  // Native close events are queued. Release ownership before navigation can
+  // reload this entry, and never clear a newer dialog's resume state.
+  function release(){
     scope.abort();
-    if (key) history.replaceState(null,"");
-    dialog.remove();
-  }});
+    if (resumeOwner===scope) {
+      resumeOwner=null;
+      history.replaceState(null,"");
+    }
+  }
+  const dialog=h("dialog",{class:"task-dialog recovery", "aria-label":"Recovery log",
+    oncancel:release,onclose:()=>{release();dialog.remove();}});
+  function dismiss(){
+    release();
+    dialog.close();
+  }
   const status=h("div",{role:"alert",class:"form-error"});
   const search=h("input",{class:"input",type:"search","aria-label":"Search recovery log",placeholder:"Search actions, tasks, hosts or commits"});
   const list=h("div",{class:"recovery-list"});
   const action=h("div");
-  const close=h("button",{class:"btn btn-ghost",onclick:()=>dialog.close()},"Close");
+  const close=h("button",{class:"btn btn-ghost",onclick:dismiss},"Close");
   const heading=h("div",{class:"recovery-header"},h("h2",{},"Recovery log"),close);
   const snapshot=h("div",{class:"incident-snapshot"});
   const reload=h("button",{class:"btn btn-sm",onclick:()=>refresh()},"Refresh evidence");
@@ -71,7 +86,7 @@ export async function recoveryLog(stepUp,tasks,incident=null) {
         r.source && evidence("Reviewed failure",r.source),
         r.rerun && evidence("Recorded rerun",r.rerun),
         h("p",{},r.note),
-        r.title && (task ? h("button",{class:"btn btn-sm",onclick:()=>{dialog.close();tasks.view(task);}},r.title) : h("small",{},r.title+" · archived reference")),
+        r.title && (task ? h("button",{class:"btn btn-sm",onclick:()=>{dismiss();tasks.view(task);}},r.title) : h("small",{},r.title+" · archived reference")),
         h("small",{class:"muted"},"Recorded "+time(r.created)+" · "+r.failed+" failed of "+r.total),
         h("code",{},"Expected revision "+r.expected),
         pending && current && h("div",{class:"advisor-options"},
@@ -95,7 +110,7 @@ export async function recoveryLog(stepUp,tasks,incident=null) {
     if(previous || incident.recurring) {
       action.append(h("p",{class:"muted"},previous ? "A previous action was followed by a passing rerun. Check whether it applies again." : "Recurring failure. Check the cause before repeating a fix."),
         h("button",{class:"btn",onclick:()=>{
-          dialog.close();
+          dismiss();
           tasks.fromAdvice(null,verificationPlan(incident,baseline,previous));
         }},"Draft verification mission"));
     }
