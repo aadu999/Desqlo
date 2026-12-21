@@ -57,7 +57,9 @@ function step(t) {
     if (["completed","failed"].includes(t.status)) item.append(hint("No valid finding. Continue with the manual check."));
     return item;
   }
-  if (review) item.append(h("strong",{class:"evidence-verdict"},verdict[result.verdict]),h("p",{},result.reason));
+  if (review) item.append(h("strong",{class:"evidence-verdict"},verdict[result.verdict]),
+    result.verdict==="supported" && hint("The reviewer supports only the proposed check. Verify every claim against the reports."),
+    h("p",{},result.reason));
   else item.append(hint("Analyst hypothesis · unverified"),h("p",{},result.hypothesis),
     h("b",{},"Missing evidence"),h("p",{},result.missing_evidence));
   item.append(h("small",{},"Sources · "+result.evidence_refs.join(", ")));
@@ -65,6 +67,15 @@ function step(t) {
     item.append(h("b",{},review?"Suggested check":"Proposed check · unverified"),h("p",{},result.next_check));
   if (!review) item.append(h("b",{},"Expected outcomes"),h("p",{},result.expected_outcomes));
   return item;
+}
+
+export function reportLines(packet) {
+  return packet.reports.map(r=>r.ref+" "+r.host+"/"+r.build+" · "+r.passed+" passed · "+r.failed+" failed · "+r.skipped+" skipped");
+}
+
+function reports(evidence) {
+  return h("div",{class:"evidence-facts"},h("b",{},"Reported results"),
+    reportLines(evidence.packet).map(line=>h("small",{},line)),sources(evidence));
 }
 
 function sources({snapshot,packet}) {
@@ -81,7 +92,7 @@ function sources({snapshot,packet}) {
 }
 
 export function evidenceOutput(task) {
-  return h("div",{class:"evidence-output"},step(task),sources(task.evidence),
+  return h("div",{class:"evidence-output"},reports(task.evidence),step(task),
     hint("AI output is untrusted. Only an owner can act or verify recovery."));
 }
 
@@ -212,9 +223,10 @@ export function reviewPanel(root,incident,tasks,stepUp,signal) {
           if(confirm("Stop unfinished review steps? In-flight provider calls may still be billed.")) mutate(()=>api.stopMission(t.mission));
         }},"Stop AI review");
         return h("section",{},hint("Frozen evidence · "+new Date(t.created*1000).toLocaleString()),
+          reports(t.evidence),
           group.sort((a,b)=>Number(b.role==="review")-Number(a.role==="review")).map(item=>[
             step(item),data.risks?.[item.id] && hint("Needs attention · "+data.risks[item.id])]),
-          sources(t.evidence),hint("Untrusted AI advice. A review cannot confirm recovery or run commands."),
+          hint("Untrusted AI advice. A review cannot confirm recovery or run commands."),
           group.some(active) && stop);
       }));
       if(!previewing) message(rows.length?"Review status updated.":"");

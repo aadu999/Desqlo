@@ -1043,3 +1043,4 @@ body.mobile-fullscreen .desktop-stage.fullscreen {
 }
 .evidence-packet {max-height:13rem;overflow:auto}
 .evidence-review select {max-width:100%}
+.evidence-facts {display:grid;grid-template-columns:minmax(0,1fr);gap:4px;background:var(--bg-elev-2);padding:10px 10px 0;border-radius:8px;font-variant-numeric:tabular-nums}

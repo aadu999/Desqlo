@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {estimateReview,workersFor,finding,incidentSteps} from "../../web/evidence.js";
+import {estimateReview,workersFor,finding,incidentSteps,reportLines} from "../../web/evidence.js";
 
 const reports=[{ref:"R1"},{ref:"R2"}];
 const key={device:"A",suite:"integration",opened:123};
@@ -46,4 +46,11 @@ test("only supported, completed reviews with known source references can advise"
   assert.deepEqual(finding(row),analysis);
   assert.equal(finding({...row,role:"review"}),null);
   assert.equal(finding({...row,status:"failed"}),null);
+});
+
+test("show all frozen reports, including contrary host results outside AI references",()=>{
+  assert.deepEqual(reportLines({reports:[
+    {ref:"R1",host:"H1",build:"B1",passed:9,failed:1,skipped:0},
+    {ref:"R2",host:"H2",build:"B1",passed:10,failed:0,skipped:0}
+  ]}),["R1 H1/B1 · 9 passed · 1 failed · 0 skipped","R2 H2/B1 · 10 passed · 0 failed · 0 skipped"]);
 });
