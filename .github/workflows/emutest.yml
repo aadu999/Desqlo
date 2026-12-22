@@ -1,0 +1,118 @@
+name: Retest Android emulator
+on:
+  push:
+    branches: [codex/emutest]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: desqlo-android-debug
+          path: mobile/android/app/build/outputs/apk/debug
+          run-id: 51154011380
+          github-token: ${{ github.token }}
+      - name: Launch on a disposable Android emulator
+        timeout-minutes: 10
+        run: |
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" 'platform-tools' 'emulator' "$image"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb version
+          mkdir -p evidence
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          mkdir -p "$ANDROID_AVD_HOME"
+          emulator="$ANDROID_HOME/emulator/emulator"
+          "$sdk/avdmanager" create avd -n preview -k "$image" -d pixel_5 \
+            -p "$ANDROID_AVD_HOME/preview.avd" --force <<<no
+          "$emulator" -list-avds | tee evidence/avds.txt
+          if ! grep -Fxq preview evidence/avds.txt; then
+            "$sdk/avdmanager" list avd
+            ls -la "$ANDROID_AVD_HOME"
+            exit 1
+          fi
+          sudo chown "$(id -u)" /dev/kvm
+          "$emulator" -avd preview -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim >evidence/emulator.log 2>&1 &
+          pid=$!
+          cleanup() {
+            status=$?
+            set +e
+            if ((status)); then
+              tail -80 evidence/emulator.log
+              timeout 8 adb logcat -b crash -d >evidence/crash.log
+              timeout 12 adb shell uiautomator dump /sdcard/failure.xml
+              timeout 5 adb exec-out cat /sdcard/failure.xml >evidence/failure.xml
+              timeout 5 adb exec-out screencap -p >evidence/failure.png
+            fi
+            kill "$pid" 2>/dev/null
+            exit "$status"
+          }
+          trap cleanup EXIT
+          deadline=$((SECONDS+240))
+          until [[ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; do
+            kill -0 "$pid" || { echo "Emulator exited before boot"; exit 1; }
+            (( SECONDS < deadline )) || { echo "Emulator boot timed out"; exit 1; }
+            sleep 2
+          done
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell input keyevent 82
+          adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          python3 - <<'TEST'
+          import pathlib, re, subprocess, time, xml.etree.ElementTree as ET
+          package = 'io.desqlo.mobile'
+          def adb(*args):
+              return subprocess.check_output(['adb', *map(str, args)], timeout=25)
+
+          def find(pattern, tap=False):
+              for attempt in range(8):
+                  time.sleep(.5)
+                  adb('shell', 'uiautomator', 'dump', '/sdcard/window.xml')
+                  root = ET.fromstring(adb('exec-out', 'cat', '/sdcard/window.xml'))
+                  nodes = [n for n in root.iter('node') if n.get('package') == package]
+                  for node in nodes:
+                      if any(re.search(pattern, node.get(field, ''), re.I) for field in ('text', 'content-desc')):
+                          x, y, right, bottom = map(int, re.findall(r'-?\d+', node.get('bounds')))
+                          if right <= x or bottom <= y:
+                              continue
+                          if tap:
+                              adb('shell', 'input', 'tap', (x+right)//2, (y+bottom)//2)
+                          return
+                  if attempt in (2, 4, 6):
+                      adb('shell', 'input', 'swipe', 350, 1030, 350, 470, 450)
+              raise AssertionError(f'Could not locate {pattern} in native app')
+
+          for name, width, scale in [('regular', 820, 1.0), ('compact', 680, 1.4)]:
+              adb('shell', 'am', 'force-stop', package)
+              adb('shell', 'wm', 'size', f'{width}x{width*2}')
+              adb('shell', 'wm', 'density', 320)
+              adb('shell', 'settings', 'put', 'system', 'font_scale', scale)
+              adb('shell', 'am', 'start', '-W', '-n', package+'/.MainActivity')
+              find('Explore offline demo', tap=True)
+              find('Studio Mac')
+              for stage in ('list', 'details'):
+                  if stage == 'details':
+                      find('Studio Mac', tap=True)
+                      find('Reported capabilities')
+                  pathlib.Path(f'evidence/{name}-{stage}.xml').write_bytes(adb('exec-out','cat','/sdcard/window.xml'))
+                  # A secure window may be black. Do not bypass Android screen protection.
+                  pathlib.Path(f'evidence/{name}-{stage}.png').write_bytes(adb('exec-out','screencap','-p'))
+              adb('shell', 'input', 'keyevent', 'BACK')
+              find('Build runner')
+              print('Offline inventory navigation passed', name)
+          TEST
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-demo
+          path: evidence/
+          if-no-files-found: ignore
+          retention-days: 7
