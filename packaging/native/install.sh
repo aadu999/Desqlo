@@ -86,7 +86,8 @@ else
 Type=Application
 Name=Desqlo $role
 Exec="$setup"
-Icon=$icon
+Icon=$icons/$icon.png
+StartupWMClass=one.desqlo.$role
 Terminal=false
 Categories=Network;RemoteAccess;
 MENU

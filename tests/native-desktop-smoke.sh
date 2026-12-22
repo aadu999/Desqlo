@@ -7,6 +7,14 @@ export XDG_CONFIG_HOME="$HOME/.config"
 umask 077
 tar -xzf "$archive" -C "$HOME"
 cd "$HOME"
+check_launcher(){
+  entry="$HOME/.local/share/applications/one.desqlo.$1.desktop"
+  png="$HOME/.local/share/icons/hicolor/256x256/apps/$2.png"
+  grep -Fqx "StartupWMClass=one.desqlo.$1" "$entry"
+  grep -Fqx "Icon=$png" "$entry"
+  test -s "$png"
+  cmp "$png" "$2.png"
+}
 # Verify one-launcher setup survives an upgrade and retains the host engine.
 for mode in 6 5; do
   sh install.sh "$mode"
@@ -14,6 +22,7 @@ for mode in 6 5; do
     test -x "$HOME/Applications/Desqlo Server.app/Contents/Resources/bin/desqlo-agent"
     test ! -e "$HOME/Applications/Desqlo Agent.app"
   else
+    check_launcher Server desqlo-server
     test -x "$HOME/.local/bin/desqlo-agent"
     test -x "$HOME/.local/bin/desqlo-server-setup"
     test ! -e "$HOME/.local/bin/desqlo-agent-setup"
@@ -26,6 +35,8 @@ if [ "$(uname)" = Darwin ]; then
   a="$HOME/Applications/Desqlo Agent.app/Contents/MacOS/Desqlo"
   agent="$HOME/Applications/Desqlo Agent.app/Contents/Resources/bin/desqlo-agent"
 else
+  check_launcher Agent desqlo
+  check_launcher Server desqlo-server
   b=$HOME/.local/bin
   test ! -e "$b/desqlo-tailnet.sh"
   test ! -e bin/desqlo-tailnet.sh
@@ -38,6 +49,10 @@ if printf 'short\nshort\n' | "$s" --bootstrap unit; then exit 12; fi
 printf 'synthetic-local-secret\nsynthetic-local-secret\n' | "$s" --bootstrap unit
 "$agent" fingerprint >fp
 sh install.sh 5
+if [ "$(uname)" != Darwin ]; then
+  check_launcher Agent desqlo
+  check_launcher Server desqlo-server
+fi
 "$s" --bootstrap unit </dev/null
 "$agent" fingerprint |cmp - fp
 mkdir -p .local/share/desqlo/operator
