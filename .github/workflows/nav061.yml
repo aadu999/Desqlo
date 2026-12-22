@@ -1,0 +1,46 @@
+name: Verify packaged GTK navigation
+on:
+  push:
+    branches: [codex/desqlo-nav061]
+permissions:
+  contents: read
+jobs:
+  navigation:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install GTK and X11 test tools
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends libgtk-3-dev libx11-dev xvfb xauth xdotool pkg-config gcc imagemagick
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the desktop and package with inert engines
+        run: |
+          cargo build --locked --manifest-path native/server-panel/Cargo.toml
+          mkdir -p fixture/bin
+          cp native/server-panel/target/debug/desqlo-desktop fixture/bin/
+          cp packaging/native/install.sh fixture/
+          cp packaging/linux/icons/hicolor/256x256/apps/{desqlo,desqlo-server}.png fixture/
+          for bin in desqlo-server desqlo-agent desqlo-virtual-desktop; do
+            printf '#!/bin/sh\nexit 1\n' > "fixture/bin/$bin"
+            chmod +x "fixture/bin/$bin"
+          done
+          tar -C fixture -czf navigation.tar.gz .
+      - name: Check real Server and Agent navigation in isolation
+        run: |
+          mkdir screenshots
+          SCREENSHOTS="$PWD/screenshots" xvfb-run -a sh tests/native-navigation.sh navigation.tar.gz
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: navigation-${{ matrix.os }}
+          path: screenshots/
+          retention-days: 2
