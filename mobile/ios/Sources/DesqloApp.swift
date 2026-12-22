@@ -241,6 +241,12 @@ private struct InventoryView: View {
                 }
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            // Allow the final row to scroll clear of the floating search field.
+            if #available(iOS 26, *) {
+                Color.clear.frame(height: 52).accessibilityHidden(true)
+            }
+        }
         .searchable(text: $query, prompt: "Search devices")
         .navigationTitle("Devices")
         .toolbar {
@@ -278,6 +284,7 @@ private struct InventoryView: View {
         let secret = password
         password = ""
         guard let active = client ?? (try? MobileClient(server: server)) else {
+            server = ""
             message = "Enter an HTTPS address without a path or credentials."
             return
         }
