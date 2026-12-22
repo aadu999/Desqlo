@@ -5,6 +5,7 @@ static GtkWidget *window,*book,*box,*buttons,*state,*url,*output,*entries[9][5];
 static GtkWidget *spinner,*notice,*notice_icon,*notice_title,*connection,*connection_icon;
 static GtkWidget *last_action,*notice_pane;
 static GtkWidget *gateway_start,*gateway_stop,*gateway_open,*port_row,*port_toggle;
+static GtkWidget *window_minimize,*window_maximize,*window_close,*window_logo;
 static char saved_port[6];
 static gboolean is_agent,has_primary;
 static void add(GtkWidget *parent,GtkWidget *widget,int stretch){
@@ -38,7 +39,19 @@ static gboolean draw_icon(GtkWidget *image,cairo_t *c,gpointer data){
     cairo_set_line_width(c,1.6);
     cairo_set_line_cap(c,CAIRO_LINE_CAP_ROUND);
     cairo_set_line_join(c,CAIRO_LINE_JOIN_ROUND);
-    if(g_str_has_prefix(name,"network-server")){
+    if(g_str_equal(name,"Minimize")){
+        cairo_move_to(c,4,12);cairo_line_to(c,14,12);
+    }else if(g_str_equal(name,"Maximize")){
+        cairo_rectangle(c,4,4,10,10);
+    }else if(g_str_equal(name,"Restore")){
+        cairo_rectangle(c,3,6,9,9);
+        cairo_move_to(c,6,6);cairo_line_to(c,6,3);cairo_line_to(c,15,3);
+        cairo_line_to(c,15,12);cairo_line_to(c,12,12);
+    }else if(g_str_equal(name,"Close")){
+        cairo_set_source_rgb(c,1,0.94,0.95);
+        cairo_move_to(c,4,4);cairo_line_to(c,14,14);
+        cairo_move_to(c,14,4);cairo_line_to(c,4,14);
+    }else if(g_str_has_prefix(name,"network-server")){
         cairo_rectangle(c,2,3,14,5);cairo_rectangle(c,2,10,14,5);
         cairo_move_to(c,5,5.5);cairo_line_to(c,6,5.5);cairo_move_to(c,5,12.5);cairo_line_to(c,6,12.5);
     }else if(g_str_has_prefix(name,"computer") || g_str_has_prefix(name,"video-display")){
@@ -377,6 +390,15 @@ static void theme(void){
     GtkCssProvider *css=gtk_css_provider_new();
     gtk_css_provider_load_from_data(css,
       "#desqlo, #desqlo notebook, #desqlo stack {background:#101827;color:#eff5ff;border:none;}"
+      "#desqlo headerbar {background:#0d1523;min-height:40px;padding:2px 9px 2px 15px;"
+      "border:none;border-bottom:1px solid #223046;box-shadow:none;}"
+      "#desqlo headerbar label {font-size:13px;color:#d7e6f5;font-weight:bold;text-shadow:none;}"
+      "#desqlo headerbar button {min-width:30px;min-height:30px;padding:0;border-radius:16px;"
+      "background:#192639;border:1px solid transparent;}"
+      "#desqlo headerbar button:hover {background:#30465e;}"
+      "#desqlo headerbar button.dismiss {background:#432637;}"
+      "#desqlo headerbar button.dismiss:hover {background:#bb3046;}"
+      "#desqlo headerbar button:focus {border-color:#60edcd;}"
       "#desqlo .rail {background:#0a111f;border-right:1px solid #223046;}"
       "#desqlo label {font-size:14px;color:#adc0d7;}"
       "#desqlo .brand {font-size:23px;font-weight:bold;color:#f5f9ff;}"
@@ -451,6 +473,54 @@ static void set_role_icon(GtkWindow *top,int agent){
     gtk_window_set_default_icon_name(name);
     gtk_window_set_icon_name(top,name);
 }
+static void window_action(GtkWidget *button,gpointer data){
+    GtkWindow *top=GTK_WINDOW(window);
+    if(button==window_close)gtk_window_close(top);
+    else if(button==window_minimize)gtk_window_iconify(top);
+    else if(gtk_window_is_maximized(top))gtk_window_unmaximize(top);
+    else gtk_window_maximize(top);
+}
+static void describe_control(GtkWidget *button,const char *name){
+    gtk_widget_set_tooltip_text(button,name);
+    atk_object_set_name(gtk_widget_get_accessible(button),name);
+}
+static GtkWidget *window_control(GtkHeaderBar *bar,const char *name){
+    GtkWidget *button=gtk_button_new();
+    gtk_widget_set_valign(button,GTK_ALIGN_CENTER);
+    gtk_widget_set_can_focus(button,TRUE);
+    gtk_container_add(GTK_CONTAINER(button),icon(name));
+    describe_control(button,name);
+    g_signal_connect(button,"clicked",G_CALLBACK(window_action),NULL);
+    gtk_header_bar_pack_end(bar,button);
+    return button;
+}
+static void maximized_changed(GtkWindow *top,GParamSpec *spec,gpointer data){
+    const char *name=gtk_window_is_maximized(top)?"Restore":"Maximize";
+    describe_control(window_maximize,name);
+    set_icon(gtk_bin_get_child(GTK_BIN(window_maximize)),name);
+}
+static void title_bar(GtkWindow *top,const char *name){
+    // Retain GTK's native drag, double-click and resize handling. Draw the
+    // controls ourselves so a missing theme or decoration layout cannot hide them.
+    GtkHeaderBar *bar=GTK_HEADER_BAR(gtk_header_bar_new());
+    gtk_header_bar_set_show_close_button(bar,FALSE);
+    gtk_header_bar_set_has_subtitle(bar,FALSE);
+    gtk_header_bar_set_custom_title(bar,gtk_label_new(name));
+    GdkPixbuf *logo=gtk_window_get_icon(top);
+    if(logo){
+        GdkPixbuf *scaled=gdk_pixbuf_scale_simple(logo,24,24,GDK_INTERP_BILINEAR);
+        window_logo=gtk_image_new_from_pixbuf(scaled);
+        g_object_unref(scaled);
+    }else window_logo=art(BRAND);
+    gtk_header_bar_pack_start(bar,window_logo);
+    window_close=window_control(bar,"Close");
+    style(window_close,"dismiss");
+    window_maximize=window_control(bar,"Maximize");
+    window_minimize=window_control(bar,"Minimize");
+    g_signal_connect(top,"notify::is-maximized",G_CALLBACK(maximized_changed),NULL);
+    gtk_window_set_titlebar(top,GTK_WIDGET(bar));
+    gtk_widget_show_all(GTK_WIDGET(bar));
+}
 void show_panel(void *data,int agent,const char *h,const char *id,const char *port,const char *initial){
     // GTK 3 uses the program name for Wayland app_id when no GtkApplication
     // is registered. Use the same desktop file stem for the X11 class.
@@ -465,6 +535,7 @@ void show_panel(void *data,int agent,const char *h,const char *id,const char *po
     gtk_widget_set_name(window,"desqlo");theme();
     gtk_window_set_title(GTK_WINDOW(window),app_name);
     set_role_icon(GTK_WINDOW(window),agent);
+    title_bar(GTK_WINDOW(window),app_name);
     gtk_window_set_default_size(GTK_WINDOW(window),1024,730);
     GtkWidget *root=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,0);
     gtk_container_add(GTK_CONTAINER(window),root);

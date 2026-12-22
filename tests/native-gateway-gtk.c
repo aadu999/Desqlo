@@ -1,12 +1,14 @@
 // In native/server-panel run rustc --edition=2021 build.rs -o /tmp/icon-build and
 // CARGO_CFG_TARGET_OS=linux CARGO_CFG_TARGET_ARCH=x86_64 OUT_DIR=/tmp /tmp/icon-build
-// From repository root compile with cc -include /tmp/icons.h tests/native-gateway-gtk.c $(pkg-config --cflags --libs gtk+-3.0 x11)
-// Run with xvfb-run -a ./a.out and xvfb-run -a ./a.out agent. Only synthetic callbacks run, never real services.
+// From repository root compile with cc -include /tmp/icons.h tests/native-gateway-gtk.c $(pkg-config --cflags --libs gtk+-3.0 x11 xtst)
+// Run DESQLO_PRIVATE_XVFB=1 ./a.out and repeat with argument agent only inside a private Xvfb display managed by Openbox.
+// No services run. XTest clicks window controls on this disposable display.
 #include "../native/server-panel/panel.c"
 #include <assert.h>
 #include <gdk/gdkx.h>
 #include <X11/Xutil.h>
 #include <X11/Xatom.h>
+#include <X11/extensions/XTest.h>
 
 static void check_identity(void){
     const char *id=is_agent?"one.desqlo.Agent":"one.desqlo.Server";
@@ -69,7 +71,46 @@ static void check_sidebar(cairo_surface_t *surface){
     }
 }
 
-static int submitted, step;
+static void check_controls(cairo_surface_t *surface,const char *maximize_name){
+    assert(GTK_IS_HEADER_BAR(gtk_window_get_titlebar(GTK_WINDOW(window))));
+    GtkWidget *items[]={window_logo,window_minimize,window_maximize,window_close};
+    const char *names[]={NULL,"Minimize",maximize_name,"Close"};
+    for(guint i=0;i<G_N_ELEMENTS(items);i++){
+        GtkWidget *item=items[i];
+        assert(gtk_widget_get_mapped(item) && gtk_widget_is_sensitive(item));
+        if(names[i])assert(!g_strcmp0(atk_object_get_name(gtk_widget_get_accessible(item)),names[i]));
+        gint x,y;
+        assert(gtk_widget_translate_coordinates(item,window,0,0,&x,&y));
+        int w=gtk_widget_get_allocated_width(item),h=gtk_widget_get_allocated_height(item);
+        assert(x>=0 && y>=0 && x+w<=cairo_image_surface_get_width(surface)
+            && y+h<=cairo_image_surface_get_height(surface));
+        // Count bright interior pixels only, excluding borders.
+        int painted=0;
+        for(int j=y+3;j<y+h-3;j++){
+            guint32 *row=(guint32 *)(cairo_image_surface_get_data(surface)+j*cairo_image_surface_get_stride(surface));
+            for(int k=x+3;k<x+w-3;k++)if(MAX((row[k]>>16)&255,(row[k]>>8)&255)>155)painted++;
+        }
+        assert(painted>5);
+    }
+}
+
+static void click_control(GtkWidget *button){
+    GdkWindow *native=gtk_widget_get_window(window);
+    Display *display=GDK_WINDOW_XDISPLAY(native);
+    gint x,y,ox,oy;
+    assert(gtk_widget_translate_coordinates(button,window,
+        gtk_widget_get_allocated_width(button)/2,gtk_widget_get_allocated_height(button)/2,&x,&y));
+    gdk_window_get_origin(native,&ox,&oy);
+    assert(XTestFakeMotionEvent(display,-1,ox+x,oy+y,CurrentTime));
+    assert(XTestFakeButtonEvent(display,1,True,CurrentTime));
+    assert(XTestFakeButtonEvent(display,1,False,CurrentTime));
+    XSync(display,False);
+}
+
+static int submitted, step, transition;
+static gboolean destroyed;
+static void on_destroy(GtkWidget *widget,gpointer data){destroyed=TRUE;}
+
 void perform(void *data, int n, const char **args){
     assert(n==1 && strcmp(args[0],"8091")==0);
     submitted++;
@@ -83,14 +124,42 @@ static void capture(const char *path){
     assert(cairo_status(cr)==CAIRO_STATUS_SUCCESS);
     cairo_destroy(cr);
     check_sidebar(surface);
+    check_controls(surface,gtk_window_is_maximized(GTK_WINDOW(window))?"Restore":"Maximize");
     cairo_status_t status=getenv("SCREENSHOTS")?cairo_surface_write_to_png(surface,path):CAIRO_STATUS_SUCCESS;
     cairo_surface_destroy(surface);
     assert(status==CAIRO_STATUS_SUCCESS);
 }
 void refresh(void *data){
+    if(transition){
+        GdkWindowState flags=gdk_window_get_state(gtk_widget_get_window(window));
+        switch(transition){
+        case 1:
+            if(!(flags&GDK_WINDOW_STATE_ICONIFIED))return;
+            gtk_window_deiconify(GTK_WINDOW(window));
+            gtk_window_present(GTK_WINDOW(window));
+            break;
+        case 2:
+            if(flags&GDK_WINDOW_STATE_ICONIFIED)return;
+            click_control(window_maximize);
+            break;
+        case 3:
+            if(!(flags&GDK_WINDOW_STATE_MAXIMIZED))return;
+            capture(is_agent?"agent-max.png":"server-max.png");
+            click_control(window_maximize);
+            break;
+        case 4:
+            if(flags&GDK_WINDOW_STATE_MAXIMIZED)return;
+            g_signal_connect(window,"destroy",G_CALLBACK(on_destroy),NULL);
+            click_control(window_close);
+            break;
+        default:return;
+        }
+        transition++;
+        return;
+    }
     if(is_agent){
         if(step++==0)update_panel("Agent   Stopped","http://localhost:8091","Ready.");
-        else {capture("agent.png");gtk_main_quit();}
+        else {capture("agent.png");transition=1;click_control(window_minimize);}
         return;
     }
     const char *stopped="Server   Stopped    •    Port 8091    •    Route   Off";
@@ -138,14 +207,16 @@ void refresh(void *data){
             gtk_button_clicked(GTK_BUTTON(nav[i]));
             assert(gtk_notebook_get_current_page(GTK_NOTEBOOK(book))==i);
         }
-        gtk_main_quit();
+        transition=1;
+        click_control(window_minimize);
     }
 }
 int main(int argc,char **argv){
+    if(g_strcmp0(getenv("DESQLO_PRIVATE_XVFB"),"1"))return 2;
     if(argc==2 && strcmp(argv[1],"agent")==0){
         show_panel(NULL,1,"","","8091","Session");
-        return step!=2;
+        return step!=2 || !destroyed || transition!=5;
     }
     show_panel(NULL,0,"","","8091","Gateway");
-    return step!=5;
+    return step!=5 || !destroyed || transition!=5;
 }
