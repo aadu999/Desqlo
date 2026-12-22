@@ -543,8 +543,8 @@ mod tests {
             )
         };
         assert!(start(plan()).await.is_err());
-        poll(&token, "analysis").await.unwrap();
-        poll(&judge, "review").await.unwrap();
+        let _ = poll(&token, "analysis").await.unwrap();
+        let _ = poll(&judge, "review").await.unwrap();
         let mut wrong = plan();
         wrong.packet["reports"][0]["failed"] = json!(0);
         assert!(start(wrong).await.is_err());
