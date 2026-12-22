@@ -51,9 +51,12 @@ private extension Device {
     var status: Scope { quarantined ? .quarantined : online ? .online : .offline }
     var name: String { label.isEmpty ? hostname : label }
     var statusLabel: some View {
-        Label(status.rawValue, systemImage: status.symbol)
-            .font(.subheadline.weight(.medium))
-            .foregroundColor(quarantined ? .red : online ? Palette.accent : .secondary)
+        HStack(spacing: 5) {
+            Image(systemName: status.symbol).accessibilityHidden(true)
+            Text(verbatim: status.rawValue).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.subheadline.weight(.medium))
+        .foregroundColor(quarantined ? .red : online ? Palette.accent : .secondary)
     }
     static var examples: [Device] {
         [
@@ -71,6 +74,7 @@ private extension Device {
 
 private struct InventoryView: View {
     @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var server = ""
     @State private var username = ""
     @State private var password = ""
@@ -113,7 +117,7 @@ private struct InventoryView: View {
                     .font(.subheadline).foregroundColor(.white.opacity(0.86)).fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 12) {
                     field("Server address", icon: "globe") {
-                        TextField("https://desk.example.com", text: $server)
+                        TextField("Server address", text: $server, prompt: Text(verbatim: "https://desk.example.com"))
                             .keyboardType(.URL).accessibilityLabel("Server address")
                     }
                     field("Username", icon: "person") {
@@ -218,19 +222,26 @@ private struct InventoryView: View {
                                 disconnect: disconnect
                             )
                         } label: {
-                            VStack(alignment: .leading, spacing: 5) {
+                            VStack(alignment: .leading, spacing: 4) {
                                 Text(verbatim: device.name).font(.headline)
-                                ViewThatFits(in: .horizontal) {
-                                    HStack { device.statusLabel; Text(verbatim: device.os).foregroundColor(.secondary) }.fixedSize()
-                                    VStack(alignment: .leading) { device.statusLabel; Text(verbatim: device.os).foregroundColor(.secondary) }
-                                }.font(.subheadline)
-                            }.padding(.vertical, 5)
+                                if typeSize.isAccessibilitySize {
+                                    device.statusLabel
+                                    Text(verbatim: device.os).font(.subheadline).foregroundColor(.secondary)
+                                } else {
+                                    HStack(spacing: 10) {
+                                        device.statusLabel.layoutPriority(1)
+                                        Text(verbatim: device.os).font(.subheadline).foregroundColor(.secondary)
+                                    }
+                                }
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, 3)
                         }
                     }
                 }
             }
         }
-        .searchable(text: $query, prompt: "Name, hostname or system")
+        .searchable(text: $query, prompt: "Search devices")
         .navigationTitle("Devices")
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
