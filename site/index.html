@@ -20,7 +20,7 @@
 <main id="main">
 <section class="hero wrap">
 <div class="lead">
-<a class="release" href="#downloads"><i></i> Desqlo 0.5.0 <span>Native Mac &amp; Linux apps ↗</span></a>
+<a class="release" href="#downloads"><i></i> Desqlo 0.6.0 <span>Native Mac &amp; Linux apps ↗</span></a>
 <h1>Your AI agents.<br><em>Your machines.</em></h1>
 <p>Assign work to coding agents across your own computers. Close the browser while they work, then return to Aether to review results or take control of a desktop.</p>
 <div class="actions"><a class="cta" href="#install">Install Desqlo <span>↓</span></a><a class="secondary" href="#workflow">Explore the product <span>→</span></a></div>
@@ -74,12 +74,12 @@
 </section>
 <section class="wrap block inquiry" id="evidence" aria-labelledby="evidence-title">
 <div class="inquiry-copy">
-<div class="tag">Aether · Developer preview</div>
+<div class="tag">Aether · Evidence review</div>
 <h2 id="evidence-title">A test failed.<br><em>What changed?</em></h2>
 <p>Compare a failing run with a passing one. Preview exactly what you’ll send, then ask analysts to look for clues in the build and the machine.</p>
 <p>A separate reviewer checks their reasoning. You choose the next test. Only a matching passing report can confirm recovery.</p>
 <a href="docs/#evidence-review">Walk through an evidence review →</a>
-<small>Requires a development build and configured workers. Unavailable in v0.5.0.</small>
+<small>Optional model workers require separate setup. You approve what leaves the gateway.</small>
 </div>
 <div class="case-study" role="group" aria-label="Example review of two test reports">
 <div class="case-title">Example review <span>Incident open</span></div>
@@ -97,7 +97,7 @@
 </section>
 <section class="wrap block trust"><div class="tag">Access &amp; control</div><h2>You decide who can act.</h2>
 <div class="columns">
-<article><h3>Host your own gateway</h3><p>Open your dashboard in a browser. Connect through your own HTTPS gateway or a tunnel. The Anywhere preview uses your own Desqlo relay without home port forwarding. Keep the hostname stable for browser pairing.</p><a href="docs/#remote">Networking options →</a></article>
+<article><h3>Host your own gateway</h3><p>Open your dashboard in a browser. Connect through your own HTTPS gateway or a tunnel. Anywhere uses your own Desqlo relay without home port forwarding. Keep the hostname stable for browser pairing.</p><a href="docs/#remote">Networking options →</a></article>
 <article><h3>Verify each computer</h3><p>Install Agent on each additional computer. Use a one-time code and compare the fingerprint. Desktop sessions start view-only with end-to-end encryption.</p><a href="docs/#join">Pair a computer →</a></article>
 <article><h3>Unlock when needed</h3><p>Pair a browser locally and unlock operator control for up to 30 minutes with MFA. The host chooses which coding tools and installs are allowed.</p><a href="docs/#mfa">Set up browser MFA →</a></article>
 </div></section>
@@ -115,7 +115,7 @@
 <pre>curl -fsSL https://desqlo.pages.dev/install.sh | sh</pre>
 <p>Use a browser to view another computer. Choose 1 for the first computer, 2 to join a gateway, 3 or 4 for headless setup, or 5 to upgrade desktop apps. The installer checks the package SHA-256.</p></div>
 <div id="prompt" hidden><label for="goal">What should your agent set up?</label>
-<select id="goal"><option value="1">New local Server and Agent</option><option value="2">Agent only · join my gateway</option><option value="3">New headless pair</option><option value="4">Headless Agent only</option><option value="5">Upgrade existing desktop apps</option><option value="direct">Direct HTTPS · preview</option></select>
+<select id="goal"><option value="1">New local Server with built-in host</option><option value="2">Agent only · join my gateway</option><option value="3">New headless pair</option><option value="4">Headless Agent only</option><option value="5">Upgrade existing desktop apps</option><option value="direct">Direct HTTPS · preview</option></select>
 <pre tabindex="0"></pre><p>Paste into a coding agent with terminal access on the target computer. Enter credentials yourself in the local terminal or app.</p></div>
 <div id="skill" hidden><h3>Reusable setup skill</h3><pre tabindex="0">
 ---
@@ -126,7 +126,7 @@ description: Install, join or upgrade a self-hosted Desqlo desktop or headless a
 # Configure Desqlo
 
 1. Identify the OS, CPU, desktop session and existing installation using metadata only. Confirm the user's intended role if ambiguous. Ubuntu 22.04 desktop needs x86-64 and Xorg. Ubuntu 24.04 supports x86-64 and ARM64. Check https://desqlo.pages.dev/docs/#install for other targets. Stop on an unsupported platform, conflicting identity or occupied port for a new gateway.
-2. For an authorized install, download https://desqlo.pages.dev/install.sh into a private temporary directory with curl -fsSL. Check the script against SHA-256 4e32584e4e02436e3e1680e04fb28e881dc8738005cfaf8ac08c21d843266085 using shasum -a 256 or sha256sum. Stop on mismatch. Run sh on the checked file in the owner's interactive terminal as a regular user. The script verifies the release archive. Only Linux package management needs sudo.
+2. For an authorized install, download https://desqlo.pages.dev/install.sh into a private temporary directory with curl -fsSL. Check the script against SHA-256 6f27c9373edcec98e1f42d478dbf33575481cfbf3b1cdcc77147d2bf4aeaf88c using shasum -a 256 or sha256sum. Stop on mismatch. Run sh on the checked file in the owner's interactive terminal as a regular user. The script verifies the release archive. Only Linux package management needs sudo.
 3. For viewing only, open the existing dashboard without installing anything. Choose 1 to host a new dashboard. Select local access by default. For Anywhere, select 5 in the access menu on a compatible build. Let the owner choose the private setup file locally. For requested Direct HTTPS, verify build support and explain public exposure and port forwarding before selecting 4 in the access menu. Leave the final sharing confirmation to the owner. Choose 2 for Agent only on an existing gateway. Use 3 or 4 for the corresponding headless roles and keep that terminal open. Choose 5 for desktop upgrades. Preserve existing processes, URLs, database, operator records and device identity. Never force enrollment or reset passwords.
 4. Hand private prompts to the owner locally. Keep passwords, enrollment tokens, QR codes, authenticator codes and keys out of chat, logs and screenshots. For a new desktop gateway let the installer enroll this computer. To join, have the owner issue a one-use code under Server → Gateway with sharing stopped, then use Agent → Enroll with the verified HTTPS origin.
 5. Verify installed apps and enrollment status. For a new local gateway check http://localhost:8090 when running. Let the owner compare the device fingerprint before trust. Keep access view-only. Start desktop sharing, expose a tunnel, enable MFA control or allow tools only when separately requested. Never stop an existing Quick Tunnel to test an upgrade.
@@ -137,18 +137,18 @@ description: Install, join or upgrade a self-hosted Desqlo desktop or headless a
 <noscript>For reusable agent instructions, <a href="desqlo-install/SKILL.md" download>download SKILL.md</a>.</noscript>
 <div class="guide-links"><a href="docs/#install">Installation guide →</a><a href="docs/#server-panel">Server controls →</a><a href="docs/#help">Troubleshooting →</a></div>
 <div id="downloads">
-<h3>Download 0.5.0</h3>
-<p>One stable release includes separate Server and Agent apps. Install both on your first desktop, then just Agent on each additional computer. See <a href="https://github.com/aadu999/Desqlo/releases/tag/v0.5.0">individual Debian packages</a> or choose an archive below.</p>
+<h3>Download 0.6.0</h3>
+<p>One stable release includes separate Server and Agent apps. Use Server with its built-in host on the first desktop and Agent on each additional computer. See <a href="https://github.com/aadu999/Desqlo/releases/tag/v0.6.0">individual Debian packages</a> or choose an archive below.</p>
 <div class="guide-links">
-<a href="https://github.com/aadu999/Desqlo/releases/download/v0.5.0/desqlo-0.5.0-macos-aarch64-apple-darwin.tar.gz">Mac · Apple silicon ↓</a>
-<a href="https://github.com/aadu999/Desqlo/releases/download/v0.5.0/desqlo-0.5.0-macos-x86_64-apple-darwin.tar.gz">Mac · Intel ↓</a>
-<a href="https://github.com/aadu999/Desqlo/releases/download/v0.5.0/desqlo-0.5.0-linux-x86_64-ubuntu-22.04.tar.gz">Ubuntu 22.04 / Debian 12+ x86-64 · Xorg ↓</a>
-<a href="https://github.com/aadu999/Desqlo/releases/download/v0.5.0/desqlo-0.5.0-linux-x86_64-ubuntu-24.04.tar.gz">Ubuntu 24.04 x86-64 ↓</a>
-<a href="https://github.com/aadu999/Desqlo/releases/download/v0.5.0/desqlo-0.5.0-linux-aarch64-ubuntu-24.04-arm.tar.gz">Ubuntu 24.04 ARM64 ↓</a>
-<a href="https://github.com/aadu999/Desqlo/releases/download/v0.5.0/desqlo-0.5.0-linux-aarch64-rpi-arm64.tar.gz">Raspberry Pi ARM64 · headless ↓</a>
-<a href="https://github.com/aadu999/Desqlo/releases/download/v0.5.0/desqlo-0.5.0-linux-armv7-rpi-armv7.tar.gz">Raspberry Pi ARMv7 · headless ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/v0.6.0/desqlo-0.6.0-macos-aarch64-apple-darwin.tar.gz">Mac · Apple silicon ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/v0.6.0/desqlo-0.6.0-macos-x86_64-apple-darwin.tar.gz">Mac · Intel ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/v0.6.0/desqlo-0.6.0-linux-x86_64-ubuntu-22.04.tar.gz">Ubuntu 22.04 / Debian 12+ x86-64 · Xorg ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/v0.6.0/desqlo-0.6.0-linux-x86_64-ubuntu-24.04.tar.gz">Ubuntu 24.04 x86-64 ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/v0.6.0/desqlo-0.6.0-linux-aarch64-ubuntu-24.04-arm.tar.gz">Ubuntu 24.04 ARM64 ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/v0.6.0/desqlo-0.6.0-linux-aarch64-rpi-arm64.tar.gz">Raspberry Pi ARM64 · headless ↓</a>
+<a href="https://github.com/aadu999/Desqlo/releases/download/v0.6.0/desqlo-0.6.0-linux-armv7-rpi-armv7.tar.gz">Raspberry Pi ARMv7 · headless ↓</a>
 </div>
-<div class="guide-links"><a href="https://github.com/aadu999/Desqlo/releases/download/v0.5.0/SHA256SUMS">SHA-256 checksums ↗</a><a href="docs/#cloud">Host your own gateway →</a><a href="https://github.com/aadu999/Desqlo">Source code ↗</a></div>
+<div class="guide-links"><a href="https://github.com/aadu999/Desqlo/releases/download/v0.6.0/SHA256SUMS">SHA-256 checksums ↗</a><a href="docs/#cloud">Host your own gateway →</a><a href="https://github.com/aadu999/Desqlo">Source code ↗</a></div>
 </div>
 <details open><summary>macOS</summary>Intel and Apple silicon. Both apps use native AppKit controls. Approve screen recording locally when needed.</details>
 <details><summary>Ubuntu, Debian and Raspberry Pi</summary>Ubuntu 22.04 on x86-64 requires Xorg for desktop. Ubuntu 24.04 supports x86-64 and ARM64. Debian 12+ x86-64 and headless Raspberry Pi packages are experimental.</details>

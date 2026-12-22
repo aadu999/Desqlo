@@ -1,6 +1,6 @@
 # Desqlo Anywhere
 
-Use this when the desktop is behind a home router, carrier-grade NAT or a firewall that blocks inbound connections. The desktop and viewer initiate outbound connections. Neither needs a forwarded port. Neither needs a VPN or a third-party tunnel app. This preview requires a public Desqlo relay that you operate. There is no hosted relay included in the stable 0.5.0 download.
+Use this when the desktop is behind a home router, carrier-grade NAT or a firewall that blocks inbound connections. The desktop and viewer initiate outbound connections. Neither needs a forwarded port. Neither needs a VPN or a third-party tunnel app. Anywhere requires a public Desqlo relay that you operate. There is no hosted relay included in the download.
 
 | Location | What to install | What to enter |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ Use this when the desktop is behind a home router, carrier-grade NAT or a firewa
 
 ## If you already have anywhere.json
 
-1. Use a compatible Server build. For a fresh desktop install, extract the matching preview archive and run `sh install.sh 6` as a regular user. For an existing installation, use `sh install.sh 5` to preserve launchers, data and enrollment. Running apps keep their current version until relaunched. Avoid closing a working temporary tunnel until you have planned the transition.
+1. Use a compatible Server build. For a fresh desktop install, extract the matching 0.6.0 archive and run `sh install.sh 6` as a regular user. For an existing installation, use `sh install.sh 5` to preserve launchers, data and enrollment. Running apps keep their current version until relaunched. Avoid closing a working temporary tunnel until you have planned the transition.
 2. On first launch set up **Account**. Starting a public route exposes a login page. Use a unique password. With the local gateway stopped, open **Anywhere** and choose **Browse**. Select the private `anywhere.json` from your own relay. If the file was transferred with broad permissions, restrict it with `chmod 600 /path/to/anywhere.json` first. Never import an untrusted file or paste its contents into chat.
 3. Choose **Share this PC** and review the confirmation. This starts view-only access for signed-in viewers. Choose **Start gateway** instead if you only want to serve the dashboard and other enrolled devices. Activation authorizes public certificate issuance under the [Let's Encrypt Subscriber Agreement](https://letsencrypt.org/repository/).
 4. When the status shows **Anywhere**, click **Dashboard QR**. It contains the HTTPS address only. Test on another network, for example a phone with Wi-Fi off. Stop on a certificate warning. Sign in, select **Connect** and compare the entire fingerprint against **This computer → Fingerprint**. Keep the same hostname and browser profile. A new hostname means a new browser pairing.
@@ -27,7 +27,7 @@ Use a dedicated public machine with a reachable IPv4 address and systemd. You ne
 
 1. Create an A record for a hostname you control, for example `desk.example.org`, pointing to the **relay** IPv4. Use DNS-only mode. Do not publish an AAAA record for an IPv4-only listener. If using a dynamic DNS service, update it on the relay. The desktop should never publish its home IP for this mode.
 2. Permit inbound TCP **443** and **9443** on the public relay. Reserve 443 for HTTPS and [TLS-ALPN-01 validation](https://letsencrypt.org/docs/challenge-types/). Port 9443 accepts authenticated connectors. Restrict this port to known egress networks where practical. The desktop needs outbound access to the connector and HTTPS. For [direct UDP](#direct-udp), also allow inbound **UDP 3478** on the relay in both the cloud firewall and the operating system. The setup script leaves router and firewall settings unchanged.
-3. Extract a verified matching Ubuntu preview archive on that machine. Review [the setup script](../packaging/linux/setup-relay.sh) and [the service](../packaging/linux/desqlo-relay.service). From the extracted folder run the following as your regular user, substituting your hostname.
+3. Extract a verified matching Ubuntu 0.6.0 archive on that machine. Review [the setup script](../packaging/linux/setup-relay.sh) and [the service](../packaging/linux/desqlo-relay.service). From the extracted folder run the following as your regular user, substituting your hostname.
 
 ```sh
 sh setup-relay.sh desk.example.org
@@ -47,7 +47,7 @@ Return to the first section. Server chooses its local ports, checks the relay ce
 
 ## Direct UDP
 
-On compatible preview builds, **Share this PC** with Anywhere automatically tries a direct path for encrypted screen updates and other agent replies. Keep the public relay running. Sign-in, device authorization, connection setup and all viewer requests, including mouse, keyboard and file uploads, still travel via the gateway. A direct path grants no extra privileges.
+On compatible builds, **Share this PC** with Anywhere automatically tries a direct path for encrypted screen updates and other agent replies. Keep the public relay running. Sign-in, device authorization, connection setup and all viewer requests, including mouse, keyboard and file uploads, still travel via the gateway. A direct path grants no extra privileges.
 
 | Workspace indicator | What it means |
 | --- | --- |

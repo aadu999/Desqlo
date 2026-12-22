@@ -1,6 +1,6 @@
 # Direct HTTPS with Desqlo Server
 
-This feature is in the development build. The stable 0.5.0 release predates it. A Mac or Linux desktop can run the dashboard and share itself in one Server window. The remote device needs only a browser. No VPN client, external reverse proxy or tunnel account is required.
+A Mac or Linux desktop can run the dashboard and share itself in one Server window. The remote device needs only a browser. No VPN client, external reverse proxy or tunnel account is required.
 
 ## Choose the route
 

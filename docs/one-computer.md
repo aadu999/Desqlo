@@ -1,6 +1,6 @@
 # One computer, one Server window
 
-This guide covers the development build for Mac and Linux desktops. The public installer still selects 0.5.0. With an integrated archive, run `sh install.sh 6` as a regular user to install Server with its built-in host. Use `sh install.sh 5` to preserve an existing desktop installation and its launchers. Neither command starts sharing. An installation with both launchers can use either window to share the computer, one at a time.
+Choose option **1** in the [one-line installer](guided-install.md) on a new Mac or Linux desktop. With an integrated archive, run `sh install.sh 6` as a regular user to install Server with its built-in host. Use `sh install.sh 5` to preserve an existing desktop installation and its launchers. Neither command starts sharing. An installation with both launchers can use either window to share the computer, one at a time.
 
 ## Choose what to share
 

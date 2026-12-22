@@ -135,7 +135,7 @@ choices(".options button", (button, index) => {
   one("figcaption a").href = "docs/#" + chapters[index];
 });
 const goals = [
-  "Install Server and Agent on this desktop. Choose 1, then local access. Let the installer enroll this computer.",
+  "Install Server with its built-in host on this desktop. Choose 1, then local access. Let the installer enroll this computer.",
   "Join my existing gateway with desktop Agent only. Choose 2. Use Agent → Enroll and let me supply the verified HTTPS origin and one-time code locally.",
   "Install a local headless Server and observer. Choose 3 and keep the foreground terminal open.",
   "Join my existing HTTPS gateway with a headless observer. Choose 4. Let me enter the one-time code locally. Keep the foreground terminal open.",
@@ -150,7 +150,7 @@ ${goals[one("#goal").selectedIndex]}
 
 Setup
 1. Check OS, CPU, desktop session, existing Desqlo apps and enrollment status without reading private files. Stop on a conflict or unsupported platform. See https://desqlo.pages.dev/docs/#install.
-2. Download https://desqlo.pages.dev/install.sh to a private temporary directory using curl -fsSL. Verify SHA-256 4e32584e4e02436e3e1680e04fb28e881dc8738005cfaf8ac08c21d843266085. Stop if it differs.
+2. Download https://desqlo.pages.dev/install.sh to a private temporary directory using curl -fsSL. Verify SHA-256 6f27c9373edcec98e1f42d478dbf33575481cfbf3b1cdcc77147d2bf4aeaf88c. Stop if it differs.
 3. Run the verified file with sh in my interactive terminal as my regular user. Follow the goal above. Hand password, sudo, pairing and OS permission prompts to me locally. Never collect secrets in chat, logs or screenshots.
 
 Boundaries

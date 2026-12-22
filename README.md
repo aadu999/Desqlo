@@ -11,14 +11,21 @@ Desqlo is a self-hosted remote access & agentic computing platform written in Ru
 | What you want to do | Where to start |
 | --- | --- |
 | Connect from a laptop or phone | Open the dashboard in a browser. No Desqlo app is needed on the viewer. |
-| Run a dashboard and share that computer | Use Server. The [integrated desktop build](docs/one-computer.md) runs the host inside the Server installation. Stable 0.5.0 uses a separate Agent window. |
+| Run a dashboard and share that computer | Use Server. The [integrated desktop build](docs/one-computer.md) runs the host inside the Server installation. |
 | Add another computer to the same dashboard | Install Agent only on the computer you want to share. |
 
 For remote access behind NAT, [Desqlo Anywhere](docs/anywhere.md) connects out to your own public relay. Import one private setup file, then choose **Share this PC**. The viewer needs only a browser.
 
-For a reachable desktop, the development build includes [Direct HTTPS with automatic certificates](docs/direct-https.md). Use an existing hostname or optional DuckDNS. A reachable Server can also relay sessions for other enrolled computers.
+For a reachable desktop, Server includes [Direct HTTPS with automatic certificates](docs/direct-https.md). Use an existing hostname or optional DuckDNS. A reachable Server can also relay sessions for other enrolled computers.
 
-## New in 0.5.0
+## New in 0.6.0
+
+- Start with [one Server window](docs/one-computer.md). The gateway shows actions for its current state. You can leave the pairing name blank. Change the port only while the server is stopped and this computer is not locally paired.
+- Reach a private desktop through [your own relay](docs/anywhere.md). Public infrastructure is required. Encrypted replies can use a direct UDP path and fall back to the relay.
+- [Track a failed test](docs/incident-pilot.md), compare reports, then verify a matching rerun. Optional [Aether analysts and a separate reviewer](docs/incident-ai.md) can recommend a next check. Inspect the exact packet before sharing. Model workers require separate configuration.
+- Upgrading from 0.5.0? Choose **5** in the first installer menu. Keep your original gateway address, browser profile, device identity and pairing records. A temporary Quick Tunnel URL cannot survive a connector restart.
+
+## Session continuity
 
 Open the network badge in a connected device to see recent encrypted throughput, acknowledged frame rate, latency and reconnect statistics. The gateway remains the relay.
 
@@ -26,7 +33,7 @@ Open the network badge in a connected device to see recent encrypted throughput,
 
 ## Guided installation
 
-The installer selects a prebuilt [0.5.0 release](https://github.com/aadu999/Desqlo/releases/tag/v0.5.0) by OS, CPU and desktop mode, then verifies its SHA-256. On macOS or Ubuntu 22.04+ use a regular terminal. Debian 12+ and Raspberry Pi OS builds are experimental. [Review the script](site/install.sh) before executing code from main.
+The installer selects a prebuilt [0.6.0 release](https://github.com/aadu999/Desqlo/releases/tag/v0.6.0) by OS, CPU and desktop mode, then verifies its SHA-256. On macOS or Ubuntu 22.04+ use a regular terminal. Debian 12+ and Raspberry Pi OS builds are experimental. [Review the script](site/install.sh) before executing code from main.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/aadu999/Desqlo/main/site/install.sh | sh
@@ -34,7 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/aadu999/Desqlo/main/site/install.sh
 
 **Already have a server?** Choose 2 for Agent only or 4 for a headless agent. Choose 1 or 3 for a new local pair. [Illustrated handbook](https://desqlo.pages.dev/docs/) · [Prerequisites, stop controls and restart](docs/guided-install.md) · [Host the landing page](docs/landing-page.md)
 
-**Desktop controls** — Choose 1 for a fresh desktop pair or 5 to upgrade the [native desktop apps](https://desqlo.pages.dev/docs/#server-panel) to a per-user installation. Select local access or a Cloudflare Quick or named tunnel. Start the Agent separately. Stop the personal gateway before using **Reset admin password**. A named hostname keeps browser pairing across connector exits.
+**Desktop controls** — Choose 1 for a fresh desktop pair or 5 to upgrade the [native desktop apps](https://desqlo.pages.dev/docs/#server-panel) to a per-user installation. For local sharing choose **This computer → Share view only** in Server. Stop the personal gateway before using **Reset admin password**. A named hostname keeps browser pairing across connector exits.
 
 ## Local setup
 
@@ -71,7 +78,7 @@ Two [repository skills](docs/parallel-engineering.md#operator-skills) guide setu
 
 Open **Test history → Investigate** on a failed or empty run to prepare an unassigned task. Review the summary before sharing. [Schedule AI work, review results and recover stalled claims](docs/model-workflows.md#scheduled-work-and-recovery).
 
-[Product comparison and pilot plan](docs/product-strategy.md) · [Assessment and engineering priorities](docs/yc-assessment.md) · [Plan and review work across computers](docs/agent-workspace.md#plan-and-review-across-computers)
+[Product comparison and pilot plan](docs/product-strategy.md) · [Assessment and engineering priorities](docs/yc-assessment.md) · [Delivery roadmap and acceptance criteria](docs/product-gap-plan.md) · [Plan and review work across computers](docs/agent-workspace.md#plan-and-review-across-computers)
 
 Switch between cards and a [compact fleet list](docs/command-center.md) on desktop or mobile. Inspect recent test results and jump from an alert to the affected host. [Set up JUnit reporting, unattended alerts and MCP rollout checks](docs/command-center.md). The optional reports are visible to the relay. Rollout checks are advisory.
 
@@ -211,9 +218,9 @@ Tagged releases on [GitHub Releases](https://github.com/aadu999/Desqlo/releases)
 
 ### Ubuntu app launcher
 
-The one-line installer creates **Desqlo Server** and **Desqlo Agent** in the app menu. Option 2 installs Agent alone. Use Ubuntu on Xorg for Ubuntu 22.04 x86-64. Ubuntu 24.04 also supports Wayland and ARM64.
+Option 1 of the one-line installer creates **Desqlo Server** with its built-in host. Option 2 installs **Desqlo Agent** alone. Use Ubuntu on Xorg for Ubuntu 22.04 x86-64. Ubuntu 24.04 also supports Wayland and ARM64.
 
-For an offline installation verify the release archive, extract it in an empty directory, and run `sh install.sh 1` for both apps, `2` for Agent only or `5` for an upgrade. Create the admin in **Account** and enroll with **Devices** and **Enroll**. The online installer automates those steps.
+For an offline installation verify the release archive, extract it in an empty directory, and run `sh install.sh 6` for Server with its built-in host, `1` for both apps, `2` for Agent only or `5` for an upgrade. For a new gateway create the admin in **Account**. Use **This computer** for local sharing. To add a remote Agent, create a pairing code in **Gateway** and enter it under **Enroll** on the other computer.
 
 ## Install on Raspberry Pi
 

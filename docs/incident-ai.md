@@ -22,7 +22,7 @@ The restart test checks that the mission and task IDs persist, that the reviewer
 
 ## Get the optional worker tools
 
-The published v0.5.0 archives lack these tools. For now, use the matching development checkout. The curl installer and Debian `.deb` packages do not install the worker scripts. A future Mac or Linux `.tar.gz` built with the [worker staging step](../packaging/native/stage-workers.sh) will include them under `./scripts/`. No worker starts automatically.
+Extract the optional workers from the matching [0.6.0 Mac or Linux archive](https://github.com/aadu999/Desqlo/releases/tag/v0.6.0) under `./scripts/`. The curl installer and Debian `.deb` packages do not install the worker scripts. No worker starts automatically.
 
 On a trusted controller with Python 3.10 or newer, verify the archive against the release checksum and match its version to the gateway. Replace the example path below. Use a new private directory for each version and worker identity.
 
@@ -39,7 +39,7 @@ Keep `scripts/model_worker.py`, `scripts/delegate.py` and `scripts/README.md` to
 
 ## Administrator setup
 
-Use the gateway, web assets and worker scripts from the same checkout. These controls postdate 0.5.0. Keep observer Agents and model workers separate. The temporary [bench drill](bench-walkthrough.md) deliberately runs without model policy.
+Use the gateway, web assets and worker scripts from the same release. Keep observer Agents and model workers separate. The temporary [bench drill](bench-walkthrough.md) deliberately runs without model policy.
 
 1. [Provision worker tokens](model-workflows.md#provision-the-workers) for an analyst and a distinct reviewer. Add a second analysis identity for optional parallel work. Run each worker under a separate restricted identity with its own owner-only token file. Do not give it an enrolled Agent config, shell tools, an operator pin or desktop access.
 2. Configure [adaptive routing](model-workflows.md#adaptive-routing) with the same names, exact roles and per-claim estimates. Restart the gateway with that policy. With the sample rates, first plus auditor costs an estimated 30 cents and adding second brings it to 45 cents.
