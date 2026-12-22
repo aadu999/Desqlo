@@ -7,6 +7,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 root=$stage/root
 mkdir -p "$root/bin"
+sh packaging/native/stage-workers.sh "$root"
 cp packaging/native/install.sh "$root/"
 case "$platform" in
  macos-*)

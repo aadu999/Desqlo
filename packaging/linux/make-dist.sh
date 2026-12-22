@@ -131,6 +131,7 @@ if [ "$headless_only" != 1 ]; then
 fi
 install -m 0755 "$here/setup-relay.sh" "$stage/"
 install -m 0644 "$here/desqlo-relay.service" "$stage/"
+sh packaging/native/stage-workers.sh "$stage"
 install -m 0755 packaging/native/install.sh "$stage/"
 install -m 0644 README.md "$stage/"
 for f in LICENSE*; do [ -f "$f" ] && install -m 0644 "$f" "$stage/"; done
