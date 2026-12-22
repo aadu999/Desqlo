@@ -51,19 +51,36 @@ export function reviewStatus(task) {
   return task.status;
 }
 
+export function reviewProgress(group) {
+  const reviewer=group.find(t=>t.role==="review");
+  const decision=reviewer && finding(reviewer)?.verdict;
+  const finished=group.filter(t=>!active(t)).length;
+  const label=decision ? verdict[decision]
+    : group.some(t=>t.blocked) ? "Review blocked"
+    : group.some(t=>t.stalled) ? "Needs attention"
+    : group.some(t=>t.status==="failed") ? "Worker failed"
+    : group.some(t=>t.status==="cancelled") ? "Stopped"
+    : reviewer?.status==="running" ? "Reviewing findings"
+    : group.some(t=>t.status==="running") ? "Analyzing reports"
+    : group.some(active) ? "Waiting for workers"
+    : "No verified decision";
+  return {finished,label,total:group.length};
+}
+
 function step(t) {
   const result=finding(t);
   const review=t.role==="review";
   const status=t.blocked?"Blocked by a failed input":t.stalled?"Stalled":reviewStatus(t);
-  const item=h("article",{class:"evidence-step"},
-    h("strong",{},t.title+" · "+(t.target||t.assignee)),hint(status));
+  const item=h("article",{class:"evidence-step",dataset:{status:reviewStatus(t)}},
+    h("header",{},h("strong",{},t.title),h("small",{},status)),
+    hint((review?"Independent reviewer":"Analyst")+" · "+(t.target||t.assignee||"Unassigned")));
   if (!result) {
     if (t.status==="running" && t.result) item.append(hint(t.result));
     if (["completed","failed"].includes(t.status)) item.append(hint("No valid finding. Continue with the manual check."));
     return item;
   }
   if (review) {
-    item.append(h("strong",{class:"evidence-verdict"},verdict[result.verdict]));
+    item.append(h("strong",{class:"evidence-verdict",dataset:{decision:result.verdict}},verdict[result.verdict]));
     if (result.verdict==="supported")
       item.append(hint("The reviewer supports only the proposed check. Verify every claim against the reports."));
     item.append(h("p",{},result.reason));
@@ -130,9 +147,10 @@ function previewForm(preview,data,submit,cancel) {
   return h("div",{class:"evidence-plan"},
     h("strong",{},"Review before sharing"),
     hint("Analysts examine build changes and, optionally, bench differences in parallel. Each receives this packet through its configured provider. A separate reviewer receives the same packet and all findings."),
-    h("label",{class:"field"},"Revision analyst",revision),
-    h("label",{class:"field"},"Host analyst",host),
-    h("label",{class:"field"},"Evidence reviewer",reviewer),
+    h("div",{class:"evidence-roster"},
+      h("label",{class:"field"},"Revision analyst",revision),
+      h("label",{class:"field"},"Host analyst",host),
+      h("label",{class:"field"},"Evidence reviewer",reviewer)),
     cost,hint("Estimates cannot cap provider bills. Check which providers these workers use. Stopping prevents new steps but cannot recall shared data or charges."),
     h("b",{},"Shared packet · up to six reports"),
     hint("Age is relative to the latest finish. Delay is time to receipt. Test selection, runner and fixture are unknown."),
@@ -147,10 +165,41 @@ export function reviewPanel(root,incident,tasks,stepUp,signal) {
   const history=h("div",{class:"evidence-history"});
   const controls=h("div");
   const notice=h("small",{role:"status",tabIndex:-1});
-  root.replaceChildren(h("strong",{},"Aether · AI evidence review"),notice,history,controls);
+  root.replaceChildren(h("h3",{},"Aether · AI evidence review"),notice,history,controls);
+  // Keep report disclosures and keyboard targets mounted across worker updates.
+  const cards=new Map();
+  function missionCard(t) {
+    const phase=h("strong",{tabIndex:-1});
+    const count=h("small");
+    const progress=h("progress",{"aria-label":"Finished review steps"});
+    const stop=h("button",{type:"button",class:"btn btn-sm",onclick:()=>{
+      if(confirm("Stop unfinished review steps? In-flight provider calls may still be billed.")) mutate(()=>api.stopMission(t.mission));
+    }},"Stop AI review");
+    const steps=h("div",{class:"evidence-timeline"});
+    const root=h("section",{},
+      h("div",{class:"evidence-phase"},h("div",{},phase,count),stop),
+      progress,hint("Frozen evidence · "+new Date(t.created*1000).toLocaleString()),
+      reports(t.evidence),steps,
+      hint("Untrusted AI advice. A review cannot confirm recovery or run commands."));
+    return {root,update(group){
+      const {finished,total,label}=reviewProgress(group);
+      phase.textContent=label;
+      count.textContent=finished+" of "+total+" steps finished";
+      progress.max=total;
+      progress.value=finished;
+      if(!group.some(active) && stop===document.activeElement) phase.focus();
+      stop.hidden=!group.some(active);
+      steps.replaceChildren(...group.sort((a,b)=>Number(b.role==="review")-Number(a.role==="review"))
+        .flatMap(item=>[step(item),data.risks?.[item.id] && hint("Needs attention · "+data.risks[item.id])].filter(Boolean)));
+      return label+" · "+count.textContent;
+    }};
+  }
   let data,previous,pending=false,previewing=false,version=0;
   const valid=v=>!signal.aborted && v===version;
-  const message=text=>{notice.textContent=text;};
+  const message=(text,announceOnly=false)=>{
+    notice.classList.toggle("evidence-announcement",announceOnly);
+    if(notice.textContent!==text) notice.textContent=text;
+  };
   function reset(){
     previewing=false;
     controls.replaceChildren();
@@ -210,6 +259,7 @@ export function reviewPanel(root,incident,tasks,stepUp,signal) {
     if(!data){
       version++;
       history.replaceChildren();
+      cards.clear();
       previous=null;
       message("Task status unavailable. Continue manually.");
       reset();
@@ -224,19 +274,21 @@ export function reviewPanel(root,incident,tasks,stepUp,signal) {
         if(!groups.has(t.mission)) groups.set(t.mission,[]);
         groups.get(t.mission).push(t);
       }
-      history.replaceChildren(...[...groups.values()].sort((a,b)=>b[0].created-a[0].created).map(group=>{
-        const t=group[0];
-        const stop=h("button",{type:"button",class:"btn btn-sm",onclick:()=>{
-          if(confirm("Stop unfinished review steps? In-flight provider calls may still be billed.")) mutate(()=>api.stopMission(t.mission));
-        }},"Stop AI review");
-        return h("section",{},hint("Frozen evidence · "+new Date(t.created*1000).toLocaleString()),
-          reports(t.evidence),
-          group.sort((a,b)=>Number(b.role==="review")-Number(a.role==="review")).map(item=>[
-            step(item),data.risks?.[item.id] && hint("Needs attention · "+data.risks[item.id])]),
-          hint("Untrusted AI advice. A review cannot confirm recovery or run commands."),
-          group.some(active) && stop);
-      }));
-      if(!previewing) message(rows.length?"Review status updated.":"");
+      for(const [id,card] of cards){
+        if(!groups.has(id)){card.root.remove();cards.delete(id);}
+      }
+      let latest="";
+      const ordered=[...groups.values()].sort((a,b)=>b[0].created-a[0].created);
+      for(const [index,group] of ordered.entries()){
+        const {mission}=group[0];
+        if(!cards.has(mission)) cards.set(mission,missionCard(group[0]));
+        const card=cards.get(mission);
+        const summary=card.update(group);
+        if(!index) latest=summary;
+        const before=history.children[index];
+        if(before!==card.root) history.insertBefore(card.root,before||null);
+      }
+      if(!previewing) message(latest,true);
     }
     if(!previewing && !pending && !controls.childElementCount) reset();
     if(rows.some(active) && !pending){

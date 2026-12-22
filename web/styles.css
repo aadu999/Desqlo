@@ -1044,3 +1044,51 @@ body.mobile-fullscreen .desktop-stage.fullscreen {
 .evidence-packet {max-height:13rem;overflow:auto}
 .evidence-review select {max-width:100%}
 .evidence-facts {display:grid;grid-template-columns:minmax(0,1fr);gap:4px;background:var(--bg-elev-2);padding:10px 10px 0;border-radius:8px;font-variant-numeric:tabular-nums}
+
+/* Aether evidence timeline. Keep the report key visible across live updates. */
+.evidence-review {
+  background:linear-gradient(145deg,#172e39,transparent 190px),var(--bg);
+  border-color:var(--border-strong);
+  padding:clamp(12px,3vw,20px);
+}
+.evidence-review h3 {font-size:1.1rem;color:var(--accent)}
+.evidence-review .evidence-announcement {
+  position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);
+}
+.evidence-review .btn,.evidence-review select,.evidence-sources summary {min-height:44px}
+.evidence-review :focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+.evidence-plan output,.evidence-verdict {
+  background:#1b304d;border-radius:9px;padding:10px 12px;font-variant-numeric:tabular-nums;
+}
+.evidence-roster {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:10px}
+.evidence-roster .field {min-width:0;margin:0}
+.evidence-roster .select {text-overflow:ellipsis}
+.evidence-history section+section {margin-top:12px;padding-top:20px;border-top:1px solid var(--border-strong)}
+.evidence-phase,.evidence-step header {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px}
+.evidence-phase strong {display:block;font-size:1.25rem;letter-spacing:-.02em}
+.evidence-phase small {color:var(--text-muted)}
+.evidence-phase button {color:#ffb4ae;background:#34212a;border-color:#754147}
+.evidence-phase [hidden] {display:none}
+.evidence-history progress {width:100%;height:7px;accent-color:var(--accent)}
+.evidence-timeline {
+  display:grid;grid-template-columns:minmax(0,1fr);gap:12px;
+  border-inline-start:2px solid var(--border-strong);margin-inline-start:5px;padding-inline-start:15px;
+}
+.evidence-step {
+  position:relative;padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--bg-elev);
+  --stage:var(--text-muted);
+}
+.evidence-timeline .evidence-step::before {
+  content:"";position:absolute;inset-inline-start:-22px;top:19px;
+  width:10px;height:10px;border-radius:50%;background:var(--stage);box-shadow:0 0 0 4px var(--bg);
+}
+.evidence-step[data-status="running"] {--stage:#a8caff;border-color:#476791}
+.evidence-step[data-status="completed"],.evidence-step[data-status="reviewed"] {--stage:var(--accent)}
+.evidence-step[data-status="failed"] {--stage:var(--danger)}
+.evidence-step header small {
+  padding:2px 8px;border-radius:8px;background:var(--bg);color:var(--stage);font-weight:600;
+}
+.evidence-step b {color:var(--text-muted);font-size:.88rem;margin-top:4px}
+.evidence-verdict {margin-block:4px;font-size:1.05rem}
+.evidence-verdict[data-decision="reject"] {background:#39212a;color:#ffb4ae}
+.evidence-verdict[data-decision="insufficient"] {background:#3a301d;color:#ffdb91}

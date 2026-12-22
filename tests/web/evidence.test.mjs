@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {estimateReview,workersFor,finding,incidentSteps,reportLines,reviewStatus} from "../../web/evidence.js";
+import {estimateReview,workersFor,finding,incidentSteps,reportLines,reviewStatus,reviewProgress} from "../../web/evidence.js";
 
 const reports=[{ref:"R1"},{ref:"R2"}];
 const key={device:"A",suite:"integration",opened:123};
@@ -62,4 +62,18 @@ test("a negative reviewer decision is reviewed while a worker error stays failed
     assert.equal(reviewStatus({...task,evidence:null,status:"failed",result}),"failed");
   }
   assert.equal(reviewStatus({...task,status:"failed",result:"Request failed"}),"failed");
+});
+
+test("timeline reports finished steps separately from the reviewer's actual decision",()=>{
+  const analyst={role:"analysis",status:"running"};
+  const waiting={...task,status:"waiting"};
+  assert.deepEqual(reviewProgress([analyst,waiting]),{finished:0,total:2,label:"Analyzing reports"});
+  assert.equal(reviewProgress([{...waiting,blocked:true},{...analyst,status:"failed"}]).label,"Review blocked");
+  assert.equal(reviewProgress([{...analyst,stalled:true},waiting]).label,"Needs attention");
+  assert.equal(reviewProgress([{...task,status:"running"}]).label,"Reviewing findings");
+  assert.equal(reviewProgress([{...task,status:"cancelled"}]).label,"Stopped");
+  assert.equal(reviewProgress([{...task,status:"failed",result:"invalid"}]).label,"Worker failed");
+  const dissent={...task,status:"failed",result:JSON.stringify({...supported,verdict:"reject"})};
+  assert.deepEqual(reviewProgress([{...analyst,status:"completed"},dissent]),{finished:2,total:2,label:"Rejected"});
+  assert.equal(reviewProgress([task]).label,"No verified decision");
 });

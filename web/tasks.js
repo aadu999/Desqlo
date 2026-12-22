@@ -65,7 +65,10 @@ export function taskBoard(stepUp, devices = () => [], reviewHostTask) {
           h("span", { class: "muted" }, [t.role,assignment(t)].filter(Boolean).join(" · ")))));
       const openTask = document.querySelector("dialog.task-dialog[data-id]");
       const current = tasks.find(t => t.id === openTask?.dataset.id);
-      if (current) {
+      if (openTask?.dataset.evidence && !current?.evidence) {
+        openTask.close();
+        toast("This evidence task is no longer available.");
+      } else if (current) {
         openTask.querySelectorAll("[data-source]").forEach(li => {
           const source = inventory.find(i=>i.id === li.dataset.source);
           if (source) li.textContent = source.title + " · " + state(source);
@@ -269,6 +272,7 @@ export function taskBoard(stepUp, devices = () => [], reviewHostTask) {
     updateAction();
     if (t) {
       dialog.dataset.id = t.id;
+      if (t.evidence) dialog.dataset.evidence = "true";
       dialog.dataset.revision = String(t.revision);
     }
     if (plan) {
@@ -320,6 +324,8 @@ export function taskBoard(stepUp, devices = () => [], reviewHostTask) {
         const launch = !t && selected?.mission && mission.request(selected.mission,data);
         await stepUp();
         if (!root.isConnected || !dialog.open) return;
+        if (t?.evidence && !inventory.some(item=>item.id===t.id && item.evidence && item.revision===t.revision))
+          throw Error("Evidence changed or unavailable. Reopen the task before taking action.");
         if (launch) await api.launchMission(launch);
         else if (action==="stop") await api.stopMission(t.mission);
         else if (t) await api.editTask(t.id,data);
