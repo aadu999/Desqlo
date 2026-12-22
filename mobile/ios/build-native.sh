@@ -7,7 +7,9 @@ mkdir -p generated/headers
 cp generated/swift/DesqloCoreFFI.h generated/headers/
 cp generated/swift/DesqloCoreFFI.modulemap generated/headers/module.modulemap
 args=()
-for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+simulator=aarch64-apple-ios-sim
+if [[ "$(uname -m)" == x86_64 ]]; then simulator=x86_64-apple-ios; fi
+for target in aarch64-apple-ios "$simulator"; do
   cargo build --manifest-path core/Cargo.toml --locked --release --lib --target "$target"
   args+=(-library "$CARGO_TARGET_DIR/$target/release/libdesqlo_mobile.a" -headers "$PWD/generated/headers")
 done
