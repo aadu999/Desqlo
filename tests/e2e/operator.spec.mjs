@@ -46,7 +46,7 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
           'echo run >> "$HOME/launches"',
           'while test ! -f "$HOME/detached"; do sleep 0.1; done',
           'echo offline-progress', 'touch "$HOME/progress"',
-          'read -r line || exit 7', 'echo "final-result $line"', ': > "$HOME/result-emitted"', 'exit 0',
+          'read -r line || exit 7', ': > "$HOME/input-read"', 'echo "final-result $line"', ': > "$HOME/result-emitted"', 'exit 0',
         ] : []),
         'while IFS= read -r line; do echo "' + name + '-reply $line"; done',
       ].join("\n"),{mode:0o700});
@@ -255,6 +255,9 @@ test("pinned browser runs concurrent coding sessions and loses access on revocat
   } catch (error) {
     // Distinguish fixture input, process exit and lost output without dumping host logs or credentials.
     console.error("Operator fixture at failure", {
+      taskState: await page.getByLabel("Task output",{exact:true}).locator("option:checked")
+        .textContent({timeout:1000}).catch(()=>"unavailable"),
+      inputRead: existsSync(join(home,"input-read")),
       resultEmitted: existsSync(join(home,"result-emitted")),
       hostExit: host?.exitCode, hostSignal: host?.signalCode,
       gatewayExit: gateway?.exitCode, gatewaySignal: gateway?.signalCode,
