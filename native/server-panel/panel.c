@@ -3,7 +3,8 @@
 #include "classic.h"
 static GtkWidget *window,*book,*box,*buttons,*state,*url,*output,*entries[9][5];
 static GtkWidget *spinner,*notice,*notice_icon,*notice_title,*connection,*connection_icon;
-static GtkWidget *last_action;
+static GtkWidget *last_action,*notice_pane;
+static GtkWidget *gateway_start,*gateway_stop,*gateway_open,*port_row,*port_toggle;
 static gboolean is_agent,has_primary;
 static void add(GtkWidget *parent,GtkWidget *widget,int stretch){
     gtk_box_pack_start(GTK_BOX(parent),widget,stretch,TRUE,0);
@@ -74,6 +75,13 @@ static void tab(const char *name,const char *hint){
 }
 static void row(void){buttons=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,8);add(box,buttons,0);}
 static void section(const char *heading,const char *note){
+    if(!is_agent && page==0){
+        GtkWidget *card=gtk_box_new(GTK_ORIENTATION_VERTICAL,12);
+        style(card,"pair-card");
+        gtk_widget_set_margin_top(card,10);
+        add(box,card,0);
+        box=card;
+    }
     GtkWidget *text=label(heading);style(text,"subhead");
     gtk_widget_set_margin_top(text,6);
     add(box,text,0);add(box,label(note),0);
@@ -100,6 +108,11 @@ static void field(int i,const char *title,const char *initial,int kind){
     GtkWidget *e=gtk_entry_new();
     gtk_entry_set_visibility(GTK_ENTRY(e),kind!=1);
     gtk_entry_set_text(GTK_ENTRY(e),initial);bindfield(i,title,e);
+    if(!is_agent && page==0 && i==0){
+        port_row=buttons;
+        gtk_entry_set_input_purpose(GTK_ENTRY(e),GTK_INPUT_PURPOSE_DIGITS);
+        gtk_widget_set_tooltip_text(e,"Use the original port for paired browsers.");
+    }
     if(kind>1){
         g_object_set_data(G_OBJECT(e),"dir",GINT_TO_POINTER(kind==2));
         GtkWidget *b=gtk_button_new_with_label("Browse");
@@ -155,13 +168,46 @@ static void clicked(GtkButton *sender,gpointer data){
         GtkWidget *e=entries[tab][i];if(e&&GTK_IS_ENTRY(e)&&!gtk_entry_get_visibility(GTK_ENTRY(e)))gtk_entry_set_text(GTK_ENTRY(e),"");
     }
 }
+static void toggle_port(GtkToggleButton *toggle,gpointer data){
+    gboolean edit=gtk_toggle_button_get_active(toggle);
+    gtk_widget_set_visible(port_row,edit);
+    gtk_button_set_label(GTK_BUTTON(toggle),edit?"Hide port":"Edit port");
+    if(edit){
+        gtk_widget_grab_focus(entries[0][0]);
+        gtk_editable_select_region(GTK_EDITABLE(entries[0][0]),0,-1);
+    }
+}
 static void button(int n,const char *title){
     GtkWidget *b=gtk_button_new_with_label(title);
     if((primary(n)||(is_agent&&n==25))&&!has_primary){
         style(b,"suggested-action");
         has_primary=TRUE;
     }else if(n==7||n==13||n==27||n==29)style(b,"remove");
+    if(!is_agent && page==0){
+        switch(n){
+        case 1:
+            gateway_start=b;
+            port_toggle=gtk_toggle_button_new_with_label("Edit port");
+            g_signal_connect(port_toggle,"toggled",G_CALLBACK(toggle_port),NULL);
+            add(buttons,port_toggle,0);
+            break;
+        case 2: gateway_stop=b;style(b,"remove");break;
+        case 8: gateway_open=b;style(b,"suggested-action");break;
+        case 10: style(b,"pair");break;
+        }
+    }
     add(buttons,b,0);g_signal_connect(b,"clicked",G_CALLBACK(clicked),GINT_TO_POINTER(n));
+    if(!is_agent && page==0 && (n==1 || n==8))gtk_box_reorder_child(GTK_BOX(buttons),b,0);
+}
+// Keep buttons in their original form so command arguments and confirmations
+// stay bound to Gateway. No lifecycle action while the first snapshot is pending.
+static void gateway_controls(gboolean stopped,gboolean running){
+    gtk_widget_set_visible(gateway_start,stopped);
+    gtk_widget_set_visible(gateway_open,running);
+    gtk_widget_set_visible(gateway_stop,running);
+    gtk_widget_set_visible(port_toggle,stopped);
+    if(!stopped)gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(port_toggle),FALSE);
+    gtk_widget_set_visible(port_row,stopped && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(port_toggle)));
 }
 void update_panel(const char *s,const char *u,const char *d){
     gboolean stopped=strstr(s,"Stopped")!=NULL;
@@ -176,6 +222,7 @@ void update_panel(const char *s,const char *u,const char *d){
     gtk_image_set_from_icon_name(GTK_IMAGE(connection_icon),warning?
         "dialog-warning-symbolic":pending?"appointment-soon-symbolic":stopped?
         "media-playback-stop-symbolic":"emblem-ok-symbolic",GTK_ICON_SIZE_MENU);
+    if(!is_agent)gateway_controls(stopped,strstr(s,"Running")!=NULL);
     progress(working);
     toggle_style(notice,"problem",failed);
     toggle_style(notice,"pending",working);
@@ -183,11 +230,18 @@ void update_panel(const char *s,const char *u,const char *d){
         "dialog-warning-symbolic":"dialog-information-symbolic",GTK_ICON_SIZE_MENU);
     const char *action=last_action?gtk_button_get_label(GTK_BUTTON(last_action)):NULL;
     gtk_label_set_text(GTK_LABEL(notice_title),failed?"Needs attention":
-        action?action:working?"Working…":"Activity");
+        action?action:working?"Working…":"Status");
     if(!working&&last_action){
-        if(gtk_widget_get_mapped(last_action))gtk_widget_grab_focus(last_action);
+        GtkWidget *focus=last_action;
+        if(!is_agent && (focus==gateway_start || focus==gateway_stop))
+            focus=stopped?gateway_start:gateway_open;
+        if(gtk_widget_get_mapped(focus))gtk_widget_grab_focus(focus);
         last_action=NULL;
     }
+    // Keep feedback compact. Expand multi-line logs without letting the full
+    // history push the active form off the screen.
+    gboolean detailed=strchr(d,'\n')!=NULL || g_utf8_strlen(d,-1)>165;
+    gtk_widget_set_size_request(notice_pane,-1,detailed?128:44);
     GtkTextBuffer *buf=gtk_text_view_get_buffer(GTK_TEXT_VIEW(output));
     gtk_text_buffer_set_text(buf,d,-1);
     GtkTextIter start;
@@ -273,7 +327,12 @@ static void theme(void){
       "#desqlo .connection.pending,#desqlo .connection.pending label {color:#83caff;}"
       "#desqlo .address {font-size:13px;color:#b3c5dd;}"
       "#desqlo .online .address {color:#60edcd;}"
+      "#desqlo .pair-card {background:#152134;border:1px solid #273950;border-radius:15px;padding:14px 18px 18px;}"
+      "#desqlo button.pair {background:#103633;border-color:#287065;}"
+      "#desqlo button.pair:hover {background:#184d49;}"
+      "#desqlo button.pair label {color:#76f2d9;}"
       "#desqlo .notice {background:#0d1625;}"
+      "#desqlo .notice .field-title {color:#8dcfff;}"
       "#desqlo .notice.problem {background:#281b29;color:#ffb4b8;border-color:#754054;}"
       "#desqlo .notice.problem label {color:#ffb4b8;}"
       "#desqlo .notice.pending {border-color:#287065;}"
@@ -341,15 +400,18 @@ void show_panel(void *data,int agent,const char *h,const char *id,const char *po
     notice_icon=icon("dialog-information-symbolic");add(feedback,notice_icon,0);
     spinner=gtk_spinner_new();gtk_widget_set_no_show_all(spinner,TRUE);
     add(feedback,spinner,0);
-    notice_title=label("Activity");style(notice_title,"field-title");add(feedback,notice_title,1);
+    notice_title=label("Status");style(notice_title,"field-title");add(feedback,notice_title,1);
     add(notice,feedback,0);
-    GtkWidget *pane=gtk_scrolled_window_new(NULL,NULL);
-    gtk_widget_set_size_request(pane,-1,56);add(notice,pane,1);add(body,notice,1);
+    notice_pane=gtk_scrolled_window_new(NULL,NULL);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(notice_pane),GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);
+    gtk_widget_set_size_request(notice_pane,-1,44);
+    add(notice,notice_pane,0);add(body,notice,0);
     output=gtk_text_view_new();gtk_text_view_set_editable(GTK_TEXT_VIEW(output),FALSE);
     gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(output),GTK_WRAP_WORD_CHAR);
     atk_object_set_name(gtk_widget_get_accessible(output),"Current activity");
-    gtk_container_add(GTK_CONTAINER(pane),output);
+    gtk_container_add(GTK_CONTAINER(notice_pane),output);
     g_signal_connect(window,"destroy",G_CALLBACK(gtk_main_quit),NULL);
     gtk_widget_show_all(window);navigate(NULL,GINT_TO_POINTER(startPage(names,initial)));
+    if(!agent)gateway_controls(FALSE,FALSE);
     g_timeout_add(250,tick,NULL);gtk_main();
 }
