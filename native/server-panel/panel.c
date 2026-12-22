@@ -5,6 +5,7 @@ static GtkWidget *window,*book,*box,*buttons,*state,*url,*output,*entries[9][5];
 static GtkWidget *spinner,*notice,*notice_icon,*notice_title,*connection,*connection_icon;
 static GtkWidget *last_action,*notice_pane;
 static GtkWidget *gateway_start,*gateway_stop,*gateway_open,*port_row,*port_toggle;
+static char saved_port[6];
 static gboolean is_agent,has_primary;
 static void add(GtkWidget *parent,GtkWidget *widget,int stretch){
     gtk_box_pack_start(GTK_BOX(parent),widget,stretch,TRUE,0);
@@ -110,6 +111,7 @@ static void field(int i,const char *title,const char *initial,int kind){
     gtk_entry_set_text(GTK_ENTRY(e),initial);bindfield(i,title,e);
     if(!is_agent && page==0 && i==0){
         port_row=buttons;
+        g_strlcpy(saved_port,initial,sizeof saved_port);
         gtk_entry_set_input_purpose(GTK_ENTRY(e),GTK_INPUT_PURPOSE_DIGITS);
         gtk_widget_set_tooltip_text(e,"Use the original port for paired browsers.");
     }
@@ -171,11 +173,11 @@ static void clicked(GtkButton *sender,gpointer data){
 static void toggle_port(GtkToggleButton *toggle,gpointer data){
     gboolean edit=gtk_toggle_button_get_active(toggle);
     gtk_widget_set_visible(port_row,edit);
-    gtk_button_set_label(GTK_BUTTON(toggle),edit?"Hide port":"Edit port");
+    gtk_button_set_label(GTK_BUTTON(toggle),edit?"Cancel edit":"Edit port");
     if(edit){
         gtk_widget_grab_focus(entries[0][0]);
         gtk_editable_select_region(GTK_EDITABLE(entries[0][0]),0,-1);
-    }
+    }else gtk_entry_set_text(GTK_ENTRY(entries[0][0]),saved_port);
 }
 static void button(int n,const char *title){
     GtkWidget *b=gtk_button_new_with_label(title);
@@ -201,13 +203,24 @@ static void button(int n,const char *title){
 }
 // Keep buttons in their original form so command arguments and confirmations
 // stay bound to Gateway. No lifecycle action while the first snapshot is pending.
-static void gateway_controls(gboolean stopped,gboolean running){
+static void gateway_controls(gboolean stopped,gboolean running,const char *status){
+    // A start from another page can bypass the port editor. Trust the actual
+    // snapshot port, while leaving a visible draft untouched on refresh.
+    const char *port=strstr(status,"Port ");
+    if(port){
+        port+=5;
+        size_t digits=strspn(port,"0123456789");
+        if(digits && digits<sizeof saved_port)g_strlcpy(saved_port,port,digits+1);
+    }
     gtk_widget_set_visible(gateway_start,stopped);
     gtk_widget_set_visible(gateway_open,running);
     gtk_widget_set_visible(gateway_stop,running);
     gtk_widget_set_visible(port_toggle,stopped);
     if(!stopped)gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(port_toggle),FALSE);
-    gtk_widget_set_visible(port_row,stopped && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(port_toggle)));
+    gboolean editing=stopped && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(port_toggle));
+    gtk_widget_set_visible(port_row,editing);
+    if(!editing && strcmp(gtk_entry_get_text(GTK_ENTRY(entries[0][0])),saved_port))
+        gtk_entry_set_text(GTK_ENTRY(entries[0][0]),saved_port);
 }
 void update_panel(const char *s,const char *u,const char *d){
     gboolean stopped=strstr(s,"Stopped")!=NULL;
@@ -222,7 +235,7 @@ void update_panel(const char *s,const char *u,const char *d){
     gtk_image_set_from_icon_name(GTK_IMAGE(connection_icon),warning?
         "dialog-warning-symbolic":pending?"appointment-soon-symbolic":stopped?
         "media-playback-stop-symbolic":"emblem-ok-symbolic",GTK_ICON_SIZE_MENU);
-    if(!is_agent)gateway_controls(stopped,strstr(s,"Running")!=NULL);
+    if(!is_agent)gateway_controls(stopped,strstr(s,"Running")!=NULL,s);
     progress(working);
     toggle_style(notice,"problem",failed);
     toggle_style(notice,"pending",working);
@@ -412,6 +425,6 @@ void show_panel(void *data,int agent,const char *h,const char *id,const char *po
     gtk_container_add(GTK_CONTAINER(notice_pane),output);
     g_signal_connect(window,"destroy",G_CALLBACK(gtk_main_quit),NULL);
     gtk_widget_show_all(window);navigate(NULL,GINT_TO_POINTER(startPage(names,initial)));
-    if(!agent)gateway_controls(FALSE,FALSE);
+    if(!agent)gateway_controls(FALSE,FALSE,"");
     g_timeout_add(250,tick,NULL);gtk_main();
 }
