@@ -238,13 +238,51 @@ jobs:
           xcrun simctl bootstatus "$phone" -b
           xcrun simctl install "$phone" "$RUNNER_TEMP/ios/Build/Products/Debug-iphonesimulator/Desqlo.app"
           mkdir -p ios-evidence
+          cat > "$RUNNER_TEMP/frame.swift" <<'SWIFT'
+          import Foundation
+          import ImageIO
+          import CoreGraphics
+
+          let url = URL(fileURLWithPath: CommandLine.arguments[1])
+          guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { exit(1) }
+          // Ignore the status bar, home indicator and outer edges. Require central
+          // content with real contrast, discarding the brightest/darkest 1% as noise.
+          let width = 180, height = 320
+          var pixels = [UInt8](repeating: 0, count: width * height)
+          pixels.withUnsafeMutableBytes { data in
+              guard let context = CGContext(data: data.baseAddress, width: width, height: height,
+                  bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                  bitmapInfo: CGImageAlphaInfo.none.rawValue) else { exit(1) }
+              context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+          }
+          var samples = [UInt8]()
+          for y in 32..<288 {
+              samples.append(contentsOf: pixels[(y*width+9)..<(y*width+171)])
+          }
+          samples.sort()
+          let trim = samples.count / 100
+          let range = Int(samples[samples.count-1-trim]) - Int(samples[trim])
+          print("Central grayscale range:", range)
+          exit(range >= 48 ? 0 : 1)
+          SWIFT
+          xcrun swiftc "$RUNNER_TEMP/frame.swift" -o "$RUNNER_TEMP/check-frame"
           capture() {
             local name=$1 pid
             shift
             pid=$(xcrun simctl launch --terminate-running-process "$phone" io.desqlo.mobile "$@")
+            local deadline=$((SECONDS+30))
             sleep 4
-            kill -0 "${pid##*: }"
-            xcrun simctl io "$phone" screenshot "ios-evidence/$name.png"
+            while (( SECONDS < deadline )); do
+              kill -0 "${pid##*: }"
+              if xcrun simctl io "$phone" screenshot "ios-evidence/$name.png" &&
+                 "$RUNNER_TEMP/check-frame" "ios-evidence/$name.png"; then
+                return 0
+              fi
+              sleep 2
+            done
+            echo "No visible content on $name within 30 seconds"
+            return 1
           }
           xcrun simctl ui "$phone" appearance light
           xcrun simctl ui "$phone" content_size large
