@@ -15,7 +15,7 @@ pub enum ClientError {
     #[error("Server unreachable. Check network access and the HTTPS certificate.")]
     Transport,
     #[error("Unexpected server response. Check the Desqlo server address.")]
-    Protocol,
+    InvalidResponse,
     #[error("Too many attempts. Please wait before retrying.")]
     RateLimited,
 }
@@ -45,7 +45,7 @@ fn check_status(code: u16) -> Result<(), ClientError> {
         200..=299 => Ok(()),
         401 | 403 => Err(ClientError::Unauthorized),
         429 => Err(ClientError::RateLimited),
-        _ => Err(ClientError::Protocol),
+        _ => Err(ClientError::InvalidResponse),
     }
 }
 
@@ -53,9 +53,9 @@ fn session_cookie(value: &str) -> Result<String, ClientError> {
     let pair = value.split(';').next().unwrap_or_default();
     let token = pair
         .strip_prefix("desqlo_session=")
-        .ok_or(ClientError::Protocol)?;
+        .ok_or(ClientError::InvalidResponse)?;
     if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(ClientError::Protocol);
+        return Err(ClientError::InvalidResponse);
     }
     Ok(pair.to_owned())
 }
@@ -104,9 +104,9 @@ impl MobileClient {
     }
 
     pub fn sign_in(&self, username: String, password: String) -> Result<(), ClientError> {
-        let mut cookie = self.cookie.lock().map_err(|_| ClientError::Protocol)?;
+        let mut cookie = self.cookie.lock().map_err(|_| ClientError::InvalidResponse)?;
         if cookie.is_some() {
-            return Err(ClientError::Protocol);
+            return Err(ClientError::InvalidResponse);
         }
         let response = self
             .http
@@ -120,13 +120,13 @@ impl MobileClient {
             .iter()
             .filter_map(|h| h.to_str().ok())
             .find(|h| h.starts_with("desqlo_session="))
-            .ok_or(ClientError::Protocol)?;
+            .ok_or(ClientError::InvalidResponse)?;
         *cookie = Some(session_cookie(value)?);
         Ok(())
     }
 
     pub fn devices(&self) -> Result<Vec<Device>, ClientError> {
-        let mut cookie = self.cookie.lock().map_err(|_| ClientError::Protocol)?;
+        let mut cookie = self.cookie.lock().map_err(|_| ClientError::InvalidResponse)?;
         let mut response = self
             .http
             .get(format!("{}/api/devices", self.origin))
@@ -145,7 +145,7 @@ impl MobileClient {
             .with_config()
             .limit(2_097_152)
             .read_json()
-            .map_err(|_| ClientError::Protocol)?;
+            .map_err(|_| ClientError::InvalidResponse)?;
         for device in &mut devices {
             if device.quarantined {
                 device.online = false;
@@ -159,7 +159,7 @@ impl MobileClient {
         let Some(cookie) = self
             .cookie
             .lock()
-            .map_err(|_| ClientError::Protocol)?
+            .map_err(|_| ClientError::InvalidResponse)?
             .take()
         else {
             return Ok(());
