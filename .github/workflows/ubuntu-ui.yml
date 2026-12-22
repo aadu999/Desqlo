@@ -18,12 +18,20 @@ jobs:
       - run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
           sudo apt-get -o Acquire::Retries=4 update
-          sudo apt-get -o Acquire::Retries=4 install -y --no-install-recommends libgtk-3-dev at-spi2-core dbus-x11 xvfb xauth fonts-dejavu-core
+          sudo apt-get -o Acquire::Retries=4 install -y --no-install-recommends libgtk-3-dev at-spi2-core dbus-x11 xvfb xauth fonts-dejavu-core libxtst-dev openbox x11-utils
           (cd native/server-panel && rustc --edition=2021 build.rs -o /tmp/icon-build &&
             CARGO_CFG_TARGET_OS=linux CARGO_CFG_TARGET_ARCH=x86_64 OUT_DIR=/tmp /tmp/icon-build)
-          cc -include /tmp/icons.h tests/native-gateway-gtk.c $(pkg-config --cflags --libs gtk+-3.0 x11) -o /tmp/test
-          G_DEBUG=fatal-warnings LANG=C.UTF-8 SCREENSHOTS=1 timeout 25 dbus-run-session -- xvfb-run -a /tmp/test agent
-          G_DEBUG=fatal-warnings LANG=C.UTF-8 SCREENSHOTS=1 timeout 25 dbus-run-session -- xvfb-run -a /tmp/test
+          cc -include /tmp/icons.h tests/native-gateway-gtk.c $(pkg-config --cflags --libs gtk+-3.0 x11 xtst) -o /tmp/test
+          G_DEBUG=fatal-warnings LANG=C.UTF-8 SCREENSHOTS=1 DESQLO_PRIVATE_XVFB=1 timeout 60 dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1100x24" bash -eu -c '
+            openbox --sm-disable &
+            for i in {1..60}; do
+              if xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"; then break; fi
+              sleep 0.1
+            done
+            xprop -root _NET_SUPPORTING_WM_CHECK | grep "window id"
+            timeout 20 /tmp/test agent
+            timeout 20 /tmp/test
+          '
       - uses: actions/upload-artifact@v4
         if: always()
         with:
