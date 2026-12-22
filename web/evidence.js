@@ -120,6 +120,42 @@ export function evidenceOutput(task) {
     hint("AI output is untrusted. Only an owner can act or verify recovery."));
 }
 
+// Only packet fields belong in this preview. The local key is a separate disclosure.
+export function reportSummary(report) {
+  const {ref,host,build,age_seconds,delay_seconds}=report;
+  const counts=["passed","failed","skipped"].map(kind=>({kind,value:report[kind]}));
+  return {ref,identity:host+" / "+build,timing:"Age "+age_seconds+" s · Delay "+delay_seconds+" s",
+    counts,total:counts.reduce((n,c)=>n+c.value,0)};
+}
+
+function reportCard(report) {
+  const {ref,identity,timing,counts,total}=reportSummary(report);
+  const ns="http://www.w3.org/2000/svg";
+  const chart=document.createElementNS(ns,"svg");
+  chart.setAttribute("viewBox","0 0 "+Math.max(total,1)+" 1");
+  chart.setAttribute("preserveAspectRatio","none");
+  chart.setAttribute("aria-hidden","true");
+  let x=0;
+  for(const {kind,value} of counts){
+    const bar=document.createElementNS(ns,"rect");
+    bar.setAttribute("class",kind);
+    bar.setAttribute("x",x);
+    bar.setAttribute("width",value);
+    bar.setAttribute("height",1);
+    chart.append(bar);
+    x+=value;
+  }
+  return h("li",{},h("div",{},h("strong",{},h("span",{},ref),identity),hint(timing)),
+    chart,h("div",{},counts.map(({kind,value})=>h("span",{class:kind},value+" "+kind))));
+}
+
+function sharedPacket(packet) {
+  return h("div",{class:"evidence-packet"},
+    h("ul",{"aria-label":"Shared reports"},packet.reports.map(reportCard)),
+    h("details",{},h("summary",{},"Inspect exact JSON · v"+packet.version),
+      h("pre",{tabIndex:0,"aria-label":"Exact shared evidence packet"},JSON.stringify(packet,null,2))));
+}
+
 function previewForm(preview,data,submit,cancel) {
   const {analysts,reviewers}=workersFor(data);
   const choose=(label,options,optional=false)=>h("select",{class:"select","aria-label":label},
@@ -153,8 +189,8 @@ function previewForm(preview,data,submit,cancel) {
       h("label",{class:"field"},"Evidence reviewer",reviewer)),
     cost,hint("Estimates cannot cap provider bills. Check which providers these workers use. Stopping prevents new steps but cannot recall shared data or charges."),
     h("b",{},"Shared packet · up to six reports"),
-    hint("Age is relative to the latest finish. Delay is time to receipt. Test selection, runner and fixture are unknown."),
-    h("pre",{class:"evidence-packet",tabIndex:0,"aria-label":"Exact shared evidence packet"},JSON.stringify(preview.packet,null,2)),
+    hint("H is host and B is build. Age is relative to the latest finish. Delay is time to receipt. Test selection, runner and fixture are unknown."),
+    sharedPacket(preview.packet),
     sources(preview),hint("The local report key stays here. Workers receive text only and cannot run checks or authorize recovery."),
     launch,h("button",{class:"btn btn-ghost",type:"button",onclick:cancel},"Discard preview"));
 }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {estimateReview,workersFor,finding,incidentSteps,reportLines,reviewStatus,reviewProgress} from "../../web/evidence.js";
+import {estimateReview,workersFor,finding,incidentSteps,reportLines,reviewStatus,reviewProgress,reportSummary} from "../../web/evidence.js";
 
 const reports=[{ref:"R1"},{ref:"R2"}];
 const key={device:"A",suite:"integration",opened:123};
@@ -76,4 +76,12 @@ test("timeline reports finished steps separately from the reviewer's actual deci
   const dissent={...task,status:"failed",result:JSON.stringify({...supported,verdict:"reject"})};
   assert.deepEqual(reviewProgress([{...analyst,status:"completed"},dissent]),{finished:2,total:2,label:"Rejected"});
   assert.equal(reviewProgress([task]).label,"No verified decision");
+});
+
+test("preview cards keep aliases, counts and exact relative seconds separate from local evidence",()=>{
+  const row={ref:"R1",host:"H1",build:"B1",passed:9,failed:1,skipped:3,age_seconds:0,
+    delay_seconds:151,device:"private-host",revision:"private-build"};
+  assert.deepEqual(reportSummary(row),{ref:"R1",identity:"H1 / B1",timing:"Age 0 s · Delay 151 s",
+    counts:[{kind:"passed",value:9},{kind:"failed",value:1},{kind:"skipped",value:3}],total:13});
+  assert.equal(reportSummary({...row,passed:0,failed:0,skipped:0}).total,0);
 });
