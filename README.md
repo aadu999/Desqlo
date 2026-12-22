@@ -218,9 +218,9 @@ Tagged releases on [GitHub Releases](https://github.com/aadu999/Desqlo/releases)
 
 ### Ubuntu app launcher
 
-The one-line installer creates **Desqlo Server** and **Desqlo Agent** in the app menu. Option 2 installs Agent alone. Use Ubuntu on Xorg for Ubuntu 22.04 x86-64. Ubuntu 24.04 also supports Wayland and ARM64.
+Option 1 of the one-line installer creates **Desqlo Server** with its built-in host. Option 2 installs **Desqlo Agent** alone. Use Ubuntu on Xorg for Ubuntu 22.04 x86-64. Ubuntu 24.04 also supports Wayland and ARM64.
 
-For an offline installation verify the release archive, extract it in an empty directory, and run `sh install.sh 1` for both apps, `2` for Agent only or `5` for an upgrade. Create the admin in **Account** and enroll with **Devices** and **Enroll**. The online installer automates those steps.
+For an offline installation verify the release archive, extract it in an empty directory, and run `sh install.sh 6` for Server with its built-in host, `1` for both apps, `2` for Agent only or `5` for an upgrade. For a new gateway create the admin in **Account**. Use **This computer** for local sharing. To add a remote Agent, create a pairing code in **Gateway** and enter it under **Enroll** on the other computer.
 
 ## Install on Raspberry Pi
 

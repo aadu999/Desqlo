@@ -135,7 +135,7 @@ choices(".options button", (button, index) => {
   one("figcaption a").href = "docs/#" + chapters[index];
 });
 const goals = [
-  "Install Server and Agent on this desktop. Choose 1, then local access. Let the installer enroll this computer.",
+  "Install Server with its built-in host on this desktop. Choose 1, then local access. Let the installer enroll this computer.",
   "Join my existing gateway with desktop Agent only. Choose 2. Use Agent → Enroll and let me supply the verified HTTPS origin and one-time code locally.",
   "Install a local headless Server and observer. Choose 3 and keep the foreground terminal open.",
   "Join my existing HTTPS gateway with a headless observer. Choose 4. Let me enter the one-time code locally. Keep the foreground terminal open.",
