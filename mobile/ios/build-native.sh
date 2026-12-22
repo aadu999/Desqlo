@@ -2,6 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ./bindings.sh
+# Match the SwiftUI deployment baseline for both Rust slices.
+export IPHONEOS_DEPLOYMENT_TARGET=16.0
 export CARGO_TARGET_DIR="$PWD/core/target"
 mkdir -p generated/headers
 cp generated/swift/DesqloCoreFFI.h generated/headers/
