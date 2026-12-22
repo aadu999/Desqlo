@@ -53,6 +53,23 @@ fn stop(p: &mut Child) {
         let _ = p.wait();
     }
 }
+// Some xdg-open handlers wait for the entire browser session. Reap on a
+// separate thread and only allow a short grace period for immediate errors.
+fn launch_browser(command: &mut Command) -> Result<&'static str> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .spawn()
+        .map_err(|_| "Could not open your browser. Check the default browser setting.")?;
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(child.wait());
+    });
+    match rx.recv_timeout(Duration::from_millis(25)) {
+        Ok(Ok(status)) if status.success() => Ok("Dashboard opened."),
+        Err(mpsc::RecvTimeoutError::Timeout) => Ok("Dashboard sent to your browser."),
+        _ => Err("Could not open your browser. Use the dashboard address above.".into()),
+    }
+}
 struct Process(Child);
 impl Drop for Process {
     fn drop(&mut self) {
@@ -655,20 +672,12 @@ impl Panel {
                 if self.server.is_none() {
                     return Err("Start this server first.".into());
                 }
-                let status = Command::new(if cfg!(target_os = "macos") {
+                let opener = if cfg!(target_os = "macos") {
                     "/usr/bin/open"
                 } else {
                     "xdg-open"
-                })
-                .arg(arg)
-                .status()
-                .map_err(|_| "Could not open your browser. Check the default browser setting.")?;
-                if !status.success() {
-                    return Err(
-                        "Could not open your browser. Use the dashboard address above.".into(),
-                    );
-                }
-                Ok("Dashboard opened.")
+                };
+                launch_browser(Command::new(opener).arg(arg))
             }
             _ => Err("Unknown command".into()),
         }
@@ -835,6 +844,20 @@ fn main() {
 mod tests {
     use super::*;
     use std::net::TcpStream;
+
+    #[test]
+    fn browser_lifetime_does_not_block_gateway_controls() {
+        let mut missing = Command::new("/dev/null/no-opener");
+        assert!(launch_browser(&mut missing).is_err());
+        let start = std::time::Instant::now();
+        let mut slow = Command::new("/bin/sleep");
+        slow.arg("2");
+        assert_eq!(
+            launch_browser(&mut slow).unwrap(),
+            "Dashboard sent to your browser."
+        );
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
 
     #[test]
     fn strict_cloudflare_identifiers() {
