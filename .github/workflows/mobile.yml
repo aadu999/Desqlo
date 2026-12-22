@@ -1,0 +1,101 @@
+name: Native mobile preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/mobile-native]
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - name: Test shared mobile client
+        run: cargo test --manifest-path mobile/core/Cargo.toml --locked
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Build JNI libraries and Android debug package
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'ndk;27.2.12479018'
+          cargo install cargo-ndk --locked
+          mobile/android/build-native.sh
+          gradle -p mobile/android --no-daemon :app:assembleDebug :app:testDebugUnitTest
+          apk=mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          for abi in arm64-v8a x86_64; do
+            unzip -t "$apk" "lib/$abi/libdesqlo_mobile.so" "lib/$abi/libjnidispatch.so"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desqlo-android-debug
+          path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Launch on a disposable Android emulator
+        timeout-minutes: 10
+        run: |
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" 'emulator' "$image"
+          echo no | "$sdk/avdmanager" create avd -n preview -k "$image"
+          sudo chown "$(id -u)" /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -avd preview -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          adb wait-for-device
+          until [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; do sleep 2; done
+          adb shell input keyevent 82
+          adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          adb shell am start -W -n io.desqlo.mobile/.MainActivity
+          sleep 4
+          adb exec-out screencap -p > android-launch.png
+          adb shell pidof io.desqlo.mobile
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-launch
+          path: android-launch.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  ios:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - name: Build unsigned iOS Simulator app
+        run: |
+          command -v xcodegen || brew install xcodegen
+          mobile/ios/build-native.sh
+          xcodebuild -project mobile/ios/Desqlo.xcodeproj -scheme Desqlo \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -configuration Debug -derivedDataPath "$RUNNER_TEMP/ios" \
+            ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
+          app="$RUNNER_TEMP/ios/Build/Products/Debug-iphonesimulator/Desqlo.app"
+          lipo -verify_arch x86_64 "$app/Desqlo"
+          ditto -c -k --keepParent "$app" Desqlo-Simulator.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desqlo-ios-simulator-intel
+          path: Desqlo-Simulator.zip
+          if-no-files-found: error
+          retention-days: 7
