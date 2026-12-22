@@ -297,7 +297,7 @@ impl Panel {
             tunnel: None,
             proxy: None,
             direct: None,
-            message: "Open the dashboard to view computers. Viewing needs only a browser.".into(),
+            message: "Start the server to open your dashboard in a browser.".into(),
         }
     }
     fn db(&self) -> PathBuf {
@@ -604,13 +604,11 @@ impl Panel {
             }
             1 => {
                 self.start()?;
-                Ok(
-                    "Server ready. Open the dashboard to view computers or choose This computer to share this screen.",
-                )
+                Ok("Ready. Open the dashboard to see your computers.")
             }
             2 => {
                 self.halt();
-                Ok("Server stopped. Enrollment saved.")
+                Ok("Server stopped. Your paired computers are saved.")
             }
             3 | 5 => {
                 self.share(a, b, action == 5)?;
@@ -657,16 +655,19 @@ impl Panel {
                 if self.server.is_none() {
                     return Err("Start this server first.".into());
                 }
-                Command::new(if cfg!(target_os = "macos") {
+                let status = Command::new(if cfg!(target_os = "macos") {
                     "/usr/bin/open"
                 } else {
                     "xdg-open"
                 })
                 .arg(arg)
-                .spawn()
-                .map_err(|e| e.to_string())?
-                .wait()
-                .ok();
+                .status()
+                .map_err(|_| "Could not open your browser. Check the default browser setting.")?;
+                if !status.success() {
+                    return Err(
+                        "Could not open your browser. Use the dashboard address above.".into(),
+                    );
+                }
                 Ok("Dashboard opened.")
             }
             _ => Err("Unknown command".into()),
@@ -903,6 +904,8 @@ mod tests {
         let marker = p.folder.join("ubuntu-pair");
         let args = ["Lab".to_owned(), String::new(), String::new()];
         let mut app = desktop::App::new(p, false);
+        assert!(app.act(8, &args).is_err());
+        assert!(app.panel.server.is_none());
         assert!(app.act(45, &args).is_err()); // stale marker, no config
         assert!(!cfg.exists());
         fs::remove_file(&marker).unwrap();

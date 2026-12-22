@@ -48,11 +48,11 @@ static int startPage(const char **names,const char *initial){
 static void layout(int agent,const char *host,const char *uuid,const char *port){
     page=-1;
     if(!agent){
-        tab("Gateway","Run a dashboard for your computers. To share this screen too, choose This computer.");
+        tab("Gateway","Manage your computers here. Sharing this screen is optional.");
         field(0,"Loopback port",port,0);
         row();button(1,"Start server");button(2,"Stop server");button(8,"Open dashboard");button(19,"Activity log");
-        section("Add another computer","Install Agent only on the computer you want to share. Enter its name below, then use the code in Agent → Enroll within five minutes.");
-        field(1,"Device name","",0);
+        section("Add another computer","Use the code in Agent → Enroll on the other computer within five minutes. Leave the name blank to generate one.");
+        field(1,"Name (optional)","",0);
         row();button(10,"Create pairing code");button(61,"Share this computer");
         tab("This computer","Start the dashboard and share this screen in one step. Only signed-in viewers can watch.");
         field(0,"First setup name","This computer",0);

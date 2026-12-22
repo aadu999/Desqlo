@@ -18,7 +18,7 @@ static int inProgress(const char *detail){
 }
 // Shared artwork in logical points, with the origin in the top left.
 static const char *heading(const char *section){
-    if(!strcmp(section,"Gateway")) return "Your gateway";
+    if(!strcmp(section,"Gateway")) return "Server dashboard";
     if(!strcmp(section,"Session")) return "Share this computer";
     if(!strcmp(section,"This computer")) return "Share this computer";
     if(!strcmp(section,"Cloudflare")) return "Cloudflare Tunnel";

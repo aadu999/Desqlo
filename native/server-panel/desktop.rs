@@ -5,6 +5,31 @@ use std::io::Read;
 fn valid_label(s: &str) -> bool {
     !s.trim().is_empty() && s.len() <= 80 && !s.chars().any(char::is_control)
 }
+// Generate a neutral label only after the private pairing action is confirmed.
+// Do not reuse the gateway's hostname or a label from a previous enrollment.
+fn remote_label(input: &str) -> Result<String> {
+    if input.is_empty() {
+        Ok(format!("Computer {}", HEXLOWER.encode(&random::<5>()?)))
+    } else if valid_label(input) {
+        Ok(input.to_owned())
+    } else {
+        Err("Enter a name of up to 80 bytes or clear the field.".into())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn optional_remote_label_is_private_and_preserves_validation() {
+    let label = remote_label("").unwrap();
+    assert!(valid_label(&label));
+    assert!(label.starts_with("Computer "));
+    assert_eq!(label.len(), "Computer ".len() + 10);
+    assert_eq!(remote_label("Test laptop").unwrap(), "Test laptop");
+    for invalid in [" ", "Lab\nOffice", &"x".repeat(81)] {
+        assert!(remote_label(invalid).is_err());
+    }
+}
+
 fn admin(p: &Panel, password: &str, confirm: &str) -> Result<()> {
     if password != confirm || password.chars().count() < 12 || password.contains(['\r', '\n', '\0'])
     {
@@ -479,9 +504,10 @@ impl App {
                     );
                 }
                 let _lock = p.owner("agent")?;
+                let name = remote_label(a)?;
                 self.qr = Some((
-                    token(p, a)?,
-                    "One-time enrollment code · valid for five minutes".into(),
+                    token(p, &name)?,
+                    format!("{name} · One-time code valid for five minutes"),
                     false,
                 ));
                 self.enrollment_lock = Some(_lock);
