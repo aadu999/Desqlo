@@ -1,0 +1,32 @@
+name: Ubuntu gateway verification
+on:
+  push:
+    branches: [codex/ubuntu-icons-060]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
+          sudo apt-get -o Acquire::Retries=4 update
+          sudo apt-get -o Acquire::Retries=4 install -y --no-install-recommends libgtk-3-dev at-spi2-core dbus-x11 xvfb xauth fonts-dejavu-core
+          (cd native/server-panel && rustc --edition=2021 build.rs -o /tmp/icon-build &&
+            CARGO_CFG_TARGET_OS=linux CARGO_CFG_TARGET_ARCH=x86_64 OUT_DIR=/tmp /tmp/icon-build)
+          cc -include /tmp/icons.h tests/native-gateway-gtk.c $(pkg-config --cflags --libs gtk+-3.0 x11) -o /tmp/test
+          G_DEBUG=fatal-warnings LANG=C.UTF-8 SCREENSHOTS=1 timeout 25 dbus-run-session -- xvfb-run -a /tmp/test agent
+          G_DEBUG=fatal-warnings LANG=C.UTF-8 SCREENSHOTS=1 timeout 25 dbus-run-session -- xvfb-run -a /tmp/test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-${{ matrix.os }}
+          path: '*.png'
+          if-no-files-found: error
