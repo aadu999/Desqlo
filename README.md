@@ -78,7 +78,7 @@ Two [repository skills](docs/parallel-engineering.md#operator-skills) guide setu
 
 Open **Test history → Investigate** on a failed or empty run to prepare an unassigned task. Review the summary before sharing. [Schedule AI work, review results and recover stalled claims](docs/model-workflows.md#scheduled-work-and-recovery).
 
-[Product comparison and pilot plan](docs/product-strategy.md) · [Assessment and engineering priorities](docs/yc-assessment.md) · [Plan and review work across computers](docs/agent-workspace.md#plan-and-review-across-computers)
+[Product comparison and pilot plan](docs/product-strategy.md) · [Assessment and engineering priorities](docs/yc-assessment.md) · [Delivery roadmap and acceptance criteria](docs/product-gap-plan.md) · [Plan and review work across computers](docs/agent-workspace.md#plan-and-review-across-computers)
 
 Switch between cards and a [compact fleet list](docs/command-center.md) on desktop or mobile. Inspect recent test results and jump from an alert to the affected host. [Set up JUnit reporting, unattended alerts and MCP rollout checks](docs/command-center.md). The optional reports are visible to the relay. Rollout checks are advisory.
 
