@@ -460,22 +460,23 @@ impl App {
                 Ok("Screen sharing stopped. The gateway and enrollment are unchanged.".into())
             }
             47 => fingerprint(&p.bin, &cfg),
-            1 | 3 | 5 => {
-                if n == 1 {
-                    let port = a
-                        .parse::<u16>()
-                        .ok()
-                        .filter(|v| *v >= 1024)
-                        .ok_or("Port must be 1024–65535.")?;
-                    if port != p.port
-                        && (p.server.is_some() || p.folder.join("ubuntu-pair").exists())
-                    {
-                        return Err("Keep the original paired port.".into());
-                    }
-                    p.port = port;
+            1 => {
+                let port = a
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|v| *v >= 1024)
+                    .ok_or("Port must be 1024–65535.")?;
+                if port != p.port && (p.server.is_some() || p.folder.join("ubuntu-pair").exists()) {
+                    return Err("Keep the original paired port.".into());
                 }
-                p.action(n, a, b).map(str::to_owned)
+                let previous = std::mem::replace(&mut p.port, port);
+                let result = p.action(n, a, b).map(str::to_owned);
+                if result.is_err() {
+                    p.port = previous;
+                }
+                result
             }
+            3 | 5 => p.action(n, a, b).map(str::to_owned),
             17 => {
                 let direct = p
                     .direct

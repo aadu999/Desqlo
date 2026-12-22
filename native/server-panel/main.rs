@@ -932,6 +932,21 @@ mod tests {
         assert!(app.act(45, &args).is_err()); // stale marker, no config
         assert!(!cfg.exists());
         fs::remove_file(&marker).unwrap();
+        // A rejected port edit must not leak into a later one-click share.
+        let previous = app.panel.port;
+        let mut occupied = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        if occupied.local_addr().unwrap().port() == previous {
+            occupied = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        }
+        let port = occupied.local_addr().unwrap().port();
+        let edit = [port.to_string(), String::new(), String::new()];
+        assert_eq!(
+            app.act(1, &edit).unwrap_err(),
+            "Gateway port is already in use."
+        );
+        assert_eq!(app.panel.port, previous);
+        assert!(app.panel.server.is_none());
+        drop(occupied);
         let other = app.panel.owner("agent").unwrap();
         assert!(app.act(45, &args).is_err());
         drop(other);
