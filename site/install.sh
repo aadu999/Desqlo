@@ -1,7 +1,7 @@
 #!/bin/sh
 # Keep all input on the terminal, even when the script arrives through curl.
 set -eu
-version=0.5.0
+version=0.6.0
 base=https://github.com/aadu999/Desqlo/releases/download/v$version
 fail(){ echo "$*" >&2; exit 1; }
 platform(){
@@ -151,13 +151,13 @@ bootstrap(){
     state=$HOME/.local/share/desqlo/quickstart
     case "$target" in
 # BEGIN DIGESTS
-      linux-aarch64-rpi-arm64) checksum=e2a760153bd47e1ec0bdeea70f9e43be834b78555837a493243847d3b0649c7a ;;
-      linux-armv7-rpi-armv7) checksum=f25b4d2a8fe3eb0bd47dff189f4854bbbcb0c296323631932b2524dfc9c78e11 ;;
-      linux-x86_64-ubuntu-22.04) checksum=e1ad53e98439b2a60148d051239f7828aa2101aae7501210c43366d88ccf0921 ;;
-      linux-aarch64-ubuntu-24.04-arm) checksum=184150d4117121b7a3b9d4744e68b80b78a2dabf050259e7e6dc52a7ce52a2d5 ;;
-      linux-x86_64-ubuntu-24.04) checksum=a268f5b0611849c3ca366a7f8a884f97cba7bacbbed7255c9bcfe57d8eb785a7 ;;
-      macos-aarch64-apple-darwin) checksum=3ec2ffb1de609ba8dbd81328be8e4ce8b0d98b17f4909fda30462b237da43288 ;;
-      macos-x86_64-apple-darwin) checksum=67b80d41f9503f407b6d2e193f69c5d37e8f1be8c1311f281ecf24f6e095968a ;;
+      linux-aarch64-rpi-arm64) checksum=b5e2d3be801be1faae371249e32a467a2d422f0af2495835bd399dfebf8a72a3 ;;
+      linux-armv7-rpi-armv7) checksum=41a5b851f3f734a93fe7df0cccd6b45726d7731d100fdf8ef00d14a0fe952c87 ;;
+      linux-x86_64-ubuntu-22.04) checksum=2f49d01eb6212f9e03cc4b114347f74f06a93a83b407d8d32960a1fc6b6267f0 ;;
+      linux-aarch64-ubuntu-24.04-arm) checksum=5f29cb5a2ca176d38264576e17b81afb244fb1731bb772c8fd0da02243e4b7ee ;;
+      linux-x86_64-ubuntu-24.04) checksum=2ec1c42d764b03457ceb821e6244b8e5b6f0646f0d8fbb7287aeda8293cabd70 ;;
+      macos-aarch64-apple-darwin) checksum=22103e78e2e85096f6f54ea2d1c699639300703cfd972bd5f9e5faf51801e566 ;;
+      macos-x86_64-apple-darwin) checksum=34510c0c9c7f1fc508343b10410aceeff30f566b240d97bdc1b03129296da253 ;;
 # END DIGESTS
       *) fail "Missing release digest." ;;
     esac
