@@ -30,7 +30,9 @@ static void toggle_style(GtkWidget *widget,const char *name,gboolean enabled){
 // Minimal desktops can resolve symbolic names to the same missing-image tile.
 // Keep themed icons where available, otherwise draw a small monochrome mark.
 static void set_icon(GtkWidget *image,const char *name){
-    GtkIconInfo *info=gtk_icon_theme_lookup_icon(gtk_icon_theme_get_default(),name,17,GTK_ICON_LOOKUP_FORCE_SYMBOLIC);
+    if(g_strcmp0(g_object_get_data(G_OBJECT(image),"desqlo-icon"),name)==0)return;
+    g_object_set_data_full(G_OBJECT(image),"desqlo-icon",g_strdup(name),g_free);
+    GtkIconInfo *info=gtk_icon_theme_lookup_icon(gtk_icon_theme_get_default(),name,17,0);
     gboolean symbolic=info && gtk_icon_info_is_symbolic(info);
     if(info)g_object_unref(info);
     if(symbolic){
@@ -38,8 +40,7 @@ static void set_icon(GtkWidget *image,const char *name){
         gtk_image_set_pixel_size(GTK_IMAGE(image),17);
         return;
     }
-    cairo_surface_t *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,36,36);
-    cairo_surface_set_device_scale(surface,2,2);
+    cairo_surface_t *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,18,18);
     cairo_t *c=cairo_create(surface);
     cairo_set_source_rgb(c,0.62,0.80,0.88);
     cairo_set_line_width(c,1.6);
@@ -81,9 +82,14 @@ static void set_icon(GtkWidget *image,const char *name){
         cairo_arc(c,9,9,7,0,2*G_PI);cairo_move_to(c,9,6);cairo_line_to(c,9,9);cairo_move_to(c,9,12);cairo_line_to(c,9,12);
     }else cairo_arc(c,9,9,6,0,2*G_PI);
     cairo_stroke(c);
-    gtk_image_set_from_surface(GTK_IMAGE(image),surface);
     cairo_destroy(c);
+    // Give GtkImage its own pixels rather than retaining a shared Cairo surface.
+    GdkPixbuf *pixels=gdk_pixbuf_get_from_surface(surface,0,0,18,18);
     cairo_surface_destroy(surface);
+    if(pixels){
+        gtk_image_set_from_pixbuf(GTK_IMAGE(image),pixels);
+        g_object_unref(pixels);
+    }else gtk_image_clear(GTK_IMAGE(image));
 }
 static GtkWidget *icon(const char *name){
     GtkWidget *image=gtk_image_new();
