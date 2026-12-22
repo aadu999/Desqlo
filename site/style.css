@@ -183,3 +183,30 @@ footer{font-size:13px}
 .plan li[data-state=Running] span{color:#a1d6ff;background:#163148}
 .plan li[data-state=Done] span{color:var(--mint);background:#113833}
 @media(max-width:540px){.player{width:96%}.readout{min-height:72px}.console{min-height:112px}.plan li{min-height:104px}.plan li div{flex:1}.plan li span{width:72px;text-align:center}}
+
+/* Aether evidence review, illustrated with the loopback test fixture. */
+.inquiry{display:grid;grid-template-columns:1fr 1.1fr;align-items:center;gap:6%}
+.inquiry-copy p{color:#bed0db;margin:20px 0;max-width:47ch;font-size:clamp(16px,1.25vw,19px)}
+.inquiry-copy small{display:block;max-width:45ch;color:var(--muted);margin-top:16px}
+.case-study{padding:clamp(18px,3vw,42px);border-radius:24px;border:1px solid #304752;background:radial-gradient(ellipse at bottom,#133438,transparent 72%),radial-gradient(#8cdff111 1px,transparent 1px) 0 0/14px 14px,#0d171f;box-shadow:0 22px 55px #02080e66}
+.case-title,.case-run{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.case-title{font-weight:650;margin-bottom:24px;flex-wrap:wrap}
+.case-title span{font:12px var(--mono);color:#ffd399;padding:6px 10px;border:1px solid #604934;background:#30271e;border-radius:20px}
+.case-run{color:#c2d4df;font:13px/2.1 var(--mono)}
+.case-run strong{min-width:18ch;text-align:right;font-weight:400}
+.case-run span{flex:1;background:repeating-linear-gradient(to right,var(--mint) 0 calc(10% - 3px),transparent calc(10% - 3px) 10%);height:12px}
+.case-title+.case-run span{background:linear-gradient(to right,transparent 90%,#ff8b78 90% calc(100% - 3px),transparent calc(100% - 3px)),repeating-linear-gradient(to right,var(--mint) 0 calc(10% - 3px),transparent calc(10% - 3px) 10%)}
+.case-title+.case-run strong{color:#ffaf9f}
+.case-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:24px}
+.case-pair div,.case-verdict{background:#13232f;border:1px solid #2b4558;border-radius:14px;padding:16px;color:#d4e2ea;font-size:15px;line-height:1.45}
+.case-study b{display:block;color:#a2d4ff;font-size:14px;margin-bottom:6px}
+.case-study svg{display:block;color:#4aa697}
+.case-verdict{background:#10302c;border-color:#347669}
+.case-verdict b{color:var(--mint)}
+@media(max-width:900px){.inquiry{grid-template-columns:1fr;gap:32px}.inquiry-copy p{max-width:65ch}}
+@media(max-width:540px){
+  .case-run{display:grid;grid-template-columns:auto 1fr;gap:2px 6px;font-size:12px;margin-bottom:10px}
+  .case-run span{grid-column:1/-1;grid-row:2}
+  .case-pair{gap:8px}
+  .case-pair div{padding:10px;font-size:14px}
+}

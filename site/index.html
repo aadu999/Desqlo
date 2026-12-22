@@ -72,6 +72,29 @@
 <div class="player" hidden><button type="button">Pause</button><progress max="100" value="0" aria-label="Example plan playback"></progress><button type="button">Replay</button></div>
 <a href="docs/#configure">Configure tools on a host ↗</a></div>
 </section>
+<section class="wrap block inquiry" id="evidence" aria-labelledby="evidence-title">
+<div class="inquiry-copy">
+<div class="tag">Aether · Developer preview</div>
+<h2 id="evidence-title">A test failed.<br><em>What changed?</em></h2>
+<p>Compare a failing run with a passing one. Preview exactly what you’ll send, then ask analysts to look for clues in the build and the machine.</p>
+<p>A separate reviewer checks their reasoning. You choose the next test. Only a matching passing report can confirm recovery.</p>
+<a href="docs/#evidence-review">Walk through an evidence review →</a>
+<small>Requires a development build and configured workers. Unavailable in v0.5.0.</small>
+</div>
+<div class="case-study" role="group" aria-label="Example review of two test reports">
+<div class="case-title">Example review <span>Incident open</span></div>
+<div class="case-run"><samp>H1 / B1</samp><span aria-hidden="true"></span><strong>9 passed · 1 failed</strong></div>
+<div class="case-run"><samp>H2 / B2</samp><span aria-hidden="true"></span><strong>10 passed</strong></div>
+<div class="case-pair">
+<div><b>Revision analyst</b>Could the build explain the failure?</div>
+<div><b>Host analyst</b>Could the test setup differ?</div>
+</div>
+<svg width="100%" height="42" viewBox="0 0 400 42" preserveAspectRatio="none" fill="none" aria-hidden="true">
+<path d="M98 0 V11 Q98 21 110 21 H190 Q200 21 200 31 V42 M302 0 V11 Q302 21 290 21 H210 Q200 21 200 31 V42" stroke="currentColor" stroke-width="2"/>
+</svg>
+<div class="case-verdict"><b>Evidence reviewer · Next check</b>Run build B1 on machine H2. Compare with H1 before changing the test setup.</div>
+</div>
+</section>
 <section class="wrap block trust"><div class="tag">Access &amp; control</div><h2>You decide who can act.</h2>
 <div class="columns">
 <article><h3>Host your own gateway</h3><p>Open your dashboard in a browser. Connect through your own HTTPS gateway or a tunnel. The Anywhere preview uses your own Desqlo relay without home port forwarding. Keep the hostname stable for browser pairing.</p><a href="docs/#remote">Networking options →</a></article>

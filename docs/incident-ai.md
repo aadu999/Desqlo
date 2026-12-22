@@ -28,3 +28,16 @@ The full report key, original revisions, absolute timestamps, device IDs and exa
 ### When work stops
 
 Use **Stop AI review** to cancel unfinished claims. A call already sent to a provider may still be billed. Late results are refused. There is no automatic backup, substitution or retry. The gateway checks estimates at launch and enforces the shared budget at claim time. Other jobs can consume the remaining budget and delay queued work. Stop a waiting mission that should no longer run. If the policy, evidence, workers or provider are unavailable, keep using the manual check.
+
+## Reproduce the review on loopback
+
+From a development checkout with the [browser test prerequisites](../tests/e2e/run.sh), run the focused integration test with an unused local port and cached dependencies.
+
+```sh
+CARGO_NET_OFFLINE=true npm_config_offline=true DESQLO_E2E_PORT=18449 \
+  tests/e2e/run.sh incident-stack.spec.mjs -g 'Aether analysts'
+```
+
+The [example on the landing page](../site/index.html#evidence) follows the [test fixture](../tests/e2e/evidence-mission.mjs). H1 on B1 has nine passes and one failure. H2 on B2 has ten passes. Both host and build changed, so these observations alone cannot identify the cause. The scripted reviewer recommends comparing H2 on B1 with H1 before changing the fixture.
+
+The test uses temporary credentials, observer processes and three workers talking to a scripted loopback endpoint. It checks the packet, analyst isolation, reviewer ordering and retained results after leaving the page. It also exercises rejection, provider failure, cancellation and budget limits. This demonstrates orchestration with fixed answers. Model quality, provider independence and real hardware recovery require separate evaluation.

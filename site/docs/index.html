@@ -141,6 +141,15 @@ export DESQLO_AGENT_ALLOW=codex,claude,opencode,antigravity
 export DESQLO_DISCOVER_AGENTS=encrypted
 "$AGENT" run</code></pre>
 <p>Use <code>DESQLO_AGENT_BIN_DIRS</code> for several colon-separated trusted directories. Include only intended tools. A project folder sets the starting location, not a security boundary. The provider may receive prompts and project contents. Retain normal CLI trust prompts and command approvals.</p></details>
+<h3 id="evidence-review">Review a failed test with Aether</h3>
+<p><b>Developer preview.</b> These steps require the same development checkout for the gateway, web interface and model workers. The v0.5.0 installer does not include them. Ask the gateway owner to configure at least one analyst and a separate reviewer with individual credentials and a spending limit.</p>
+<ol>
+<li>On a failed suite, choose <b>Track recovery</b>. Start with <b>Next check</b>. You can continue manually without sharing any evidence.</li>
+<li>Choose <b>Preview AI review</b>. Compare the local report key with the shared packet. H means host and B means build. Providers see aliases, counts and relative times. Distinctive details could still identify a run.</li>
+<li>Check the workers and estimated charges. Select <b>Share and start review</b> only if you approve the recipients and data. Analysts work separately. The reviewer receives their findings and the same packet. Different worker accounts can use the same underlying model.</li>
+<li>Reopen the incident to read retained findings. <b>Stop AI review</b> cancels unfinished work. Calls already sent may still incur charges.</li>
+<li>Compare the recommendation with your reports. Even a <b>Supported</b> result leaves the incident open. Record your action, rerun the suite through your own pipeline and choose <b>Check latest run</b> to look for a matching pass.</li>
+</ol>
 <h3 id="allocation">Split work across computers</h3>
 <p><b>Included in Desqlo 0.5.0.</b> Open <b>Task manager</b> and unlock a primary computer. Use <b>Add computer</b> to unlock another verified device with its own MFA. For a single computer, choose separate idle tools such as Codex and Claude Code. A detected tool must also be enabled in that computer’s project settings.</p>
 <ol><li>Write one instruction per line and select <b>Split and assign</b>. Use up to 12 parts. Give each writer a separate project folder or worktree when edits could overlap.</li><li>Select a distinct idle tool on the intended machine for each part. Choose <b>Review assignments</b> and check the project, destination and text before sending.</li><li>Wait for each computer to confirm its start. Use <b>Open terminal</b> to answer prompts. Disconnecting clears the session plan. Confirmed jobs stay on their assigned computers.</li></ol>
