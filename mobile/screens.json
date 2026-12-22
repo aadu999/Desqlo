@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "platforms": ["SwiftUI", "Compose"],
+  "testCases": {
+    "widthsInPointsOrDp": [340, 390, 820],
+    "fontScales": [1, 1.4, 2],
+    "appearance": ["light", "dark"],
+    "input": ["touch", "keyboard", "screen reader"]
+  },
+  "screens": [
+    {
+      "id": "sign-in",
+      "goal": "Choose an offline demo or connect to a trusted HTTPS gateway.",
+      "P0": ["owner session warning", "masked password"],
+      "P1": ["gateway", "username", "submit", "offline demo"],
+      "checks": ["Reject invalid origins before login", "Prevent duplicate login", "Reach actions with keyboard visible", "No network in demo"]
+    },
+    {
+      "id": "inventory",
+      "goal": "Find a computer and understand its availability.",
+      "P0": ["sample data indication in demo", "quarantine overrides online", "leave session"],
+      "P1": ["search", "status filter", "device rows", "refresh when connected"],
+      "checks": ["Availability has a text label", "Clear empty search", "Late responses cannot restore a discarded session"]
+    },
+    {
+      "id": "device",
+      "goal": "Inspect a device and choose whether to continue in a browser.",
+      "P0": ["identity", "availability", "back"],
+      "P1": ["hostname", "system", "reported capabilities"],
+      "P2": ["separate browser session disclosure"],
+      "checks": ["No secret in handoff URL", "Long identifiers remain readable", "No browser action in demo"]
+    }
+  ]
+}

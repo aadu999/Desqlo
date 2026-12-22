@@ -1,6 +1,12 @@
 # Desqlo mobile preview
 
-Experimental inventory clients for iOS 16+ and Android 8+. Both use the same Rust client through UniFFI. The independent Cargo workspace keeps mobile code out of the production server and agent builds.
+SwiftUI for iOS 16+ and Jetpack Compose for Android 8+. Both use the same Rust client through UniFFI. The independent Cargo workspace keeps mobile code out of the production server and agent builds.
+
+## Try it offline
+
+Tap **Explore offline demo** to use sample computers without a gateway or password. Search by name, hostname or operating system. Filter by availability and open a device to see its identity and reported capabilities. A quarantined device is always shown separately, even if the host reported it online. Exit the demo to return to sign-in.
+
+## Connect a test gateway
 
 Use a synthetic owner account on a test deployment. Enter a trusted HTTPS origin such as `https://desk.example.com` or `https://desk.example.com:9443`. Sign in with a username and password. Refresh to see the latest online, offline and quarantined machines. A refresh failure clears the list and requires signing in again.
 
@@ -11,6 +17,8 @@ Use a synthetic owner account on a test deployment. Enter a trusted HTTPS origin
 | Home PC or personal server | LAN or VPN reachability and a matching trusted certificate. A reachable HTTPS tunnel also works if it passes the API through without redirects. |
 
 The client uses Rustls with WebPKI roots. Use a public CA certificate for a domain you control, including with split DNS. Installing a private root on the phone alone will not enable it here. There is no certificate bypass, browser login redirect flow, automatic network traversal or gateway discovery.
+
+The dashboard action opens the gateway in your default browser. The browser uses its own session and may ask you to sign in, pair or unlock. The app does not transfer its session, password, or device information in the link. The offline demo has no dashboard handoff.
 
 ## Security boundary
 
@@ -45,15 +53,23 @@ Open `mobile/android` in Android Studio to run on ARM64 hardware or an x86_64 em
 
 ## iOS
 
-On an Apple Silicon Mac with Xcode and XcodeGen installed, run
+On a Mac with Xcode and XcodeGen installed, run
 
 ```sh
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+sim=aarch64-apple-ios-sim
+if [ "$(uname -m)" = x86_64 ]; then sim=x86_64-apple-ios; fi
+rustup target add aarch64-apple-ios "$sim"
 mobile/ios/build-native.sh
 open mobile/ios/Desqlo.xcodeproj
 ```
 
-Select an ARM64 simulator. For physical hardware configure a development team and a unique bundle identifier in the generated project. Regenerate after changes to the SDK or project spec.
+Select a simulator matching the Mac CPU. Use the launch argument `--demo` to start with the offline sample list. For physical hardware configure a development team and a unique bundle identifier in the generated project. Regenerate after changes to the SDK or project spec.
+
+## Test builds and screen checks
+
+The [mobile workflow](../.github/workflows/mobile.yml) produces an Android debug APK and an unsigned Intel iOS Simulator application. Neither artifact is a store release. The simulator application cannot be installed directly on an iPhone. For repeatable review use the [screen contracts](screens.json) and a clean test profile.
+
+On a small phone the main decision is which computer to inspect. A searchable list keeps more names visible than a grid of status cards. Device details get their own view so long IDs can wrap. Use the larger display for additional context where space permits. If text scales up, keep warnings and actions readable and allow vertical scrolling. Confirm with VoiceOver and TalkBack before distributing to end users.
 
 ## Parallel follow-up work
 
