@@ -91,7 +91,7 @@ jobs:
             -configuration Debug -derivedDataPath "$RUNNER_TEMP/ios" \
             ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
           app="$RUNNER_TEMP/ios/Build/Products/Debug-iphonesimulator/Desqlo.app"
-          lipo -verify_arch x86_64 "$app/Desqlo"
+          lipo "$app/Desqlo" -verify_arch x86_64
           ditto -c -k --keepParent "$app" Desqlo-Simulator.zip
       - uses: actions/upload-artifact@v4
         with:
