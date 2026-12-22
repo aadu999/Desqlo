@@ -104,7 +104,10 @@ impl MobileClient {
     }
 
     pub fn sign_in(&self, username: String, password: String) -> Result<(), ClientError> {
-        let mut cookie = self.cookie.lock().map_err(|_| ClientError::InvalidResponse)?;
+        let mut cookie = self
+            .cookie
+            .lock()
+            .map_err(|_| ClientError::InvalidResponse)?;
         if cookie.is_some() {
             return Err(ClientError::InvalidResponse);
         }
@@ -126,7 +129,10 @@ impl MobileClient {
     }
 
     pub fn devices(&self) -> Result<Vec<Device>, ClientError> {
-        let mut cookie = self.cookie.lock().map_err(|_| ClientError::InvalidResponse)?;
+        let mut cookie = self
+            .cookie
+            .lock()
+            .map_err(|_| ClientError::InvalidResponse)?;
         let mut response = self
             .http
             .get(format!("{}/api/devices", self.origin))
