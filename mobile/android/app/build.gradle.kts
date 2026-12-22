@@ -7,6 +7,10 @@ plugins {
 android {
     namespace = "io.desqlo.mobile"
     compileSdk = 35
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
     defaultConfig {
         applicationId = "io.desqlo.mobile"
         minSdk = 26
@@ -19,6 +23,12 @@ android {
     sourceSets["main"].apply {
         java.srcDir("../../generated/kotlin")
         jniLibs.srcDir("../../generated/jni")
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 
