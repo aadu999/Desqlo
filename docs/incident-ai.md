@@ -6,7 +6,7 @@ An incident starts with the deterministic **Next check**. Use it directly when t
 
 1. Open **Track recovery** on an active failed suite. For repeat openings within 30 days, choose **Review recurrence** instead. Read the opening failure and **Why this check?** when a comparison is available. Choose **Preview AI review**. No worker receives data at this point.
 2. Start with **Revision analyst** and **Evidence reviewer**. Add a **Host analyst** only when a bench difference is also plausible. Confirm that the selected names belong to approved providers. There are two claims for one analyst or three for two. Check the estimated charges and today's remaining UTC allowance.
-3. Compare the **Shared packet** with the **Local report key**. R1 is the opening failure. Additional R numbers identify up to five other same-suite reports, including a peer when available. H and B labels stand for machines and builds within this one packet. Age is seconds before the newest included finish, and delay is seconds between finish and receipt. The sample can omit older or conflicting runs. Counts alone cannot establish identical test selection, runner or fixture.
+3. Read the report cards in **Shared packet** and compare their aliases with the **Local report key**. Expand **Inspect exact JSON** to read the packet before confirming. R1 is the opening failure. Additional R numbers identify up to five other same-suite reports, including a peer when available. H and B labels stand for machines and builds within this one packet. Age is seconds before the newest included finish, and delay is seconds between finish and receipt. The sample can omit older or conflicting runs. Counts alone cannot establish identical test selection, runner or fixture.
 4. Choose **Share and start review** only if you approve the entire packet and recipients. Otherwise discard the preview and continue manually. If evidence changed, refresh and preview again. After an uncertain network response, check the incident or Tasks before submitting again.
 5. Follow **Aether · AI evidence review** or open the named task in **Tasks**. The timeline shows the assigned workers, their status and how many steps have finished. A finished step may have failed or been stopped. **Analyzing reports** means an analyst is running. If you selected two analysts, they get the same packet without each other’s responses. **Reviewing findings** means the reviewer is checking the packet and completed findings. A failed analyst blocks review.
 6. Compare each claim with the local reports, especially contrary results. **Supported** means the reviewer recommends a next check. **Insufficient evidence** and **Rejected** leave the suggestion unapproved. A result can still be wrong even with valid citations. An unsupported or malformed result cannot verify recovery.
@@ -19,6 +19,23 @@ Closing the browser leaves the mission on the gateway. After reconnecting, open 
 If the gateway restarts with the same database after both analysts finish but before the reviewer takes the task, the pending review can continue once the configured workers poll again. **Waiting for workers** may appear between steps. Check **Tasks** and worker availability before launching another review. If you see **Needs attention** or **Review blocked**, inspect the affected step and continue manually if needed.
 
 The restart test checks that the mission and task IDs persist, that the reviewer gets the original findings, and that the estimated analyst charges do not repeat. It does not cover a provider call interrupted in flight, lost databases, expired records or a guarantee about actual provider charges.
+
+## Get the optional worker tools
+
+The published v0.5.0 archives lack these tools. For now, use the matching development checkout. The curl installer and Debian `.deb` packages do not install the worker scripts. A future Mac or Linux `.tar.gz` built with the [worker staging step](../packaging/native/stage-workers.sh) will include them under `./scripts/`. No worker starts automatically.
+
+On a trusted controller with Python 3.10 or newer, verify the archive against the release checksum and match its version to the gateway. Replace the example path below. Use a new private directory for each version and worker identity.
+
+```sh
+archive=/absolute/path/to/desqlo-release.tar.gz
+umask 077
+controller=$(mktemp -d "$HOME/desqlo-worker.XXXXXXXX") &&
+  tar -xzf "$archive" -C "$controller" ./scripts &&
+  cd "$controller" &&
+  python3 -B scripts/model_worker.py --help
+```
+
+Keep `scripts/model_worker.py`, `scripts/delegate.py` and `scripts/README.md` together. The help command runs offline without credentials or pip dependencies. Read the [worker guide](../packaging/native/worker-guide.md) before provisioning credentials. Store credentials separately from the extracted files.
 
 ## Administrator setup
 
