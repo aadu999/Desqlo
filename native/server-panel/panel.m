@@ -13,6 +13,10 @@ static NSTextField *noticeTitle;
 static NSProgressIndicator *spinner;
 static NSView *signalDot;
 static BOOL isAgent,compact;
+static NSTextField *gatewayTitle,*gatewayNote,*gatewayAddress;
+static NSButton *startServer,*stopServer,*openDashboard,*showLog,*editPort,*shareHere;
+static BOOL editingPort,running;
+static NSString *savedPort;
 static int used[9];
 static NSView *pages[9];
 static NSButton *nav[9];
@@ -83,6 +87,77 @@ static ClassicButton *make(NSString *s,SEL action,int tag){
     b.font=[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
     return b;
 }
+// The action tags and fields still come from the shared form. Only the
+// gateway gets a task-oriented layout instead of the generic field grid.
+static void gatewayState(void){
+    startServer.hidden=running;
+    stopServer.hidden=openDashboard.hidden=!running;
+    editPort.hidden=running;
+    editPort.title=editingPort?@"Cancel edit":@"Edit port";
+    entries[0][0].superview.hidden=!editingPort;
+    gatewayAddress.hidden=editingPort;
+    gatewayAddress.stringValue=url.stringValue;
+    [shareHere setFrameOrigin:NSMakePoint(running?343:197,NSMinY(startServer.frame))];
+    [gatewayAddress setFrameSize:NSMakeSize(running?664:520,28)];
+    [window recalculateKeyViewLoop];
+}
+static void card(NSView *parent,NSRect rect){
+    NSView *surface=[[NSView alloc]initWithFrame:rect];
+    surface.wantsLayer=YES;
+    surface.layer.backgroundColor=rgb(0x141f30).CGColor;
+    surface.layer.cornerRadius=16;
+    surface.layer.borderWidth=1;
+    surface.layer.borderColor=rgb(0x27374b).CGColor;
+    [parent addSubview:surface positioned:NSWindowBelow relativeTo:nil];
+}
+static void gatewayLayout(int height){
+    NSView *view=pages[0];
+    int y=compact?145:158, total=compact?306:344, pad=compact?14:20;
+    view.frame=NSMakeRect(245,height-y-total,705,total);
+    int first=compact?130:144, second=total-first-pad;
+    card(view,NSMakeRect(0,total-first,705,first));
+    card(view,NSMakeRect(0,0,705,second));
+    gatewayAddress=label(@"",16,YES);
+    gatewayAddress.textColor=rgb(MINT);gatewayAddress.selectable=YES;
+    gatewayAddress.lineBreakMode=NSLineBreakByTruncatingMiddle;
+    gatewayAddress.frame=NSMakeRect(20,total-pad-32,658,28);
+    [view addSubview:gatewayAddress];
+    NSView *port=entries[0][0].superview;
+    port.frame=NSMakeRect(20,total-pad-38,150,38);
+    entries[0][0].frame=NSMakeRect(11,8,128,20);
+    savedPort=entries[0][0].stringValue;
+    int actions=total-first+pad;
+    startServer.frame=openDashboard.frame=NSMakeRect(20,actions,165,40);
+    stopServer.frame=NSMakeRect(195,actions,136,40);
+    editPort=make(@"Edit port",@selector(togglePort:),0);
+    editPort.frame=NSMakeRect(565,total-pad-38,120,38);[view addSubview:editPort];
+    gatewayTitle.frame=NSMakeRect(20,second-pad-24,654,24);
+    gatewayNote.frame=NSMakeRect(20,second-pad-73,664,42);
+    gatewayNote.preferredMaxLayoutWidth=664;
+    entries[0][1].superview.frame=NSMakeRect(20,pad,451,38);
+    entries[0][1].frame=NSMakeRect(11,8,429,20);
+    for(NSButton *b in view.subviews)if([b isKindOfClass:NSButton.class]){
+        if(b.tag==10)b.frame=NSMakeRect(483,pad,202,38);
+        if(b.tag==61){shareHere=b;b.frame=NSMakeRect(343,actions,208,40);}
+    }
+    [window.contentView addSubview:showLog];
+    showLog.frame=NSMakeRect(830,NSMinY(view.frame)-48,120,34);
+    gatewayState();
+}
+static void positionNotice(void){
+    if(!notice)return;
+    BOOL gateway=!isAgent && selected==0;
+    CGFloat y=gateway?NSMinY(pages[0].frame)-41:
+        NSHeight(window.contentView.bounds)-(compact?225:238)-used[selected];
+    CGFloat available=y-(compact?17:32);
+    if(gateway)available-=6;
+    CGFloat lines=ceil([output.string boundingRectWithSize:NSMakeSize(646,CGFLOAT_MAX)
+        options:NSStringDrawingUsesLineFragmentOrigin attributes:@{NSFontAttributeName:output.font}].size.height);
+    CGFloat h=MIN(available,MAX(46,lines+26));
+    notice.frame=NSMakeRect(245,y-h-(gateway?15:9),705,h);
+    noticeTitle.frame=NSMakeRect(247,y,550,19);
+    spinner.frame=NSMakeRect(gateway?800:930,y,16,16);
+}
 static void selectPage(int index){
     selected=index;
     for(int i=0;i<=page;i++){
@@ -91,13 +166,9 @@ static void selectPage(int index){
         nav[i].needsDisplay=YES;
     }
     headline.stringValue=@(heading(names[index]));summary.stringValue=@(hints[index]);
-    if(notice){
-        CGFloat h=NSHeight(window.contentView.bounds)-(compact?242:270)-used[index];
-        CGFloat y=h+(compact?17:32);
-        notice.frame=NSMakeRect(245,compact?12:23,705,h);
-        noticeTitle.frame=NSMakeRect(247,y,670,19);
-        spinner.frame=NSMakeRect(930,y,16,16);
-    }
+    BOOL gateway=!isAgent && selected==0;
+    url.hidden=gateway;showLog.hidden=!gateway;
+    positionNotice();
     [window recalculateKeyViewLoop];
 }
 static void tab(const char *title,const char *hint){
@@ -131,8 +202,10 @@ static void section(const char *heading,const char *note){
     top-=42;
     NSTextField *l=label(@(heading),19,YES);l.textColor=rgb(TEXT);
     l.frame=NSMakeRect(0,top,700,26);[pages[page] addSubview:l];
+    if(!isAgent && page==0)gatewayTitle=l;
     top-=49;used[page]=329-top;
     l=label(@(note),14,NO);l.textColor=rgb(SUB);
+    if(!isAgent && page==0)gatewayNote=l;
     l.frame=NSMakeRect(0,top,610,44);[pages[page] addSubview:l];
 }
 static void bindfield(int i,const char *title,NSControl *field,int browse){
@@ -142,6 +215,11 @@ static void bindfield(int i,const char *title,NSControl *field,int browse){
     [field setAccessibilityLabel:@(title)];
     int width=browse?427:529;
     if([field isKindOfClass:NSTextField.class]){
+        if(!isAgent && page==0){
+            l.hidden=YES;
+            ((NSTextField *)field).placeholderAttributedString=[[NSAttributedString alloc]
+                initWithString:@(title) attributes:@{NSForegroundColorAttributeName:rgb(SUB)}];
+        }
         NSView *surface=[[NSView alloc]initWithFrame:NSMakeRect(176,top,width,38)];
         surface.wantsLayer=YES;surface.layer.backgroundColor=rgb(FIELD).CGColor;surface.layer.cornerRadius=9;surface.layer.borderWidth=1;surface.layer.borderColor=rgb(0x2b3a50).CGColor;
         NSTextField *e=(NSTextField*)field;e.bordered=NO;e.drawsBackground=NO;
@@ -164,9 +242,22 @@ static void choice(int i,const char *title,const char *values){
 }
 static void button(int n,const char *title){
     ClassicButton *b=make(@(title),@selector(click:),n);b.accent=primary(n)||(isAgent&&n==25);addButton(b);
+    if(!isAgent && page==0)switch(n){
+        case 1:startServer=b;break;
+        case 2:stopServer=b;break;
+        case 8:openDashboard=b;b.accent=YES;break;
+        case 19:showLog=b;break;
+    }
 }
 static int current(void){return selected;}
 @implementation Controller
+- (void)togglePort:(NSButton *)sender{
+    if(busy || running)return;
+    editingPort=!editingPort;
+    if(!editingPort)entries[0][0].stringValue=savedPort;
+    gatewayState();
+    [window makeFirstResponder:editingPort?entries[0][0]:sender];
+}
 - (void)navigate:(NSButton *)sender{[window makeFirstResponder:nil];selectPage((int)sender.tag);}
 - (void)tick:(NSTimer *)unused {refresh(context);}
 - (void)windowWillClose:(NSNotification *)unused {[NSApp stop:nil];}
@@ -217,17 +308,29 @@ static int current(void){return selected;}
 @end
 void update_panel(const char *s,const char *u,const char *d){
     state.stringValue=@(s);url.stringValue=@(u);
+    if(!isAgent){
+        running=strstr(s,"Running")!=NULL;
+        if(running)editingPort=NO;
+        const char *port=strstr(s,"Port ");
+        if(port && atoi(port+5)>0){
+            savedPort=[NSString stringWithFormat:@"%d",atoi(port+5)];
+            if(!editingPort)entries[0][0].stringValue=savedPort;
+        }
+        gatewayState();
+    }
     BOOL warning=routeIssue(s),pending=routePending(s);
     state.textColor=rgb(warning?0xffb38e:pending?0x83caff:TEXT);
     signalDot.layer.backgroundColor=rgb(warning?0xffb38e:pending?0x83caff:strstr(s,"Stopped")?SUB:MINT).CGColor;
-    if(![output.string isEqualToString:@(d)]){output.string=@(d);[output scrollRangeToVisible:NSMakeRange(0,0)];}
+    BOOL changed=![output.string isEqualToString:@(d)];
+    if(changed){output.string=@(d);[output scrollRangeToVisible:NSMakeRange(0,0)];}
     busy=inProgress(d);
     BOOL issue=!busy && activityIssue(d);
     [output setAccessibilityLabel:@"Latest activity"];
     int color=issue?0xffb38e:busy?0x83caff:MINT;
-    noticeTitle.stringValue=busy?@"In progress":issue?@"Needs attention":@"Activity";
+    noticeTitle.stringValue=busy?@"In progress":issue?@"Needs attention":@"Latest update";
     noticeTitle.textColor=rgb(color);
-    if(window.visible && output.string.length && !busy){
+    positionNotice();
+    if(changed && window.visible && output.string.length && !busy){
         NSAccessibilityPostNotificationWithUserInfo(window,NSAccessibilityAnnouncementRequestedNotification,
           @{NSAccessibilityAnnouncementKey:noticeTitle.stringValue, NSAccessibilityPriorityKey:@(NSAccessibilityPriorityMedium)});
     }
@@ -296,6 +399,7 @@ void show_panel(void *data,int agent,const char *h,const char *uuid,const char *
         url=caption(@"",14,NO,MINT,NSMakeRect(245,height-179,705,21));
         url.selectable=YES;url.lineBreakMode=NSLineBreakByTruncatingMiddle;
         layout(agent,h,uuid,port);
+        if(!agent)gatewayLayout(height);
         noticeTitle=caption(@"Activity",13,YES,MINT,NSZeroRect);
         spinner=[NSProgressIndicator new];spinner.style=NSProgressIndicatorStyleSpinning;
         spinner.controlSize=NSControlSizeSmall;spinner.displayedWhenStopped=NO;[window.contentView addSubview:spinner];
