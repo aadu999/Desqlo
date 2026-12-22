@@ -33,6 +33,7 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'ndk;27.2.12479018'
           cargo install cargo-ndk --locked
+          export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
           mobile/android/build-native.sh
           gradle -p mobile/android --no-daemon :app:assembleDebug :app:testDebugUnitTest
           apk=mobile/android/app/build/outputs/apk/debug/app-debug.apk
@@ -58,17 +59,60 @@ jobs:
           trap 'kill "$pid" || true' EXIT
           adb wait-for-device
           until [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; do sleep 2; done
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell svc data disable
           adb shell input keyevent 82
           adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk
-          adb shell am start -W -n io.desqlo.mobile/.MainActivity
-          sleep 4
-          adb exec-out screencap -p > android-launch.png
-          adb shell pidof io.desqlo.mobile
+          mkdir -p evidence
+          python3 - <<'TEST'
+          import pathlib, re, subprocess, time, xml.etree.ElementTree as ET
+          package = 'io.desqlo.mobile'
+          def adb(*args):
+              return subprocess.check_output(['adb', *map(str, args)], timeout=25)
+
+          def find(pattern, tap=False):
+              for attempt in range(8):
+                  time.sleep(.5)
+                  adb('shell', 'uiautomator', 'dump', '/sdcard/window.xml')
+                  root = ET.fromstring(adb('exec-out', 'cat', '/sdcard/window.xml'))
+                  nodes = [n for n in root.iter('node') if n.get('package') == package]
+                  for node in nodes:
+                      if any(re.search(pattern, node.get(field, ''), re.I) for field in ('text', 'content-desc')):
+                          x, y, right, bottom = map(int, re.findall(r'-?\d+', node.get('bounds')))
+                          if right <= x or bottom <= y:
+                              continue
+                          if tap:
+                              adb('shell', 'input', 'tap', (x+right)//2, (y+bottom)//2)
+                          return
+                  if attempt in (2, 4, 6):
+                      adb('shell', 'input', 'swipe', 350, 1030, 350, 470, 450)
+              raise AssertionError(f'Could not locate {pattern} in native app')
+
+          for name, width, scale in [('regular', 820, 1.0), ('compact', 680, 1.4)]:
+              adb('shell', 'am', 'force-stop', package)
+              adb('shell', 'wm', 'size', f'{width}x{width*2}')
+              adb('shell', 'wm', 'density', 320)
+              adb('shell', 'settings', 'put', 'system', 'font_scale', scale)
+              adb('shell', 'am', 'start', '-W', '-n', package+'/.MainActivity')
+              find('Explore offline demo', tap=True)
+              find('Studio Mac')
+              for stage in ('list', 'details'):
+                  if stage == 'details':
+                      find('Studio Mac', tap=True)
+                      find('Reported capabilities')
+                  pathlib.Path(f'evidence/{name}-{stage}.xml').write_bytes(adb('exec-out','cat','/sdcard/window.xml'))
+                  # A secure window may be black. Do not bypass Android screen protection.
+                  pathlib.Path(f'evidence/{name}-{stage}.png').write_bytes(adb('exec-out','screencap','-p'))
+              adb('shell', 'input', 'keyevent', 'BACK')
+              find('Build runner')
+              print('Offline inventory navigation passed', name)
+          TEST
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-launch
-          path: android-launch.png
+          name: android-demo
+          path: evidence/
           if-no-files-found: ignore
           retention-days: 7
 
