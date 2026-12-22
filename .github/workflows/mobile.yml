@@ -94,7 +94,15 @@ jobs:
           adb shell cmd connectivity airplane-mode enable
           adb shell svc wifi disable
           adb shell svc data disable
+          adb shell svc power stayon true
+          for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
+            adb shell settings put global "$setting" 0
+          done
           adb shell input keyevent 82
+          # Let the home process finish first-boot initialization before resizing.
+          sleep 20
+          adb shell wm density 320
+          sleep 5
           adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk
           python3 - <<'TEST'
           import pathlib, re, subprocess, time, xml.etree.ElementTree as ET
@@ -102,11 +110,34 @@ jobs:
           def adb(*args):
               return subprocess.check_output(['adb', *map(str, args)], timeout=25)
 
+          snapshots = 0
+          def snapshot():
+              global snapshots
+              snapshots += 1
+              path = f'/sdcard/window-{snapshots}.xml'
+              adb('shell', 'uiautomator', 'dump', path)
+              xml = adb('exec-out', 'cat', path)
+              pathlib.Path(f'evidence/{name}-{snapshots:03}.xml').write_bytes(xml)
+              root = ET.fromstring(xml)
+              title = root.find(".//node[@package='android'][@resource-id='android:id/alertTitle']")
+              wait = root.find(".//node[@package='android'][@resource-id='android:id/aerr_wait']")
+              if wait is not None:
+                  if title is None or title.get('text') != "Pixel Launcher isn't responding" or wait.get('text') != 'Wait':
+                      raise AssertionError('Unexpected ANR dialog, inspect saved XML')
+                  print('Waiting for Pixel Launcher', flush=True)
+                  x, y, right, bottom = map(int, re.findall(r'-?\d+', wait.get('bounds')))
+                  adb('shell', 'input', 'tap', (x+right)//2, (y+bottom)//2)
+                  time.sleep(5)
+                  return None
+              return root, xml
+
           def find(pattern, tap=False):
               for attempt in range(8):
                   time.sleep(.5)
-                  adb('shell', 'uiautomator', 'dump', '/sdcard/window.xml')
-                  root = ET.fromstring(adb('exec-out', 'cat', '/sdcard/window.xml'))
+                  result = snapshot()
+                  if result is None:
+                      continue
+                  root, xml = result
                   nodes = [n for n in root.iter('node') if n.get('package') == package]
                   for node in nodes:
                       if any(re.search(pattern, node.get(field, ''), re.I) for field in ('text', 'content-desc')):
@@ -115,7 +146,7 @@ jobs:
                               continue
                           if tap:
                               adb('shell', 'input', 'tap', (x+right)//2, (y+bottom)//2)
-                          return
+                          return xml
                   if attempt in (2, 4, 6):
                       adb('shell', 'input', 'swipe', 350, 1030, 350, 470, 450)
               raise AssertionError(f'Could not locate {pattern} in native app')
@@ -123,16 +154,17 @@ jobs:
           for name, width, scale in [('regular', 820, 1.0), ('compact', 680, 1.4)]:
               adb('shell', 'am', 'force-stop', package)
               adb('shell', 'wm', 'size', f'{width}x{width*2}')
-              adb('shell', 'wm', 'density', 320)
-              adb('shell', 'settings', 'put', 'system', 'font_scale', scale)
+              if scale != 1.0:
+                  adb('shell', 'settings', 'put', 'system', 'font_scale', scale)
+              time.sleep(8)
               adb('shell', 'am', 'start', '-W', '-n', package+'/.MainActivity')
               find('Explore offline demo', tap=True)
-              find('Studio Mac')
+              xml = find('Studio Mac')
               for stage in ('list', 'details'):
                   if stage == 'details':
                       find('Studio Mac', tap=True)
-                      find('Reported capabilities')
-                  pathlib.Path(f'evidence/{name}-{stage}.xml').write_bytes(adb('exec-out','cat','/sdcard/window.xml'))
+                      xml = find('Reported capabilities')
+                  pathlib.Path(f'evidence/{name}-{stage}.xml').write_bytes(xml)
                   # A secure window may be black. Do not bypass Android screen protection.
                   pathlib.Path(f'evidence/{name}-{stage}.png').write_bytes(adb('exec-out','screencap','-p'))
               adb('shell', 'input', 'keyevent', 'BACK')
