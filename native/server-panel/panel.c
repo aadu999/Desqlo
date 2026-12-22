@@ -27,9 +27,67 @@ static void toggle_style(GtkWidget *widget,const char *name,gboolean enabled){
     if(enabled)gtk_style_context_add_class(ctx,name);
     else gtk_style_context_remove_class(ctx,name);
 }
+// Minimal desktops can resolve symbolic names to the same missing-image tile.
+// Keep themed icons where available, otherwise draw a small monochrome mark.
+static void set_icon(GtkWidget *image,const char *name){
+    GtkIconInfo *info=gtk_icon_theme_lookup_icon(gtk_icon_theme_get_default(),name,17,GTK_ICON_LOOKUP_FORCE_SYMBOLIC);
+    gboolean symbolic=info && gtk_icon_info_is_symbolic(info);
+    if(info)g_object_unref(info);
+    if(symbolic){
+        gtk_image_set_from_icon_name(GTK_IMAGE(image),name,GTK_ICON_SIZE_MENU);
+        gtk_image_set_pixel_size(GTK_IMAGE(image),17);
+        return;
+    }
+    cairo_surface_t *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,36,36);
+    cairo_surface_set_device_scale(surface,2,2);
+    cairo_t *c=cairo_create(surface);
+    cairo_set_source_rgb(c,0.62,0.80,0.88);
+    cairo_set_line_width(c,1.6);
+    cairo_set_line_cap(c,CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(c,CAIRO_LINE_JOIN_ROUND);
+    if(g_str_has_prefix(name,"network-server")){
+        cairo_rectangle(c,2,3,14,5);cairo_rectangle(c,2,10,14,5);
+        cairo_move_to(c,5,5.5);cairo_line_to(c,6,5.5);cairo_move_to(c,5,12.5);cairo_line_to(c,6,12.5);
+    }else if(g_str_has_prefix(name,"computer") || g_str_has_prefix(name,"video-display")){
+        cairo_rectangle(c,2,3,14,9);cairo_move_to(c,9,12);cairo_line_to(c,9,15);
+        cairo_move_to(c,5,15);cairo_line_to(c,13,15);
+    }else if(g_str_has_prefix(name,"changes-prevent")){
+        cairo_rectangle(c,4,8,10,8);cairo_arc(c,9,7,3,G_PI,2*G_PI);
+    }else if(g_str_has_prefix(name,"weather")){
+        cairo_arc(c,6,10,4,G_PI_2,1.5*G_PI);cairo_arc(c,10,7,4,G_PI,2*G_PI);
+        cairo_arc(c,13,11,3,-G_PI_2,G_PI_2);cairo_close_path(c);
+    }else if(g_str_has_prefix(name,"avatar")){
+        cairo_arc(c,9,5,3,0,2*G_PI);cairo_new_sub_path(c);cairo_arc(c,9,16,6,G_PI,2*G_PI);
+    }else if(g_str_has_prefix(name,"applications-science")){
+        cairo_move_to(c,9,2);cairo_line_to(c,11,7);cairo_line_to(c,16,9);cairo_line_to(c,11,11);
+        cairo_line_to(c,9,16);cairo_line_to(c,7,11);cairo_line_to(c,2,9);cairo_line_to(c,7,7);cairo_close_path(c);
+    }else if(g_str_has_prefix(name,"network-wireless")){
+        for(int r=2;r<=12;r+=5){cairo_new_sub_path(c);cairo_arc(c,9,15,r,1.3*G_PI,1.7*G_PI);}
+    }else if(g_str_has_prefix(name,"network-wired") || g_str_has_prefix(name,"view-grid")){
+        for(int i=0;i<4;i++)cairo_rectangle(c,3+7*(i%2),3+7*(i/2),5,5);
+    }else if(g_str_has_prefix(name,"network-transmit")){
+        cairo_move_to(c,2,6);cairo_line_to(c,16,6);cairo_line_to(c,13,3);
+        cairo_move_to(c,16,12);cairo_line_to(c,2,12);cairo_line_to(c,5,15);
+    }else if(g_str_has_prefix(name,"list-add")){
+        cairo_move_to(c,3,9);cairo_line_to(c,15,9);cairo_move_to(c,9,3);cairo_line_to(c,9,15);
+    }else if(g_str_has_prefix(name,"emblem-ok")){
+        cairo_set_source_rgb(c,0.38,0.93,0.80);
+        cairo_move_to(c,3,9);cairo_line_to(c,7,13);cairo_line_to(c,15,5);
+    }else if(g_str_has_prefix(name,"media-playback-stop")){
+        cairo_rectangle(c,4,4,10,10);
+    }else if(g_str_has_prefix(name,"dialog")){
+        if(g_str_has_prefix(name,"dialog-warning"))cairo_set_source_rgb(c,1,0.70,0.55);
+        else {cairo_translate(c,18,18);cairo_rotate(c,G_PI);}
+        cairo_arc(c,9,9,7,0,2*G_PI);cairo_move_to(c,9,6);cairo_line_to(c,9,9);cairo_move_to(c,9,12);cairo_line_to(c,9,12);
+    }else cairo_arc(c,9,9,6,0,2*G_PI);
+    cairo_stroke(c);
+    gtk_image_set_from_surface(GTK_IMAGE(image),surface);
+    cairo_destroy(c);
+    cairo_surface_destroy(surface);
+}
 static GtkWidget *icon(const char *name){
-    GtkWidget *image=gtk_image_new_from_icon_name(name,GTK_ICON_SIZE_MENU);
-    gtk_image_set_pixel_size(GTK_IMAGE(image),17);
+    GtkWidget *image=gtk_image_new();
+    set_icon(image,name);
     return image;
 }
 // Symbolic icons follow the desktop icon theme, font scale and focus colours.
@@ -232,18 +290,18 @@ void update_panel(const char *s,const char *u,const char *d){
     toggle_style(connection,"online",!stopped && !warning && !pending);
     toggle_style(connection,"problem",warning);
     toggle_style(connection,"pending",pending);
-    gtk_image_set_from_icon_name(GTK_IMAGE(connection_icon),warning?
+    set_icon(connection_icon,warning?
         "dialog-warning-symbolic":pending?"appointment-soon-symbolic":stopped?
-        "media-playback-stop-symbolic":"emblem-ok-symbolic",GTK_ICON_SIZE_MENU);
+        "media-playback-stop-symbolic":"emblem-ok-symbolic");
     if(!is_agent)gateway_controls(stopped,strstr(s,"Running")!=NULL,s);
     progress(working);
     toggle_style(notice,"problem",failed);
     toggle_style(notice,"pending",working);
-    gtk_image_set_from_icon_name(GTK_IMAGE(notice_icon),failed?
-        "dialog-warning-symbolic":"dialog-information-symbolic",GTK_ICON_SIZE_MENU);
+    set_icon(notice_icon,failed?
+        "dialog-warning-symbolic":"dialog-information-symbolic");
     const char *action=last_action?gtk_button_get_label(GTK_BUTTON(last_action)):NULL;
     gtk_label_set_text(GTK_LABEL(notice_title),failed?"Needs attention":
-        action?action:working?"Working…":"Status");
+        working?(action?action:"Working…"):"Latest update");
     if(!working&&last_action){
         GtkWidget *focus=last_action;
         if(!is_agent && (focus==gateway_start || focus==gateway_stop))
