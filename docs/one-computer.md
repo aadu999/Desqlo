@@ -25,7 +25,7 @@ In **Gateway**, the controls change with server status.
 | Stopped | Choose **Start server** to use the displayed loopback port. If a new setup needs a different port, choose **Edit port**, enter an unused port from 1024 through 65535, then choose **Start server**. |
 | Running | Choose **Open dashboard** or **Stop server**. If the browser fails to open, use the address shown in Server. Check **Activity log** for errors. |
 
-Keep the original port for existing pairings. The app rejects a port change for a computer paired locally through Server. Changing the port of a localhost dashboard also changes the browser origin. On Mac, **Cancel edit** restores the previous port. On Linux, **Hide port** collapses the field. Check the value before starting.
+Keep the original port for existing pairings. The app rejects a port change for a computer paired locally through Server. Changing the port of a localhost dashboard also changes the browser origin. To discard an uncommitted change, choose **Cancel edit**. This restores the previous port.
 
 ## Unlock input and Aether
 
