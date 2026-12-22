@@ -10,10 +10,15 @@ void perform(void *data, int n, const char **args){
 }
 static void capture(const char *path){
     if (!getenv("SCREENSHOTS")) return;
-    GdkWindow *w=gtk_widget_get_window(window);
-    GdkPixbuf *snapshot=gdk_pixbuf_get_from_window(w,0,0,gdk_window_get_width(w),gdk_window_get_height(w));
-    assert(snapshot && gdk_pixbuf_save(snapshot,path,"png",NULL,NULL));
-    g_object_unref(snapshot);
+    cairo_surface_t *surface=cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
+        gtk_widget_get_allocated_width(window),gtk_widget_get_allocated_height(window));
+    cairo_t *cr=cairo_create(surface);
+    gtk_widget_draw(window,cr);
+    assert(cairo_status(cr)==CAIRO_STATUS_SUCCESS);
+    cairo_destroy(cr);
+    cairo_status_t status=cairo_surface_write_to_png(surface,path);
+    cairo_surface_destroy(surface);
+    assert(status==CAIRO_STATUS_SUCCESS);
 }
 void refresh(void *data){
     const char *stopped="Server   Stopped    •    Port 8091    •    Route   Off";
@@ -48,6 +53,7 @@ void refresh(void *data){
         assert(!gtk_widget_get_mapped(gateway_start) && gtk_widget_get_mapped(gateway_stop));
         assert(!gtk_widget_get_mapped(port_toggle) && gtk_widget_get_mapped(gateway_open));
         assert(!busy);
+        assert(strcmp(gtk_label_get_text(GTK_LABEL(notice_title)),"Latest update")==0);
         capture("running.png");
         update_panel(stopped,local,"Server stopped.");
         gtk_button_clicked(GTK_BUTTON(port_toggle));
