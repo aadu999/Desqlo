@@ -20,7 +20,7 @@ For a reachable desktop, Server includes [Direct HTTPS with automatic certificat
 
 ## New in 0.6.0
 
-- Start with [one Server window](docs/one-computer.md). The gateway shows actions for its current state. You can leave the pairing name blank and change the port when stopped.
+- Start with [one Server window](docs/one-computer.md). The gateway shows actions for its current state. You can leave the pairing name blank. Change the port only while the server is stopped and this computer is not locally paired.
 - Reach a private desktop through [your own relay](docs/anywhere.md). Public infrastructure is required. Encrypted replies can use a direct UDP path and fall back to the relay.
 - [Track a failed test](docs/incident-pilot.md), compare reports, then verify a matching rerun. Optional [Aether analysts and a separate reviewer](docs/incident-ai.md) can recommend a next check. Inspect the exact packet before sharing. Model workers require separate configuration.
 - Upgrading from 0.5.0? Choose **5** in the first installer menu. Keep your original gateway address, browser profile, device identity and pairing records. A temporary Quick Tunnel URL cannot survive a connector restart.

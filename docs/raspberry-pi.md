@@ -37,7 +37,7 @@ tar xzf ../desqlo-0.6.0-linux-aarch64-rpi-arm64.tar.gz
 sh install.sh 4
 ```
 
-Check the archive against the [release checksums](https://github.com/aadu999/Desqlo/releases/tag/v0.6.0) before unpacking. Use `linux-armv7-rpi-armv7` for 32-bit systems. Option 4 installs the headless Agent only. Option 3 adds Server and Aether MCP. The archive installs `~/.local/bin/desqlo-agent-headless`, so use that path in place of `desqlo-agent` in the package instructions below. For the two graphical apps use Ubuntu 24.04 ARM64 Desktop and choose option 1 in the [guided installer](https://desqlo.pages.dev/docs/#install).
+Check the archive against the [release checksums](https://github.com/aadu999/Desqlo/releases/tag/v0.6.0) before unpacking. Use `linux-armv7-rpi-armv7` for 32-bit systems. Option 4 installs the headless Agent only. Option 3 adds Server and Aether MCP. The archive installs `~/.local/bin/desqlo-agent-headless`, so use that path in place of `desqlo-agent` in the package instructions below. For a graphical desktop, use Ubuntu 24.04 ARM64 Desktop. Option 1 in the [one-line installer](https://desqlo.pages.dev/docs/#install) installs one Server app with a built-in host. For separate Server and Agent launchers, use option 1 of the Ubuntu desktop archive’s install script. Existing two-app installations keep their launchers on upgrade.
 
 ---
 
