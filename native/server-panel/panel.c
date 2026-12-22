@@ -63,6 +63,21 @@ static gboolean draw_icon(GtkWidget *image,cairo_t *c,gpointer data){
         cairo_move_to(c,16,12);cairo_line_to(c,2,12);cairo_line_to(c,5,15);
     }else if(g_str_has_prefix(name,"list-add")){
         cairo_move_to(c,3,9);cairo_line_to(c,15,9);cairo_move_to(c,9,3);cairo_line_to(c,9,15);
+    }else if(g_str_has_prefix(name,"preferences-system")){
+        for(int y=4;y<=14;y+=5){
+            int x=y==9?12:6;
+            cairo_move_to(c,2,y);cairo_line_to(c,x-2,y);
+            cairo_move_to(c,x+2,y);cairo_line_to(c,16,y);
+            cairo_new_sub_path(c);cairo_arc(c,x,y,2,0,2*G_PI);
+        }
+    }else if(g_str_has_prefix(name,"document-edit")){
+        cairo_move_to(c,2,16);cairo_line_to(c,3,12);cairo_line_to(c,13,2);
+        cairo_line_to(c,16,5);cairo_line_to(c,6,15);cairo_close_path(c);
+        cairo_move_to(c,11,4);cairo_line_to(c,14,7);
+    }else if(g_str_has_prefix(name,"appointment-soon")){
+        cairo_arc(c,9,9,7,0,2*G_PI);cairo_move_to(c,9,5);cairo_line_to(c,9,9);cairo_line_to(c,12,11);
+    }else if(g_str_has_prefix(name,"content-loading")){
+        for(int x=3;x<=15;x+=6){cairo_new_sub_path(c);cairo_arc(c,x,9,1,0,2*G_PI);}
     }else if(g_str_has_prefix(name,"emblem-ok")){
         cairo_set_source_rgb(c,0.38,0.93,0.80);
         cairo_move_to(c,3,9);cairo_line_to(c,7,13);cairo_line_to(c,15,5);
@@ -412,12 +427,44 @@ static void theme(void){
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(css);
 }
+static void set_role_icon(GtkWindow *top,int agent){
+#ifdef DESQLO_ROLE_ICONS
+    const guchar *png=agent?desqlo_agent_png:desqlo_server_png;
+    gsize size=agent?sizeof desqlo_agent_png:sizeof desqlo_server_png;
+    GdkPixbufLoader *loader=gdk_pixbuf_loader_new_with_type("png",NULL);
+    if(loader){
+        gboolean loaded=gdk_pixbuf_loader_write(loader,png,size,NULL);
+        if(gdk_pixbuf_loader_close(loader,NULL) && loaded){
+            GdkPixbuf *pixbuf=gdk_pixbuf_loader_get_pixbuf(loader);
+            if(pixbuf){
+                gtk_window_set_default_icon(pixbuf);
+                gtk_window_set_icon(top,pixbuf);
+                g_object_unref(loader);
+                return;
+            }
+        }
+        g_object_unref(loader);
+    }
+#endif
+    // Standalone GTK harnesses may compile without the Cargo-generated header.
+    const char *name=agent?"desqlo":"desqlo-server";
+    gtk_window_set_default_icon_name(name);
+    gtk_window_set_icon_name(top,name);
+}
 void show_panel(void *data,int agent,const char *h,const char *id,const char *port,const char *initial){
+    // GTK 3 uses the program name for Wayland app_id when no GtkApplication
+    // is registered. Use the same desktop file stem for the X11 class.
+    const char *app_id=agent?"one.desqlo.Agent":"one.desqlo.Server";
+    const char *app_name=agent?"Desqlo Agent":"Desqlo Server";
+    g_set_prgname(app_id);
+    g_set_application_name(app_name);
     if(!gtk_init_check(NULL,NULL))return;
+    gdk_set_program_class(app_id);
     context=data;is_agent=agent;
     window=gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_widget_set_name(window,"desqlo");theme();
-    gtk_window_set_title(GTK_WINDOW(window),agent?"Desqlo Agent":"Desqlo Server");
+    gtk_window_set_title(GTK_WINDOW(window),app_name);
+    set_role_icon(GTK_WINDOW(window),agent);
     gtk_window_set_default_size(GTK_WINDOW(window),1024,730);
     GtkWidget *root=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,0);
     gtk_container_add(GTK_CONTAINER(window),root);
