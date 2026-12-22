@@ -24,7 +24,7 @@ function reply(role,verdict){
     expected_outcomes:"Different results suggest checking bench setup."};
 }
 
-export async function evidenceMission({page,base,local,server,temp,env,db,get,button,frame}){
+export async function evidenceMission({page,base,local,server,temp,env,db,get,button,frame,restart}){
   const calls=[];
   let verdict="supported", release;
   const pending=new Promise(done=>{release=done;});
@@ -91,7 +91,21 @@ export async function evidenceMission({page,base,local,server,temp,env,db,get,bu
     await page.goto("about:blank");
     expect(await work).toEqual([0,0]);
     expect(calls).toHaveLength(2);
-    expect(await run("judge")).toBe(0);
+    // Restart while the tab is away and the reviewer has yet to claim the work.
+    const before=await get("tasks");
+    const ids=tasks=>tasks.map(t=>t.id).sort();
+    const findings=before.tasks.filter(t=>t.role==="analysis" && t.status==="completed");
+    expect(findings).toHaveLength(2);
+    expect(before.tasks).toHaveLength(3);
+    expect(before.routing.spent_cents).toBe(25);
+    await restart();
+    const resumed=await get("tasks");
+    expect(ids(resumed.tasks)).toEqual(ids(before.tasks));
+    expect(resumed.tasks.every(t=>t.mission===launch.id)).toBe(true);
+    expect(resumed.routing.spent_cents).toBe(25);
+    // Re-poll all roles. Only the reviewer may receive new work.
+    await poll();
+    expect((await get("tasks")).routing.spent_cents).toBe(45);
     expect(calls).toHaveLength(3);
     expect(calls.map(c=>c.instruction.role).sort()).toEqual(["host","reviewer","revision"]);
     for(const [i,{raw,body,content,instruction,path}] of calls.entries()){
@@ -105,6 +119,7 @@ export async function evidenceMission({page,base,local,server,temp,env,db,get,bu
         expect(raw).not.toContain(r.report_id);
       }
     }
+    expect(calls[2].content.inputs.map(i=>i.result).sort()).toEqual(findings.map(t=>t.result).sort());
     expect(calls[2].content.inputs.map(i=>JSON.parse(i.result).hypothesis).sort())
       .toEqual(["The builds may differ.","The fixture may differ."]);
     await page.goBack();
@@ -116,7 +131,7 @@ export async function evidenceMission({page,base,local,server,temp,env,db,get,bu
     ]);
     await frame("brief",review.locator(".evidence-verdict"));
     const records=(await get("tasks")).tasks;
-    expect(records).toHaveLength(3);
+    expect(ids(records)).toEqual(ids(before.tasks));
     for(const task of records){
       expect(task.evidence.snapshot).toEqual(launch.snapshot);
       expect(task.status).toBe("completed");

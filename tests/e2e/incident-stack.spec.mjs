@@ -50,6 +50,10 @@ async function walkthrough(page,testInfo,withAI){
     gateway=spawn(server,[...db,"serve","--listen","127.0.0.1:"+port,"--rp-origin",base,"--rp-id","localhost"],{env:withAI ? {...env,DESQLO_MODEL_POLICY:JSON.stringify(modelPolicy)} : env,stdio:"ignore"});
     await expect.poll(()=>fetch(local).then(r=>r.ok).catch(()=>false)).toBe(true);
   };
+  const restart=async()=>{
+    await stop(gateway);
+    await start();
+  };
   const publish=(run,when,environment=env)=>{
     const file=join(temp,"result.xml");
     writeFileSync(file,"<testsuite>"+"<testcase/>".repeat(run.passed)+
@@ -106,7 +110,7 @@ async function walkthrough(page,testInfo,withAI){
     expect(openings[0].failure.run.finished_at).toBe(failure);
     expect(JSON.stringify(first)).not.toContain("private-marker");
     if(withAI) {
-      await evidenceMission({page,base,local,server,temp,env,db,get,button,frame});
+      await evidenceMission({page,base,local,server,temp,env,db,get,button,frame,restart});
       expect(await get("recoveries")).toEqual([]);
       expect(writes.every(([url])=>url.startsWith("/api/missions/"))).toBeTruthy();
       writes.length=0;
@@ -131,8 +135,7 @@ async function walkthrough(page,testInfo,withAI){
     await expect(outcome).toContainText(/inconclusive/i);
     const [saved]=await get("recoveries");
     expect(saved.source.report_id).toBe(openings[0].failure.report_id);
-    await stop(gateway);
-    await start();
+    await restart();
     await page.reload();
     await expect(outcome).toContainText(/inconclusive/i);
     const report=async (timestamp,row=pass)=>{
