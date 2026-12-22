@@ -87,8 +87,8 @@ To remove only the per-user applications, stop the supervisor and run `./packagi
 
 Do not run the combined installer for this route. Install the [Ubuntu agent package or verified archive](../README.md#install-on-ubuntu) matching the host. For current source with the build dependencies installed, use `cargo build --release --locked -p desqlo-agent` then `./packaging/linux/install-desktop.sh`.
 
-1. On the trusted server, create a fresh pairing code for Ubuntu using **Server → Create pairing code**. Use a private channel. The code is single-use and lasts five minutes.
-2. On Ubuntu open **Desqlo Agent**. Enter the exact HTTPS gateway origin and code, then choose **Pair this computer**. Never use the Ubuntu machine's localhost for a gateway running on another computer.
+1. On the trusted server, stop local screen sharing. In the development build, open **Server → Gateway → Add another computer**. Leave **Name (optional)** blank to generate a label or enter a name for Ubuntu. Choose **Create pairing code**. Use a private channel. The code is single-use and lasts five minutes. See [Dashboard controls](one-computer.md#dashboard-controls) for the loopback port and startup options.
+2. On Ubuntu open **Desqlo Agent → Enroll**. Enter the exact HTTPS gateway origin and code, then choose **Pair this computer**. Never use the Ubuntu machine's localhost for a gateway running on another computer.
 3. Choose a discovery scope and **View only**. In the dashboard compare the device fingerprint before trusting it. A changing Quick Tunnel hostname can break a remote enrollment. Prefer a stable domain for long-lived deployments.
 
 ## Troubleshooting
