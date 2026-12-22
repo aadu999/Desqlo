@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -57,7 +58,7 @@ fun DesqloTheme(content: @Composable () -> Unit) {
 private fun Brand(title: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
         Image(painterResource(R.drawable.desqlo), null, Modifier.size(42.dp))
-        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -84,7 +85,7 @@ fun SignIn(server: String, setServer: (String) -> Unit, user: String, setUser: (
             item { Brand("Desqlo") }
             item {
                 Text("Your computers", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Hint("Preview only. Use a test account on a trusted gateway. Sign-in grants an owner session. Leaving the app signs you out.")
+                Hint("Preview only. Use a test account on a trusted gateway. Sign-in grants an owner session. Leaving clears this app session. Server logout is best effort.")
             }
             item { OutlinedTextField(server, setServer, Modifier.fillMaxWidth(), enabled = !busy,
                 label = { Text("HTTPS gateway") }, placeholder = { Text("https://desk.example.com") },
@@ -124,7 +125,7 @@ private fun Detail(device: Device, close: () -> Unit, modifier: Modifier) {
     LazyColumn(modifier, contentPadding = PaddingValues(edge), verticalArrangement = Arrangement.spacedBy(gap)) {
         item { TextButton(close) { Text("Back to devices") } }
         item {
-            Text(device.label.ifBlank { device.hostname }, style = MaterialTheme.typography.headlineMedium)
+            Text(device.label.ifBlank { device.hostname }, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
             Status(device)
             if (device.quarantined) Alert("Access blocked. Review this computer on your gateway.")
         }

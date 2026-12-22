@@ -27,6 +27,8 @@ class MainActivity : ComponentActivity() {
 
     private fun disconnect() {
         epoch++
+        server = ""
+        username = ""
         password = ""
         error = ""
         busy = false
@@ -54,14 +56,16 @@ class MainActivity : ComponentActivity() {
     private fun load() {
         if (busy || demo) return
         val generation = epoch
+        val address = server.trim()
         val user = username
         val secret = password
         password = ""
         error = ""
         val login = client == null
         val active = try {
-            client ?: MobileClient(server.trim()).also { client = it }
+            client ?: MobileClient(address).also { client = it }
         } catch (_: ClientException) {
+            server = ""
             error = "Enter an HTTPS address without a path or credentials."
             return
         }
@@ -76,6 +80,10 @@ class MainActivity : ComponentActivity() {
                     busy = false
                     result.onSuccess { fleet = it }.onFailure {
                         disconnect()
+                        if (login) {
+                            server = address
+                            username = user
+                        }
                         error = when (it) {
                             is ClientException.Unauthorized -> "Check your credentials and sign in again."
                             is ClientException.RateLimited -> "Too many attempts. Try again later."
