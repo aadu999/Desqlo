@@ -109,7 +109,7 @@ private struct InventoryView: View {
             VStack(alignment: .leading, spacing: 16) {
                 Brand().padding(.bottom, 4)
                 Text("Find your computers").font(.title2.bold()).foregroundColor(.white)
-                Text("Use a trusted test server only. This preview displays devices but signs in with owner access. Leaving the app signs you out.")
+                Text("Use a trusted test server only. This preview displays devices but signs in with owner access. Backgrounding clears this app’s session.")
                     .font(.subheadline).foregroundColor(.white.opacity(0.86)).fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 12) {
                     field("Server address", icon: "globe") {
@@ -139,8 +139,7 @@ private struct InventoryView: View {
                         .background(Palette.mint.opacity(ready || busy ? 1 : 0.65), in: RoundedRectangle(cornerRadius: 14))
                 }.disabled(!ready)
                 Button {
-                    password = ""
-                    message = ""
+                    disconnect()
                     devices = Device.examples
                     demo = true
                 } label: {
@@ -213,7 +212,11 @@ private struct InventoryView: View {
                 } else {
                     ForEach(results, id: \.id) { device in
                         NavigationLink {
-                            DeviceDetails(device: device, dashboard: demo ? nil : URL(string: server.trimmingCharacters(in: .whitespacesAndNewlines)))
+                            DeviceDetails(
+                                device: device,
+                                dashboard: demo ? nil : URL(string: server.trimmingCharacters(in: .whitespacesAndNewlines)),
+                                disconnect: disconnect
+                            )
                         } label: {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(verbatim: device.name).font(.headline)
@@ -300,6 +303,9 @@ private struct InventoryView: View {
 private struct DeviceDetails: View {
     let device: Device
     let dashboard: URL?
+    let disconnect: () -> Void
+    @Environment(\.openURL) private var openURL
+    @State private var confirming = false
 
     var body: some View {
         List {
@@ -320,11 +326,21 @@ private struct DeviceDetails: View {
                dashboard.password == nil, dashboard.query == nil, dashboard.fragment == nil,
                dashboard.path.isEmpty || dashboard.path == "/" {
                 Section {
-                    Link(destination: dashboard) {
+                    Button { confirming = true } label: {
                         Label("Open dashboard in browser", systemImage: "safari").frame(minHeight: 44)
                     }
+                    .confirmationDialog("Leave Desqlo?", isPresented: $confirming, titleVisibility: .visible) {
+                        Button("Clear session and open browser") {
+                            let open = openURL
+                            disconnect()
+                            open(dashboard)
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("This clears your local session and opens \(dashboard.absoluteString) with the browser’s own sign-in.")
+                    }
                 } footer: {
-                    Text("The browser uses its own sign-in. Leaving this app ends your mobile session.")
+                    Text("The browser uses a separate sign-in. The app requests server logout, which requires a connection.")
                 }
             }
         }.navigationTitle(dashboard == nil ? "Demo device" : "Device details").navigationBarTitleDisplayMode(.inline)
