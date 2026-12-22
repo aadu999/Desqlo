@@ -143,3 +143,60 @@ jobs:
           path: Desqlo-Simulator.zip
           if-no-files-found: error
           retention-days: 7
+      - name: Check sign-in and offline demo on a disposable iPhone
+        timeout-minutes: 12
+        run: |
+          python3 - <<'PY' > "$RUNNER_TEMP/phone.txt"
+          import json, subprocess
+          runtimes = json.loads(subprocess.check_output(['xcrun','simctl','list','-j','runtimes']))['runtimes']
+          choices = []
+          for runtime in runtimes:
+              if not runtime['isAvailable'] or '.iOS-' not in runtime['identifier']:
+                  continue
+              if 'x86_64' not in runtime.get('supportedArchitectures', ['x86_64']):
+                  continue
+              version = tuple(map(int, runtime['version'].split('.')))
+              if version < (16,):
+                  continue
+              for device in runtime.get('supportedDeviceTypes', []):
+                  if not device['name'].startswith('iPhone'):
+                      continue
+                  model = device['identifier']
+                  priority = 2 if model.endswith('.iPhone-SE-3rd-generation') else int('mini' in model)
+                  choices.append((priority, version, model, runtime['identifier']))
+          if not choices:
+              raise SystemExit('No compatible iOS 16+ Intel iPhone simulator runtime installed')
+          print(*max(choices)[2:])
+          PY
+          read -r model runtime < "$RUNNER_TEMP/phone.txt"
+          echo "Testing $model ($runtime)"
+          phone=$(xcrun simctl create DesqloPreview "$model" "$runtime")
+          trap 'xcrun simctl shutdown "$phone" || true; xcrun simctl delete "$phone"' EXIT
+          xcrun simctl bootstatus "$phone" -b
+          xcrun simctl install "$phone" "$RUNNER_TEMP/ios/Build/Products/Debug-iphonesimulator/Desqlo.app"
+          mkdir -p ios-evidence
+          capture() {
+            local name=$1 pid
+            shift
+            pid=$(xcrun simctl launch --terminate-running-process "$phone" io.desqlo.mobile "$@")
+            sleep 4
+            kill -0 "${pid##*: }"
+            xcrun simctl io "$phone" screenshot "ios-evidence/$name.png"
+          }
+          for appearance in light dark; do
+            xcrun simctl ui "$phone" appearance "$appearance"
+            xcrun simctl ui "$phone" content_size accessibility-large
+            capture "$appearance-sign-in"
+            capture "$appearance-demo" --demo
+            if cmp -s "ios-evidence/$appearance-sign-in.png" "ios-evidence/$appearance-demo.png"; then
+              echo "Demo did not change the visible screen"
+              exit 1
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-simulator-evidence
+          path: ios-evidence/*.png
+          if-no-files-found: ignore
+          retention-days: 7
