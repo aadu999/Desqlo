@@ -78,9 +78,15 @@ export async function evidenceMission({page,base,local,server,temp,env,db,get,bu
     await frame("approval",review.locator(".evidence-packet"));
     expect(calls).toEqual([]);
     expect((await get("tasks")).tasks).toEqual([]);
+    await review.locator(".evidence-packet summary").click();
+    const exact=JSON.parse(await review.locator(".evidence-packet pre").innerText());
+    await review.locator(".evidence-packet summary").click();
+    expect((await get("tasks")).tasks).toEqual([]);
+    expect(calls).toEqual([]);
     const submitted=page.waitForRequest(r=>r.url()===endpoint && r.method()==="POST");
     await button("Share and start review").click();
     const launch=(await submitted).postDataJSON();
+    expect(exact).toEqual(launch.packet);
     expect(launch.max_claims).toBe(3);
     await expect(review.locator(".evidence-step")).toHaveCount(3);
     expect((await post(launch)).ok()).toBe(false);
