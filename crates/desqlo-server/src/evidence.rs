@@ -183,14 +183,14 @@ async fn rejected_snapshot_retains_future_id_without_publishing() {
         .await
         .unwrap();
     assert!(
-        latest(&mut *db.pool().acquire().await.unwrap(), "a", "unit")
+        latest(&mut db.pool().acquire().await.unwrap(), "a", "unit")
             .await
             .unwrap()
             .is_none()
     );
     ingest(&db, "a", &[valid], 1001).await.unwrap();
     assert_eq!(
-        latest(&mut *db.pool().acquire().await.unwrap(), "a", "unit")
+        latest(&mut db.pool().acquire().await.unwrap(), "a", "unit")
             .await
             .unwrap()
             .unwrap()
@@ -200,7 +200,7 @@ async fn rejected_snapshot_retains_future_id_without_publishing() {
     db.pool().close().await;
     let db = Database::open(&path).await.unwrap();
     ingest(&db, "a", &[future], 1302).await.unwrap();
-    let replay = latest(&mut *db.pool().acquire().await.unwrap(), "a", "unit")
+    let replay = latest(&mut db.pool().acquire().await.unwrap(), "a", "unit")
         .await
         .unwrap()
         .unwrap();

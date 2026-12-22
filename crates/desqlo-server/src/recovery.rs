@@ -307,7 +307,7 @@ mod tests {
             )
             .await
             .unwrap();
-            let source = latest(&mut *db.pool().acquire().await.unwrap(), "pi-a", "E")
+            let source = latest(&mut db.pool().acquire().await.unwrap(), "pi-a", "E")
                 .await
                 .unwrap()
                 .unwrap();
@@ -325,7 +325,7 @@ mod tests {
             }
             db.pool().close().await;
             let db = Database::open(&path).await.unwrap();
-            let evidence = latest(&mut *db.pool().acquire().await.unwrap(), "pi-a", "E")
+            let evidence = latest(&mut db.pool().acquire().await.unwrap(), "pi-a", "E")
                 .await
                 .unwrap();
             let result = decide(Some(&source), evidence, created, expected, 10, now);
@@ -350,7 +350,7 @@ mod tests {
                     newer.finished_at = now;
                     ingest(&db, "pi-a", &[newer], now).await.unwrap();
                     ingest(&db, "pi-a", &[e.run], now + 1).await.unwrap();
-                    let replay = latest(&mut *db.pool().acquire().await.unwrap(), "pi-a", "E")
+                    let replay = latest(&mut db.pool().acquire().await.unwrap(), "pi-a", "E")
                         .await
                         .unwrap();
                     assert!(decide(Some(&source), replay, created, expected, 10, now + 1).is_err());

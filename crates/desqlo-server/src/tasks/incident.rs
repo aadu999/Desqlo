@@ -484,7 +484,7 @@ mod tests {
         }
         let alert = json!({"failed":key().suite}).to_string();
         let e = latest(
-            &mut *db.pool().acquire().await.unwrap(),
+            &mut db.pool().acquire().await.unwrap(),
             &key().device,
             &key().suite,
         )
@@ -543,8 +543,8 @@ mod tests {
             )
         };
         assert!(start(plan()).await.is_err());
-        poll(&token, "analysis").await.unwrap().0;
-        poll(&judge, "review").await.unwrap().0;
+        poll(&token, "analysis").await.unwrap();
+        poll(&judge, "review").await.unwrap();
         let mut wrong = plan();
         wrong.packet["reports"][0]["failed"] = json!(0);
         assert!(start(wrong).await.is_err());
