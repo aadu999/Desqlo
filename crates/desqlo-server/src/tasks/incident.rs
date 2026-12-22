@@ -73,6 +73,25 @@ async fn freeze(db: &mut SqliteConnection, key: &Key, now: i64) -> Result<Value,
     {
         return Err(unavailable());
     }
+    // R1 may have left the latest snapshot. Its original receipt must still
+    // be retained and unambiguous, even after a newer failure arrived.
+    sqlx::query(
+        "SELECT 1 FROM report_receipts r
+         WHERE r.device=? AND r.suite=? AND r.report_id=? AND r.finished=? AND r.received=?
+         AND NOT EXISTS (SELECT 1 FROM report_receipts c WHERE c.device=r.device
+             AND c.suite=r.suite AND c.finished=r.finished AND c.report_id!=r.report_id)
+         AND NOT EXISTS (SELECT 1 FROM receipt_floor f WHERE f.device=r.device
+             AND f.finished>=r.finished)",
+    )
+    .bind(&key.device)
+    .bind(&key.suite)
+    .bind(&opening.report_id)
+    .bind(opening.run.finished_at)
+    .bind(opening.received_at)
+    .fetch_optional(&mut *db)
+    .await
+    .map_err(DbError::from)?
+    .ok_or_else(unavailable)?;
     let mut reports = vec![(key.device.clone(), opening)];
     if current.report_id != reports[0].1.report_id {
         reports.push((key.device.clone(), current));
@@ -485,12 +504,18 @@ mod tests {
             .execute(db.pool())
             .await
             .unwrap();
+        // A legitimate historical opening remains eligible.
+        let mut newer = e.run.clone();
+        newer.finished_at += 1;
+        crate::evidence::ingest(&db, &key().device, std::slice::from_ref(&newer), now)
+            .await
+            .unwrap();
         let data = preview(State(state.clone()), owner(), Json(key()))
             .await
             .unwrap()
             .0;
-        assert_eq!(data["packet"]["reports"][1]["host"], "H2");
-        assert_eq!(data["packet"]["reports"][1]["build"], "B1");
+        assert_eq!(data["packet"]["reports"][2]["host"], "H2");
+        assert_eq!(data["packet"]["reports"][2]["build"], "B1");
         let plan = || Request {
             id: Uuid::new_v4().to_string(),
             device: key().device,
@@ -530,6 +555,36 @@ mod tests {
             .unwrap();
         assert!(start(plan()).await.is_err());
         sqlx::query("DELETE FROM model_spend")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        // A new contradictory receipt for R1 disappears from the next
+        // snapshot, so the newest failure and the approved packet look unchanged.
+        let mut conflict = e.run.clone();
+        conflict.failed = 0;
+        conflict.passed += 1;
+        let conflict_id = identify(&key().device, &conflict);
+        crate::evidence::ingest(&db, &key().device, &[conflict], now)
+            .await
+            .unwrap();
+        crate::evidence::ingest(&db, &key().device, &[newer], now)
+            .await
+            .unwrap();
+        assert!(matches!(
+            preview(State(state.clone()), owner(), Json(key())).await,
+            Err(AuthError::Conflict(_))
+        ));
+        assert!(matches!(start(plan()).await, Err(AuthError::Conflict(_))));
+        assert!(
+            board(State(state.clone()), owner()).await.unwrap().0["tasks"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        // Restore the synthetic fixture to continue the valid launch path.
+        sqlx::query("DELETE FROM report_receipts WHERE device=? AND report_id=?")
+            .bind(&key().device)
+            .bind(conflict_id)
             .execute(db.pool())
             .await
             .unwrap();
