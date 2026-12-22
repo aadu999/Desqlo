@@ -12,13 +12,13 @@ The installer selects a prebuilt release and checks its SHA-256 before extractio
 
 If you only want to connect, open the existing dashboard address in a browser. You need no Desqlo installation on the viewing computer.
 
-See the [integrated Server walkthrough](one-computer.md) for development builds. The published 0.5.0 archives still use two desktop launchers.
+See the [integrated Server walkthrough](one-computer.md) for the first desktop. Upgrades preserve existing launchers.
 
 ## Choose one mode
 
 | Choice | What happens |
 | --- | --- |
-| 1 | Install Server with its host (separate Agent on 0.5.0). Choose local access, Quick Tunnel, a named tunnel or Direct HTTPS on integrated builds. Enter a device name and confirm an admin password of at least 12 characters. The installer pairs this computer locally. |
+| 1 | Install Server with its built-in host. Choose local access, Quick Tunnel, a named tunnel, Direct HTTPS or Anywhere. Enter a device name and confirm an admin password of at least 12 characters. The installer pairs this computer locally. |
 | 2 | Install Agent only. On the original Server stop screen sharing and use Gateway to issue a one-time code. On the new computer open Enroll and enter the exact trusted gateway and code. |
 | 3 | Start a headless gateway and observer on loopback. Keep this terminal open. Ctrl+C stops the pair. |
 | 4 | Join an HTTPS gateway as a headless observer with a one-time code. |
@@ -26,7 +26,7 @@ See the [integrated Server walkthrough](one-computer.md) for development builds.
 
 ## Stop, restart and password reset
 
-Open Server from Applications or the Linux app menu. Start the gateway and open the dashboard. For [Anywhere](anywhere.md), choose **5** in the second menu on compatible builds. Import the private file once in Server and confirm sharing. Option 5 in the first menu remains the desktop upgrade. For [Direct HTTPS](direct-https.md), choose **4** in the desktop access menu on a compatible build and confirm in Server. For a tunnel, confirm **Start tunnel** under Cloudflare. For local sharing use **This computer → Share view only** (in 0.5.0 use **Agent → View only**). Compare the fingerprint before trusting the device. Stop sharing before pairing a browser. Paste the public browser code into **Browser MFA**, compare the groups, scan the private QR locally, verify the digits and choose **Start with MFA**. Unlock using a fresh code in the paired browser.
+Open Server from Applications or the Linux app menu. Start the gateway and open the dashboard. For [Anywhere](anywhere.md), choose **5** in the second menu on compatible builds. Import the private file once in Server and confirm sharing. Option 5 in the first menu remains the desktop upgrade. For [Direct HTTPS](direct-https.md), choose **4** in the desktop access menu on a compatible build and confirm in Server. For a tunnel, confirm **Start tunnel** under Cloudflare. For local sharing use **This computer → Share view only**. Compare the fingerprint before trusting the device. Stop sharing before pairing a browser. Paste the public browser code into **Browser MFA**, compare the groups, scan the private QR locally, verify the digits and choose **Start with MFA**. Unlock using a fresh code in the paired browser.
 
 **Stop agent** disconnects the desktop. **Stop server** stops the personal gateway. Use **Account → Reset admin password** while stopped. Reset signs out browsers and retains the device identity and browser MFA record. It does not reset an independently managed system service.
 
