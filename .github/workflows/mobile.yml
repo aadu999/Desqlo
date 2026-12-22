@@ -51,7 +51,9 @@ jobs:
         run: |
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           image='system-images;android-35;google_apis;x86_64'
-          "$sdk/sdkmanager" 'emulator' "$image"
+          "$sdk/sdkmanager" 'platform-tools' 'emulator' "$image"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb version
           echo no | "$sdk/avdmanager" create avd -n preview -k "$image"
           sudo chown "$(id -u)" /dev/kvm
           "$ANDROID_HOME/emulator/emulator" -avd preview -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim &
@@ -183,6 +185,9 @@ jobs:
             kill -0 "${pid##*: }"
             xcrun simctl io "$phone" screenshot "ios-evidence/$name.png"
           }
+          xcrun simctl ui "$phone" appearance light
+          xcrun simctl ui "$phone" content_size large
+          capture light-default-demo --demo
           for appearance in light dark; do
             xcrun simctl ui "$phone" appearance "$appearance"
             xcrun simctl ui "$phone" content_size accessibility-large
